@@ -28,11 +28,17 @@ import { useTheme } from '../../../theme/theme-context';
 import { listAccounts } from '../../accounts/service';
 import type { Account } from '../../accounts/types';
 import {
+  ACCOUNT_USAGE_WINDOW_DAYS,
+  orderAccountsForRecording,
+} from '../../accounts/account-order-rules';
+import { countAccountUsage } from '../../accounts/usage-query';
+import {
   createRefundTransaction,
   getTransactionById,
   updateRefundTransaction,
 } from '../service';
 import type { TransactionListItem } from '../types';
+import { isAccountSelectableForTxType } from '../rules';
 import { DatePickerSheet } from './DatePickerSheet';
 
 export type RefundSheetTarget =
@@ -71,6 +77,7 @@ export function RefundSheet({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
+  const [accountUsage, setAccountUsage] = useState<Record<string, number>>({});
 
   const visible = target !== null;
 
@@ -80,24 +87,28 @@ export function RefundSheet({
     }
     let active = true;
     void (async () => {
-      const [allAccounts, resolvedOriginal] = await Promise.all([
+      const [allAccounts, resolvedOriginal, usage] = await Promise.all([
         listAccounts(db, { includeArchived: true }),
         target.mode === 'create'
           ? getTransactionById(db, target.expense.id)
           : target.refund.refundOfId
             ? getTransactionById(db, target.refund.refundOfId)
             : Promise.resolve(null),
+        countAccountUsage(db, shiftIsoDate(getTodayIsoDate(), -ACCOUNT_USAGE_WINDOW_DAYS)),
       ]);
       if (!active) {
         return;
       }
 
       const currentRefundAccountId = target.mode === 'edit' ? target.refund.accountId : null;
+      // 退款为收入性质：投资理财可入账，debt/lent 虚拟账户剔除；编辑回填账户始终保留
       const visibleAccounts = allAccounts.filter(
         (acc) =>
-          (!acc.isArchived && acc.isSelectable) || acc.id === currentRefundAccountId
+          ((!acc.isArchived && acc.isSelectable) || acc.id === currentRefundAccountId) &&
+          (isAccountSelectableForTxType(acc, 'refund') || acc.id === currentRefundAccountId)
       );
       setAccounts(visibleAccounts);
+      setAccountUsage(usage);
       setOriginalExpense(resolvedOriginal);
       setError(null);
       // 始终不预填文本，改以浅色占位提示展示默认金额，直接输入即可无需手动删除
@@ -125,6 +136,9 @@ export function RefundSheet({
       active = false;
     };
   }, [db, target]);
+
+  // 退回账户条顺序 = 近 90 天常用度 + 手动 sortOrder（只改呈现顺序，默认选中推导不动）
+  const orderedAccounts = orderAccountsForRecording(accounts, accountUsage);
 
   const activeTarget = target ?? cachedTarget;
   if (!activeTarget) {
@@ -439,7 +453,7 @@ export function RefundSheet({
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={{ gap: theme.spacing.sm }}
               >
-                {accounts.map((acc) => {
+                {orderedAccounts.map((acc) => {
                   const selected = acc.id === accountId;
                   return (
                     <Pressable

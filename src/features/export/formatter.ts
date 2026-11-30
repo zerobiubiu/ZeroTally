@@ -2,13 +2,23 @@ import { isValidIsoDate } from '../../shared/date/date';
 import { CHECKSUM_ALGORITHM, computeJsonChecksum } from '../../shared/integrity/checksum';
 import { formatCentsPlain, MAX_AMOUNT_CENTS } from '../../shared/money/money';
 import type { ThemePreference } from '../../theme/theme-context';
+import { filterExportableAppSettings } from '../settings/repository';
 import {
   computeNetWorthSummary,
+  enforceSwitchHierarchy,
   getAccountCategoryMeta,
-  kindForCategory,
+  getAccountTemplateMeta,
+  kindForTemplate,
   normalizeAccountCardInfo,
+  normalizeAccountExtraInfo,
+  templateForCategory,
 } from '../accounts/rules';
-import type { Account, AccountCategory, AccountKind } from '../accounts/types';
+import type {
+  Account,
+  AccountCategory,
+  AccountKind,
+  AccountTemplateType,
+} from '../accounts/types';
 import type { Category, CategoryType } from '../categories/types';
 import type { QuickTemplate } from '../quick-record/types';
 import type { TransactionListItem, TransactionType } from '../transactions/types';
@@ -21,7 +31,7 @@ import type {
   ValidatedLedgerImport,
 } from './types';
 
-export const EXPORT_SCHEMA_VERSION = 5;
+export const EXPORT_SCHEMA_VERSION = 6;
 
 const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
   expense: '支出',
@@ -39,7 +49,17 @@ const VALID_ACCOUNT_CATEGORIES: ReadonlySet<string> = new Set<AccountCategory>([
   'investment',
   'credit',
   'loan',
+  'stored',
+  'lent',
   'other',
+]);
+const VALID_ACCOUNT_TEMPLATES: ReadonlySet<string> = new Set<AccountTemplateType>([
+  'credit',
+  'funds',
+  'investment',
+  'stored',
+  'debt',
+  'lent',
 ]);
 const VALID_CATEGORY_TYPES: ReadonlySet<string> = new Set<CategoryType>(['expense', 'income']);
 const VALID_TX_TYPES: ReadonlySet<string> = new Set<TransactionType>([
@@ -75,6 +95,7 @@ export function buildLedgerExportPayload(params: {
   transactions: readonly TransactionListItem[];
   quickTemplates?: readonly QuickTemplate[];
   themePreference?: ThemePreference;
+  appSettings?: Record<string, string>;
   exportedAt?: string;
 }): LedgerExportPayload {
   const exportedAt = params.exportedAt ?? new Date().toISOString();
@@ -88,6 +109,8 @@ export function buildLedgerExportPayload(params: {
     kindLabel: acc.kind === 'liability' ? '负债' : '资产',
     category: acc.category,
     categoryLabel: getAccountCategoryMeta(acc.category).label,
+    templateType: acc.templateType,
+    templateLabel: getAccountTemplateMeta(acc.templateType).label,
     balanceCents: acc.balanceCents,
     balanceYuan: formatCentsPlain(acc.balanceCents, false),
     includeInNetWorth: acc.includeInNetWorth,
@@ -102,6 +125,15 @@ export function buildLedgerExportPayload(params: {
     bankName: acc.bankName,
     bankBranch: acc.bankBranch,
     openedOn: acc.openedOn,
+    statementDay: acc.statementDay,
+    repaymentDay: acc.repaymentDay,
+    creditLimitCents: acc.creditLimitCents,
+    counterparty: acc.counterparty,
+    interestRateBp: acc.interestRateBp,
+    interestStartDate: acc.interestStartDate,
+    depositTermMonths: acc.depositTermMonths,
+    depositStartDate: acc.depositStartDate,
+    reminderDaysBefore: acc.reminderDaysBefore,
     createdAt: acc.createdAt,
     updatedAt: acc.updatedAt,
   }));
@@ -157,7 +189,10 @@ export function buildLedgerExportPayload(params: {
     updatedAt: tx.updatedAt,
   }));
 
-  const settings = { themePreference };
+  const settings = {
+    themePreference,
+    appSettings: filterExportableAppSettings(params.appSettings),
+  };
   const checksum = computeBackupCoreChecksum({
     settings,
     accounts,
@@ -211,7 +246,7 @@ export function buildExportFilename(now: Date = new Date()): string {
 }
 
 /**
- * 严格校验全量账本与配置 JSON（兼容 v2 / v3 / v4，校验字段类型、引用外键、银行卡规范与完整性校验指纹）。
+ * 严格校验全量账本与配置 JSON（兼容 v2 ~ v5，校验字段类型、引用外键、银行卡规范与完整性校验指纹）。
  */
 export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport {
   let parsed: unknown;
@@ -273,17 +308,38 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
     if (a.kind !== undefined && (typeof a.kind !== 'string' || !VALID_ACCOUNT_KINDS.has(a.kind))) {
       throw new Error(`账户「${name}」的 kind 无效`);
     }
-    const resolvedKind: AccountKind = kindForCategory(typedCategory);
+    // 模板类型：显式字段优先，非法拒绝；旧备份缺失按 category 推导；与子类型不匹配时以子类型映射为准（宽容）
+    let templateType: AccountTemplateType = templateForCategory(typedCategory);
+    if (a.templateType !== undefined) {
+      if (typeof a.templateType !== 'string' || !VALID_ACCOUNT_TEMPLATES.has(a.templateType)) {
+        throw new Error(`账户「${name}」的 templateType 无效`);
+      }
+      if (getAccountTemplateMeta(a.templateType as AccountTemplateType).categories.includes(typedCategory)) {
+        templateType = a.templateType as AccountTemplateType;
+      }
+    }
+    const resolvedKind: AccountKind = kindForTemplate(templateType);
     const balanceCents = a.balanceCents;
     if (typeof balanceCents !== 'number' || !Number.isSafeInteger(balanceCents)) {
       throw new Error(`账户「${name}」的余额必须为安全整数（分）`);
     }
 
-    const cardInfo = normalizeAccountCardInfo(typedCategory, {
+    const cardInfo = normalizeAccountCardInfo({
       cardNumber: typeof a.cardNumber === 'string' ? a.cardNumber : '',
       bankName: typeof a.bankName === 'string' ? a.bankName : '',
       bankBranch: typeof a.bankBranch === 'string' ? a.bankBranch : '',
       openedOn: typeof a.openedOn === 'string' ? a.openedOn : '',
+    });
+    const extraInfo = normalizeAccountExtraInfo(templateType, {
+      statementDay: typeof a.statementDay === 'number' ? a.statementDay : null,
+      repaymentDay: typeof a.repaymentDay === 'number' ? a.repaymentDay : null,
+      creditLimitCents: typeof a.creditLimitCents === 'number' ? a.creditLimitCents : null,
+      counterparty: typeof a.counterparty === 'string' ? a.counterparty : null,
+      interestRateBp: typeof a.interestRateBp === 'number' ? a.interestRateBp : null,
+      interestStartDate: typeof a.interestStartDate === 'string' ? a.interestStartDate : null,
+      depositTermMonths: typeof a.depositTermMonths === 'number' ? a.depositTermMonths : null,
+      depositStartDate: typeof a.depositStartDate === 'string' ? a.depositStartDate : null,
+      reminderDaysBefore: typeof a.reminderDaysBefore === 'number' ? a.reminderDaysBefore : null,
     });
 
     const color =
@@ -301,13 +357,17 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
       kindLabel: resolvedKind === 'liability' ? '负债' : '资产',
       category: typedCategory,
       categoryLabel: getAccountCategoryMeta(typedCategory).label,
+      templateType,
+      templateLabel: getAccountTemplateMeta(templateType).label,
       balanceCents,
       balanceYuan: formatCentsPlain(balanceCents, false),
-      includeInNetWorth: a.includeInNetWorth !== false,
-      includeInTotalAssets:
-        typeof a.includeInTotalAssets === 'boolean'
-          ? a.includeInTotalAssets
-          : a.includeInNetWorth !== false,
+      ...enforceSwitchHierarchy({
+        includeInTotalAssets:
+          typeof a.includeInTotalAssets === 'boolean'
+            ? a.includeInTotalAssets
+            : a.includeInNetWorth !== false,
+        includeInNetWorth: a.includeInNetWorth !== false,
+      }),
       isSelectable: a.isSelectable !== false,
       icon,
       color,
@@ -318,6 +378,7 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
       bankName: cardInfo.bankName,
       bankBranch: cardInfo.bankBranch,
       openedOn: cardInfo.openedOn,
+      ...extraInfo,
       createdAt: typeof a.createdAt === 'string' && a.createdAt ? a.createdAt : fallbackNow,
       updatedAt: typeof a.updatedAt === 'string' && a.updatedAt ? a.updatedAt : fallbackNow,
     });
@@ -577,14 +638,19 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
     });
   }
 
-  // 5. 解析外观配置
+  // 5. 解析外观与可备份应用配置
   let themePreference: ThemePreference = 'system';
+  let appSettings: Record<string, string> = {};
   if (obj.settings && typeof obj.settings === 'object' && !Array.isArray(obj.settings)) {
-    const pref = (obj.settings as Record<string, unknown>).themePreference;
+    const rawSettings = obj.settings as Record<string, unknown>;
+    const pref = rawSettings.themePreference;
     if (typeof pref === 'string' && VALID_THEME_PREFS.has(pref)) {
       themePreference = pref as ThemePreference;
     }
+    appSettings = filterExportableAppSettings(rawSettings.appSettings);
   }
+  // 旧版备份可能携带已移除的全局图标风格字段（iconStylePreference），按未知字段宽容忽略
+  const normalizedSettings = { themePreference, appSettings };
 
   // 6. 校验完整性指纹（若存在指纹且与核心数据计算不一致，发出警示但允许确认后导入）
   const warnings: string[] = [];
@@ -624,14 +690,14 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
     integrity: {
       algorithm: CHECKSUM_ALGORITHM,
       checksum: computeBackupCoreChecksum({
-        settings: { themePreference },
+        settings: normalizedSettings,
         accounts,
         categories,
         quickTemplates,
         transactions,
       }),
     },
-    settings: { themePreference },
+    settings: normalizedSettings,
     summary: {
       netWorthCents: netWorth.netWorthCents,
       netWorthYuan: formatCentsPlain(netWorth.netWorthCents, false),

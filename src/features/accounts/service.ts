@@ -1,10 +1,12 @@
 import type { SqlExecutor } from '../../db/types';
+import { traceWriteOperation } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import {
   findAccountById,
   findAllAccounts,
   getNextAccountSortOrder,
   insertAccountRow,
+  reorderAccounts as reorderAccountRows,
   setAccountArchivedFlag,
   setAccountBalanceExact,
   updateAccountRow,
@@ -12,8 +14,10 @@ import {
 import {
   computeNetWorthSummary,
   kindForCategory,
+  normalizeAccountExtraInfo,
   normalizeCreateAccountInput,
   normalizeUpdateAccountInput,
+  templateForCategory,
   validateAccountBalanceCents,
 } from './rules';
 import type { Account, CreateAccountInput, NetWorthSummary, UpdateAccountInput } from './types';
@@ -62,38 +66,92 @@ export async function getAssetOverview(db: SqlExecutor): Promise<AssetOverview> 
   };
 }
 
+/**
+ * 诊断快照：账户写操作前后状态（单事件聚合日志的 before / after）。
+ * 完整卡号绝不入日志，以 hasCardInfo 布尔表达；其余金额、开关、日期与标识均可记录。
+ */
+function accountLogSnapshot(account: Account): Record<string, unknown> {
+  return {
+    id: account.id,
+    name: account.name,
+    templateType: account.templateType,
+    category: account.category,
+    balanceCents: account.balanceCents,
+    includeInTotalAssets: account.includeInTotalAssets,
+    includeInNetWorth: account.includeInNetWorth,
+    isSelectable: account.isSelectable,
+    isArchived: account.isArchived,
+    hasCardInfo: Boolean(account.cardNumber),
+    bankName: account.bankName,
+    bankBranch: account.bankBranch,
+    openedOn: account.openedOn,
+    statementDay: account.statementDay,
+    repaymentDay: account.repaymentDay,
+    creditLimitCents: account.creditLimitCents,
+    counterparty: account.counterparty,
+    interestRateBp: account.interestRateBp,
+    interestStartDate: account.interestStartDate,
+    depositTermMonths: account.depositTermMonths,
+    depositStartDate: account.depositStartDate,
+    reminderDaysBefore: account.reminderDaysBefore,
+  };
+}
+
 export async function createAccount(
   db: SqlExecutor,
   rawInput: CreateAccountInput
 ): Promise<Account> {
-  const input = normalizeCreateAccountInput(rawInput);
-  const now = new Date().toISOString();
-  const sortOrder = await getNextAccountSortOrder(db);
+  let created: Account | null = null;
+  return traceWriteOperation({
+    module: 'accounts',
+    event: 'account_created',
+    message: '创建账户',
+    context: () => (created ? { after: accountLogSnapshot(created) } : {}),
+    run: async (step) => {
+      const input = normalizeCreateAccountInput(rawInput);
+      const templateType = input.templateType ?? templateForCategory(input.category);
+      step('规整输入', { templateType, category: input.category });
+      const now = new Date().toISOString();
+      const sortOrder = await getNextAccountSortOrder(db);
 
-  const account: Account = {
-    id: createId('acc'),
-    name: input.name,
-    kind: kindForCategory(input.category),
-    category: input.category,
-    balanceCents: input.initialBalanceCents,
-    includeInNetWorth: input.includeInNetWorth ?? true,
-    includeInTotalAssets: input.includeInTotalAssets ?? true,
-    isSelectable: input.isSelectable ?? true,
-    icon: input.icon,
-    color: input.color,
-    note: input.note ?? '',
-    cardNumber: input.cardNumber ?? '',
-    bankName: input.bankName ?? '',
-    bankBranch: input.bankBranch ?? '',
-    openedOn: input.openedOn ?? '',
-    isArchived: false,
-    sortOrder,
-    createdAt: now,
-    updatedAt: now,
-  };
+      const account: Account = {
+        id: createId('acc'),
+        name: input.name,
+        kind: kindForCategory(input.category),
+        templateType,
+        category: input.category,
+        balanceCents: input.initialBalanceCents,
+        includeInNetWorth: input.includeInNetWorth ?? true,
+        includeInTotalAssets: input.includeInTotalAssets ?? true,
+        isSelectable: input.isSelectable ?? true,
+        icon: input.icon,
+        color: input.color,
+        note: input.note ?? '',
+        cardNumber: input.cardNumber ?? '',
+        bankName: input.bankName ?? '',
+        bankBranch: input.bankBranch ?? '',
+        openedOn: input.openedOn ?? '',
+        statementDay: input.statementDay ?? null,
+        repaymentDay: input.repaymentDay ?? null,
+        creditLimitCents: input.creditLimitCents ?? null,
+        counterparty: input.counterparty ?? null,
+        interestRateBp: input.interestRateBp ?? null,
+        interestStartDate: input.interestStartDate ?? null,
+        depositTermMonths: input.depositTermMonths ?? null,
+        depositStartDate: input.depositStartDate ?? null,
+        reminderDaysBefore: input.reminderDaysBefore ?? null,
+        isArchived: false,
+        sortOrder,
+        createdAt: now,
+        updatedAt: now,
+      };
 
-  await insertAccountRow(db, account);
-  return account;
+      await insertAccountRow(db, account);
+      step('写入账户行', { accountId: account.id, balanceCents: account.balanceCents });
+      created = account;
+      return account;
+    },
+  });
 }
 
 export async function updateAccount(
@@ -101,34 +159,55 @@ export async function updateAccount(
   id: string,
   rawInput: UpdateAccountInput
 ): Promise<Account> {
-  const input = normalizeUpdateAccountInput(rawInput);
-  const existing = await findAccountById(db, id);
-  if (!existing) {
-    throw new Error('账户不存在');
-  }
+  let before: Account | null = null;
+  let after: Account | null = null;
+  return traceWriteOperation({
+    module: 'accounts',
+    event: 'account_updated',
+    message: '更新账户资料',
+    context: () => ({
+      ...(before ? { before: accountLogSnapshot(before) } : {}),
+      ...(after ? { after: accountLogSnapshot(after) } : {}),
+    }),
+    run: async (step) => {
+      const existing = await findAccountById(db, id);
+      if (!existing) {
+        throw new Error('账户不存在');
+      }
+      before = existing;
+      step('读取账户快照', { accountId: id });
+      // 模板类型与子类型创建后锁定：编辑一律沿用原值
+      const input = normalizeUpdateAccountInput(existing, rawInput);
 
-  // 关闭「交易可选」时须保证仍剩至少一个未归档且可选的账户，否则记一笔账户条为空
-  if (existing.isSelectable && !input.isSelectable && !existing.isArchived) {
-    const activeAccounts = await findAllAccounts(db, false);
-    const remainingSelectable = activeAccounts.filter(
-      (acc) => acc.id !== id && acc.isSelectable
-    );
-    if (remainingSelectable.length === 0) {
-      throw new Error('至少需要保留一个可选账户');
-    }
-  }
-  const now = new Date().toISOString();
-  await updateAccountRow(db, id, {
-    ...input,
-    kind: kindForCategory(input.category),
-    updatedAt: now,
+      // 关闭「交易可选」时须保证仍剩至少一个未归档且可选的账户，否则记一笔账户条为空
+      if (existing.isSelectable && !input.isSelectable && !existing.isArchived) {
+        const activeAccounts = await findAllAccounts(db, false);
+        const remainingSelectable = activeAccounts.filter(
+          (acc) => acc.id !== id && acc.isSelectable
+        );
+        if (remainingSelectable.length === 0) {
+          throw new Error('至少需要保留一个可选账户');
+        }
+        step('校验可选账户保护', { remainingSelectable: remainingSelectable.length });
+      }
+      const now = new Date().toISOString();
+      await updateAccountRow(db, id, {
+        ...input,
+        // 模板专属可空字段显式归一（undefined → null），保证整列覆盖写入
+        ...normalizeAccountExtraInfo(existing.templateType, input),
+        kind: existing.kind,
+        updatedAt: now,
+      });
+      step('写入账户行', { accountId: id });
+
+      const updated = await findAccountById(db, id);
+      if (!updated) {
+        throw new Error('更新账户后读取失败');
+      }
+      after = updated;
+      return updated;
+    },
   });
-
-  const updated = await findAccountById(db, id);
-  if (!updated) {
-    throw new Error('更新账户后读取失败');
-  }
-  return updated;
 }
 
 /**
@@ -140,59 +219,149 @@ export async function adjustAccountBalance(
   id: string,
   targetBalanceCents: number
 ): Promise<{ account: Account; deltaCents: number }> {
-  const validated = validateAccountBalanceCents(targetBalanceCents);
-  const existing = await findAccountById(db, id);
-  if (!existing) {
-    throw new Error('账户不存在');
-  }
+  let before: Account | null = null;
+  let after: Account | null = null;
+  let deltaCents = 0;
+  return traceWriteOperation({
+    module: 'accounts',
+    event: 'balance_settled',
+    message: '平账直接修改账户余额',
+    context: () => ({
+      ...(before ? { before: { id: before.id, balanceCents: before.balanceCents } } : {}),
+      ...(after ? { after: { id: after.id, balanceCents: after.balanceCents } } : {}),
+      deltaCents,
+    }),
+    run: async (step) => {
+      const validated = validateAccountBalanceCents(targetBalanceCents);
+      const existing = await findAccountById(db, id);
+      if (!existing) {
+        throw new Error('账户不存在');
+      }
+      before = existing;
+      step('读取账户快照', { accountId: id, balanceCents: existing.balanceCents });
 
-  const deltaCents = validated - existing.balanceCents;
-  const now = new Date().toISOString();
-  await setAccountBalanceExact(db, id, validated, now);
+      deltaCents = validated - existing.balanceCents;
+      const now = new Date().toISOString();
+      await setAccountBalanceExact(db, id, validated, now);
+      step('写入目标余额', { targetBalanceCents: validated, deltaCents });
 
-  const updated = await findAccountById(db, id);
-  if (!updated) {
-    throw new Error('平账后读取账户失败');
+      const updated = await findAccountById(db, id);
+      if (!updated) {
+        throw new Error('平账后读取账户失败');
+      }
+      after = updated;
+      return { account: updated, deltaCents };
+    },
+  });
+}
+
+/** 批量重排账户顺序（拖拽排序落库，单事务原子写入；单事件聚合日志） */
+export async function reorderAccounts(
+  db: SqlExecutor,
+  orderedIds: readonly string[]
+): Promise<void> {
+  if (orderedIds.length === 0) {
+    return;
   }
-  return { account: updated, deltaCents };
+  let beforeOrder: string[] = [];
+  return traceWriteOperation({
+    module: 'accounts',
+    event: 'accounts_reordered',
+    message: '批量重排账户顺序',
+    context: () => ({
+      count: orderedIds.length,
+      before: { order: beforeOrder },
+      after: { order: [...orderedIds] },
+    }),
+    run: async (step) => {
+      const uniqueIds = new Set(orderedIds);
+      if (uniqueIds.size !== orderedIds.length) {
+        throw new Error('排序列表存在重复账户');
+      }
+      beforeOrder = (await findAllAccounts(db, true)).map((acc) => acc.id);
+      const unknown = orderedIds.filter((id) => !beforeOrder.includes(id));
+      if (unknown.length > 0) {
+        throw new Error('排序列表包含不存在的账户');
+      }
+      step('校验排序列表', { count: orderedIds.length });
+      await reorderAccountRows(db, orderedIds);
+      step('批量写入排序');
+    },
+  });
 }
 
 export async function archiveAccount(db: SqlExecutor, id: string): Promise<Account> {
-  const existing = await findAccountById(db, id);
-  if (!existing) {
-    throw new Error('账户不存在');
-  }
-  const activeAccounts = await findAllAccounts(db, false);
-  if (!existing.isArchived && activeAccounts.length <= 1) {
-    throw new Error('至少需要保留一个可用账户');
-  }
-  // 归档最后一个可选账户同样会让记一笔无账户可用
-  if (!existing.isArchived && existing.isSelectable) {
-    const remainingSelectable = activeAccounts.filter(
-      (acc) => acc.id !== id && acc.isSelectable
-    );
-    if (remainingSelectable.length === 0) {
-      throw new Error('至少需要保留一个可选账户');
-    }
-  }
+  let before: Account | null = null;
+  let after: Account | null = null;
+  return traceWriteOperation({
+    module: 'accounts',
+    event: 'account_archived',
+    message: '归档账户',
+    level: 'warn',
+    context: () => ({
+      ...(before ? { before: { id: before.id, isArchived: before.isArchived } } : {}),
+      ...(after ? { after: { id: after.id, isArchived: after.isArchived } } : {}),
+    }),
+    run: async (step) => {
+      const existing = await findAccountById(db, id);
+      if (!existing) {
+        throw new Error('账户不存在');
+      }
+      before = existing;
+      const activeAccounts = await findAllAccounts(db, false);
+      if (!existing.isArchived && activeAccounts.length <= 1) {
+        throw new Error('至少需要保留一个可用账户');
+      }
+      // 归档最后一个可选账户同样会让记一笔无账户可用
+      if (!existing.isArchived && existing.isSelectable) {
+        const remainingSelectable = activeAccounts.filter(
+          (acc) => acc.id !== id && acc.isSelectable
+        );
+        if (remainingSelectable.length === 0) {
+          throw new Error('至少需要保留一个可选账户');
+        }
+      }
+      step('校验保留账户保护', { accountId: id, activeCount: activeAccounts.length });
 
-  await setAccountArchivedFlag(db, id, true, new Date().toISOString());
-  const updated = await findAccountById(db, id);
-  if (!updated) {
-    throw new Error('归档账户后读取失败');
-  }
-  return updated;
+      await setAccountArchivedFlag(db, id, true, new Date().toISOString());
+      step('写入归档标记', { accountId: id });
+      const updated = await findAccountById(db, id);
+      if (!updated) {
+        throw new Error('归档账户后读取失败');
+      }
+      after = updated;
+      return updated;
+    },
+  });
 }
 
 export async function restoreAccount(db: SqlExecutor, id: string): Promise<Account> {
-  const existing = await findAccountById(db, id);
-  if (!existing) {
-    throw new Error('账户不存在');
-  }
-  await setAccountArchivedFlag(db, id, false, new Date().toISOString());
-  const updated = await findAccountById(db, id);
-  if (!updated) {
-    throw new Error('恢复账户后读取失败');
-  }
-  return updated;
+  let before: Account | null = null;
+  let after: Account | null = null;
+  return traceWriteOperation({
+    module: 'accounts',
+    event: 'account_restored',
+    message: '恢复已归档账户',
+    level: 'warn',
+    context: () => ({
+      ...(before ? { before: { id: before.id, isArchived: before.isArchived } } : {}),
+      ...(after ? { after: { id: after.id, isArchived: after.isArchived } } : {}),
+    }),
+    run: async (step) => {
+      const existing = await findAccountById(db, id);
+      if (!existing) {
+        throw new Error('账户不存在');
+      }
+      before = existing;
+      step('读取账户快照', { accountId: id, isArchived: existing.isArchived });
+      await setAccountArchivedFlag(db, id, false, new Date().toISOString());
+      step('写入恢复标记', { accountId: id });
+      const updated = await findAccountById(db, id);
+      if (!updated) {
+        throw new Error('恢复账户后读取失败');
+      }
+      after = updated;
+      return updated;
+    },
+  });
 }

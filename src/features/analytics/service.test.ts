@@ -3,8 +3,16 @@ import { createNodeTestDatabase } from '../../db/node-test-client';
 import { initializeSchema } from '../../db/schema';
 import { seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
-import { createRefundTransaction, createTransaction } from '../transactions/service';
-import { getMonthlyAnalytics, getScopedAnalytics } from './service';
+import {
+  createRefundTransaction,
+  createRepaymentTransaction,
+  createTransaction,
+} from '../transactions/service';
+import {
+  getAccountDashboardReport,
+  getMonthlyAnalytics,
+  getScopedAnalytics,
+} from './service';
 
 describe('analytics 账务分析服务集成测试（真实 SQLite）', () => {
   let db: SqlExecutor;
@@ -268,5 +276,149 @@ describe('analytics 账务分析服务集成测试（真实 SQLite）', () => {
     });
     expect(report.topExpenses).toHaveLength(2);
     expect(report.topExpenses[0]?.effectiveCents).toBe(18_000);
+  });
+});
+
+describe('analytics 单账户看板服务集成测试（真实 SQLite）', () => {
+  let db: SqlExecutor;
+  let close: () => void;
+
+  beforeEach(async () => {
+    const conn = createNodeTestDatabase(':memory:');
+    db = conn.db;
+    close = conn.close;
+    await initializeSchema(db);
+    await seedDefaultData(db);
+
+    const now = new Date().toISOString();
+    const extraAccounts = [
+      ['acc_wechat', '微信零钱', 'asset', 'digital', 0, 1, 'chatbubble-ellipses-outline', '#059669', 15],
+      ['acc_bank', '银行储蓄卡', 'asset', 'bank', 0, 1, 'card-outline', '#0F766E', 30],
+      ['acc_credit', '信用卡', 'liability', 'credit', 0, 1, 'card-outline', '#E11D48', 50],
+    ] as const;
+    for (const [id, name, kind, category, bal, include, icon, color, sortOrder] of extraAccounts) {
+      await db.run(
+        `INSERT INTO accounts (
+          id, name, kind, category, balance_cents, include_in_net_worth,
+          icon, color, note, is_archived, sort_order, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0, ?, ?, ?)`,
+        [id, name, kind, category, bal, include, icon, color, sortOrder, now, now]
+      );
+    }
+  });
+
+  afterEach(() => {
+    close();
+  });
+
+  it('单次聚合账户视角流入流出：转账双向、退款抵扣、还款含手续费、双窗口与分类构成', async () => {
+    // 微信视角：收入 1000、支出 150、退款 50（抵扣）、转出 200 到银行、收到银行转入 80、转出还款 300 + 手续费 12
+    await createTransaction(db, {
+      type: 'income',
+      amountCents: 100_000,
+      categoryId: 'cat_inc_salary',
+      accountId: 'acc_wechat',
+      toAccountId: null,
+      occurredOn: '2026-11-05',
+    });
+    const expense = await createTransaction(db, {
+      type: 'expense',
+      amountCents: 15_000,
+      categoryId: 'cat_exp_food',
+      accountId: 'acc_wechat',
+      toAccountId: null,
+      occurredOn: '2026-11-10',
+    });
+    await createRefundTransaction(db, {
+      originalTransactionId: expense.id,
+      amountCents: 5_000,
+      accountId: 'acc_wechat',
+      occurredOn: '2026-11-12',
+    });
+    await createTransaction(db, {
+      type: 'transfer',
+      amountCents: 20_000,
+      categoryId: null,
+      accountId: 'acc_wechat',
+      toAccountId: 'acc_bank',
+      occurredOn: '2026-11-15',
+    });
+    await createTransaction(db, {
+      type: 'transfer',
+      amountCents: 8_000,
+      categoryId: null,
+      accountId: 'acc_bank',
+      toAccountId: 'acc_wechat',
+      occurredOn: '2026-11-16',
+    });
+    // 先给信用卡制造欠款，再还款（还款额不得超过当前欠款）
+    await createTransaction(db, {
+      type: 'expense',
+      amountCents: 50_000,
+      categoryId: 'cat_exp_shopping',
+      accountId: 'acc_credit',
+      toAccountId: null,
+      occurredOn: '2026-10-01',
+    });
+    await createRepaymentTransaction(db, {
+      liabilityAccountId: 'acc_credit',
+      sourceAccountId: 'acc_wechat',
+      amountCents: 30_000,
+      feeCents: 1_200,
+      occurredOn: '2026-11-20',
+    });
+
+    const data = await getAccountDashboardReport(db, 'acc_wechat', '2026-11-30');
+    expect(data).not.toBeNull();
+    expect(data!.account.name).toBe('微信零钱');
+    // 流入 = 100000 + 8000；流出 = 15000 − 5000 + 20000 + 30000 + 1200（手续费为普通支出）
+    expect(data!.report.totals).toEqual({
+      inflowCents: 108_000,
+      outflowCents: 61_200,
+      netCents: 46_800,
+      count: 7,
+    });
+    expect(data!.report.dailyPoints).toHaveLength(30);
+    expect(data!.report.monthlyPoints).toHaveLength(12);
+    // 11 月：流入 108000；流出 61200（10 月信用卡支出不属于本账户）
+    const nov = data!.report.monthlyPoints[11]!;
+    expect(nov.key).toBe('2026-11');
+    expect(nov.inflowCents).toBe(108_000);
+    expect(nov.outflowCents).toBe(61_200);
+    // 分类构成：餐饮净 10000 + 手续费落「其他支出」1200，退款已抵扣，转账 / 还款不进分类
+    const shares = data!.report.expenseCategories;
+    expect(shares).toHaveLength(2);
+    expect(shares[0]!.name).toBe('餐饮美食');
+    expect(shares[0]!.totalCents).toBe(10_000);
+    expect(shares[0]!.percentage).toBe(89.3);
+    expect(shares[1]!.totalCents).toBe(1_200);
+  });
+
+  it('负债账户视角：消费计流出、收到还款计流入；不存在的账户返回 null', async () => {
+    await createTransaction(db, {
+      type: 'expense',
+      amountCents: 50_000,
+      categoryId: 'cat_exp_shopping',
+      accountId: 'acc_credit',
+      toAccountId: null,
+      occurredOn: '2026-11-02',
+    });
+    await createRepaymentTransaction(db, {
+      liabilityAccountId: 'acc_credit',
+      sourceAccountId: 'acc_bank',
+      amountCents: 20_000,
+      occurredOn: '2026-11-20',
+    });
+
+    const data = await getAccountDashboardReport(db, 'acc_credit', '2026-11-30');
+    expect(data!.report.totals).toEqual({
+      inflowCents: 20_000,
+      outflowCents: 50_000,
+      netCents: -30_000,
+      count: 2,
+    });
+    expect(data!.account.balanceCents).toBe(-30_000);
+
+    expect(await getAccountDashboardReport(db, 'acc_missing', '2026-11-30')).toBeNull();
   });
 });

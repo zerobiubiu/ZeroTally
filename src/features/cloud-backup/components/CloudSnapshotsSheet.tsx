@@ -16,7 +16,7 @@ import { AppIcon } from '../../../shared/ui/AppIcon';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import { EmptyState } from '../../../shared/ui/EmptyState';
 import { useTheme } from '../../../theme/theme-context';
-import { formatCloudTimestamp, formatSnapshotSize } from '../rules';
+import { formatCloudTimestamp, formatSnapshotSize, isAutoCloudSnapshotFilename } from '../rules';
 import type { CloudProviderId, CloudSnapshotItem } from '../types';
 
 export interface CloudSnapshotsSheetProps {
@@ -136,7 +136,9 @@ export function CloudSnapshotsSheet({
         />
       ) : (
         <View style={{ gap: theme.spacing.sm }}>
-          {snapshots.map((item, idx) => (
+          {snapshots.map((item, idx) => {
+            const isAuto = isAutoCloudSnapshotFilename(item.filename);
+            return (
             <View
               key={`${item.provider}-${item.id}`}
               style={[
@@ -160,8 +162,29 @@ export function CloudSnapshotsSheet({
                       fontWeight: theme.fontWeight.semibold,
                     }}
                   >
-                    {formatCloudTimestamp(item.modifiedAt)}
+                    {isAuto ? '自动备份（单文件滚动）' : formatCloudTimestamp(item.modifiedAt)}
                   </Text>
+                  {isAuto ? (
+                    <View
+                      style={[
+                        styles.latestBadge,
+                        {
+                          backgroundColor: theme.colors.chipInactive,
+                          borderRadius: theme.radius.full,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: theme.colors.textMuted,
+                          fontSize: 11,
+                          fontWeight: theme.fontWeight.semibold,
+                        }}
+                      >
+                        自动
+                      </Text>
+                    </View>
+                  ) : null}
                   {idx === 0 ? (
                     <View
                       style={[
@@ -224,28 +247,31 @@ export function CloudSnapshotsSheet({
                   </Text>
                 </Pressable>
 
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`删除 ${item.filename}`}
-                  onPress={() => {
-                    hapticLight();
-                    sheetRef.current?.dismiss(() => onRequestDelete(item));
-                  }}
-                  hitSlop={6}
-                  style={({ pressed }) => [
-                    styles.deleteBtn,
-                    {
-                      backgroundColor: theme.colors.expenseSubtle,
-                      borderRadius: theme.radius.full,
-                    },
-                    pressed && { opacity: theme.opacity.pressed },
-                  ]}
-                >
-                  <AppIcon name="trash-outline" size={15} color={theme.colors.expense} />
-                </Pressable>
+                {isAuto ? null : (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`删除 ${item.filename}`}
+                    onPress={() => {
+                      hapticLight();
+                      sheetRef.current?.dismiss(() => onRequestDelete(item));
+                    }}
+                    hitSlop={6}
+                    style={({ pressed }) => [
+                      styles.deleteBtn,
+                      {
+                        backgroundColor: theme.colors.expenseSubtle,
+                        borderRadius: theme.radius.full,
+                      },
+                      pressed && { opacity: theme.opacity.pressed },
+                    ]}
+                  >
+                    <AppIcon name="trash-outline" size={15} color={theme.colors.expense} />
+                  </Pressable>
+                )}
               </View>
             </View>
-          ))}
+            );
+          })}
         </View>
       )}
     </BottomSheet>

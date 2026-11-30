@@ -155,6 +155,7 @@ export function BottomSheet({
   const [mounted, setMounted] = useState(visible);
   const [expanded, setExpanded] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
+  const [keyboardHeight, setKeyboardHeight] = useState(0);
   if (visible && !mounted) {
     setMounted(true);
     if (expanded) {
@@ -287,9 +288,10 @@ export function BottomSheet({
     if (!mounted || !avoidKeyboard) {
       return;
     }
-    const showSub = Keyboard.addListener('keyboardDidShow', () => {
+    const showSub = Keyboard.addListener('keyboardDidShow', (e) => {
       keyboardVisibleRef.current = true;
       setKeyboardVisible(true);
+      setKeyboardHeight(e.endCoordinates?.height ?? 0);
       if (expandable && !expandedRef.current && !closingRef.current) {
         animateToSnap(true, false);
       }
@@ -297,6 +299,7 @@ export function BottomSheet({
     const hideSub = Keyboard.addListener('keyboardDidHide', () => {
       keyboardVisibleRef.current = false;
       setKeyboardVisible(false);
+      setKeyboardHeight(0);
     });
     return () => {
       showSub.remove();
@@ -633,6 +636,14 @@ export function BottomSheet({
 
   const useSeparateHeaderAndBodyGestures = scrollable || dragHandleOnly;
 
+  // 键盘弹起时 KAV padding 已把容器压缩到键盘上缘；两段式固定高度必须同步扣减键盘高度，
+  // 否则「固定全屏高 + 容器上移」双重叠加会把浮窗顶部顶出屏幕（搜索框在 header 的场景尤其明显）
+  const keyboardSafeHeight =
+    avoidKeyboard && keyboardVisible && keyboardHeight > 0
+      ? Math.max(200, windowHeight - keyboardHeight - topInset - 18)
+      : expandedHeight;
+  const renderedSheetHeight = Math.min(expandedHeight, keyboardSafeHeight);
+
   const bodyNode = scrollable ? (
     <GestureDetector gesture={bodyScrollGesture}>
       <ScrollView
@@ -683,7 +694,7 @@ export function BottomSheet({
             includeBottomInset && !renderedFooter ? Math.max(insets.bottom, theme.spacing.lg) : 0,
           transform: [{ translateY }],
         },
-        expandable ? { height: expandedHeight } : maxHeight !== undefined ? { maxHeight } : null,
+        expandable ? { height: renderedSheetHeight } : maxHeight !== undefined ? { maxHeight } : null,
       ]}
     >
       {/* 仅两段式支持上拉时铺设越界垫底，防止上拉微阻尼时屏底露缝 */}

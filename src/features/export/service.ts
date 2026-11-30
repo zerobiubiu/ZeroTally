@@ -1,9 +1,17 @@
+import { markCategoriesSeeded } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
+import { traceWriteOperation } from '../../shared/diagnostics/logger';
 import type { ThemePreference } from '../../theme/theme-context';
-import { findAllAccounts } from '../accounts/repository';
+import { findAllAccounts, insertAccountRow } from '../accounts/repository';
 import { findCategories } from '../categories/repository';
 import { findAllQuickTemplates } from '../quick-record/repository';
-import { getThemePreferenceSetting, setThemePreferenceSetting } from '../settings/repository';
+import {
+  getThemePreferenceSetting,
+  LEDGER_REFERENCING_SETTING_KEYS,
+  readExportableAppSettings,
+  setAppSetting,
+  setThemePreferenceSetting,
+} from '../settings/repository';
 import { findAllTransactionsForExport } from '../transactions/repository';
 import {
   buildExportFilename,
@@ -20,32 +28,56 @@ export async function generateLedgerExport(
   db: SqlExecutor,
   now: Date = new Date()
 ): Promise<GeneratedExportArtifact> {
-  const [accounts, categories, transactions, quickTemplates, themePreference] = await Promise.all([
-    findAllAccounts(db, true),
-    findCategories(db, { includeArchived: true }),
-    findAllTransactionsForExport(db),
-    findAllQuickTemplates(db),
-    getThemePreferenceSetting(db),
-  ]);
+  let counts: Record<string, number> = {};
+  return traceWriteOperation({
+    module: 'export',
+    event: 'ledger_export_generated',
+    message: '生成全量账本导出',
+    context: () => ({ after: counts }),
+    run: async (step) => {
+      const [accounts, categories, transactions, quickTemplates, themePreference, appSettings] =
+        await Promise.all([
+          findAllAccounts(db, true),
+          findCategories(db, { includeArchived: true }),
+          findAllTransactionsForExport(db),
+          findAllQuickTemplates(db),
+          getThemePreferenceSetting(db),
+          readExportableAppSettings(db),
+        ]);
+      step('读取全量账本与配置', {
+        accountCount: accounts.length,
+        transactionCount: transactions.length,
+      });
 
-  const payload = buildLedgerExportPayload({
-    accounts,
-    categories,
-    transactions,
-    quickTemplates,
-    themePreference,
-    exportedAt: now.toISOString(),
+      const payload = buildLedgerExportPayload({
+        accounts,
+        categories,
+        transactions,
+        quickTemplates,
+        themePreference,
+        appSettings,
+        exportedAt: now.toISOString(),
+      });
+      step('构建导出产物');
+
+      counts = {
+        accountCount: payload.accounts.length,
+        categoryCount: payload.categories.length,
+        transactionCount: payload.transactions.length,
+        quickTemplateCount: payload.quickTemplates.length,
+        settingCount: Object.keys(payload.settings.appSettings).length,
+      };
+      return {
+        filename: buildExportFilename(now),
+        mimeType: 'application/json',
+        content: serializeLedgerToJson(payload),
+        transactionCount: payload.transactions.length,
+        accountCount: payload.accounts.length,
+        categoryCount: payload.categories.length,
+        quickTemplateCount: payload.quickTemplates.length,
+      };
+    },
   });
-
-  return {
-    filename: buildExportFilename(now),
-    mimeType: 'application/json',
-    content: serializeLedgerToJson(payload),
-    transactionCount: payload.transactions.length,
-    accountCount: payload.accounts.length,
-    categoryCount: payload.categories.length,
-    quickTemplateCount: payload.quickTemplates.length,
-  };
 }
 
 /**
@@ -70,117 +102,168 @@ export async function importFullLedgerBackup(
   transactionCount: number;
 }> {
   const now = new Date().toISOString();
+  let beforeCounts: Record<string, number> = {};
 
-  await db.withTransaction(async (tx) => {
-    // 1. 按外键依赖逆序清空
-    await tx.run('DELETE FROM transactions');
-    await tx.run('DELETE FROM quick_templates');
-    await tx.run('DELETE FROM accounts');
-    await tx.run('DELETE FROM categories');
+  await traceWriteOperation({
+    module: 'export',
+    event: 'full_backup_imported',
+    message: '全量账本 JSON 导入恢复',
+    level: 'warn',
+    context: () => ({
+      before: beforeCounts,
+      after: {
+        accountCount: payload.accounts.length,
+        categoryCount: payload.categories.length,
+        quickTemplateCount: payload.quickTemplates.length,
+        transactionCount: payload.transactions.length,
+        settingCount: Object.keys(payload.settings.appSettings).length,
+      },
+    }),
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const [localAccounts, localCategories, localTransactions, localTemplates] =
+          await Promise.all([
+            findAllAccounts(tx, true),
+            findCategories(tx, { includeArchived: true }),
+            findAllTransactionsForExport(tx),
+            findAllQuickTemplates(tx),
+          ]);
+        beforeCounts = {
+          accountCount: localAccounts.length,
+          categoryCount: localCategories.length,
+          quickTemplateCount: localTemplates.length,
+          transactionCount: localTransactions.length,
+        };
+        step('读取本地账本快照', beforeCounts);
 
-    // 2. 写入账户
-    for (const acc of payload.accounts) {
-      await tx.run(
-        `INSERT INTO accounts (
-           id, name, kind, category, balance_cents, include_in_net_worth, include_in_total_assets,
-           is_selectable, icon, color, note, card_number, bank_name, bank_branch, opened_on,
-           is_archived, sort_order, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          acc.id,
-          acc.name,
-          acc.kind,
-          acc.category,
-          acc.balanceCents,
-          acc.includeInNetWorth ? 1 : 0,
-          acc.includeInTotalAssets ? 1 : 0,
-          acc.isSelectable ? 1 : 0,
-          acc.icon,
-          acc.color,
-          acc.note,
-          acc.cardNumber,
-          acc.bankName,
-          acc.bankBranch,
-          acc.openedOn,
-          acc.isArchived ? 1 : 0,
-          acc.sortOrder,
-          acc.createdAt,
-          acc.updatedAt,
-        ]
-      );
-    }
+        // 1. 按外键依赖逆序清空
+        await tx.run('DELETE FROM transactions');
+        await tx.run('DELETE FROM quick_templates');
+        await tx.run('DELETE FROM accounts');
+        await tx.run('DELETE FROM categories');
+        step('清空本地账本');
 
-    // 3. 写入分类（严格先一级后二级，满足 parent_id 外键）
-    const rootCats = payload.categories.filter((c) => c.parentId === null);
-    const childCats = payload.categories.filter((c) => c.parentId !== null);
-    for (const cat of [...rootCats, ...childCats]) {
-      await tx.run(
-        `INSERT INTO categories (
-           id, name, type, icon, color, parent_id, is_system, is_archived, sort_order, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          cat.id,
-          cat.name,
-          cat.type,
-          cat.icon,
-          cat.color,
-          cat.parentId,
-          cat.isSystem ? 1 : 0,
-          cat.isArchived ? 1 : 0,
-          cat.sortOrder,
-          cat.createdAt,
-        ]
-      );
-    }
+        // 2. 写入账户
+        for (const acc of payload.accounts) {
+          await insertAccountRow(tx, {
+            id: acc.id,
+            name: acc.name,
+            kind: acc.kind,
+            templateType: acc.templateType,
+            category: acc.category,
+            balanceCents: acc.balanceCents,
+            includeInNetWorth: acc.includeInNetWorth,
+            includeInTotalAssets: acc.includeInTotalAssets,
+            isSelectable: acc.isSelectable,
+            icon: acc.icon,
+            color: acc.color,
+            note: acc.note,
+            cardNumber: acc.cardNumber,
+            bankName: acc.bankName,
+            bankBranch: acc.bankBranch,
+            openedOn: acc.openedOn,
+            statementDay: acc.statementDay,
+            repaymentDay: acc.repaymentDay,
+            creditLimitCents: acc.creditLimitCents,
+            counterparty: acc.counterparty,
+            interestRateBp: acc.interestRateBp,
+            interestStartDate: acc.interestStartDate,
+            depositTermMonths: acc.depositTermMonths,
+            depositStartDate: acc.depositStartDate,
+            reminderDaysBefore: acc.reminderDaysBefore,
+            isArchived: acc.isArchived,
+            sortOrder: acc.sortOrder,
+            createdAt: acc.createdAt,
+            updatedAt: acc.updatedAt,
+          });
+        }
+        step('写入账户', { count: payload.accounts.length });
 
-    // 4. 写入快捷模板
-    for (const tpl of payload.quickTemplates) {
-      await tx.run(
-        `INSERT INTO quick_templates (
-           id, name, type, amount_cents, category_id, account_id, note, sort_order, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          tpl.id,
-          tpl.name,
-          tpl.type,
-          tpl.amountCents,
-          tpl.categoryId,
-          tpl.accountId,
-          tpl.note,
-          tpl.sortOrder,
-          tpl.createdAt,
-          tpl.updatedAt,
-        ]
-      );
-    }
+        // 3. 写入分类（严格先一级后二级，满足 parent_id 外键）
+        const rootCats = payload.categories.filter((c) => c.parentId === null);
+        const childCats = payload.categories.filter((c) => c.parentId !== null);
+        for (const cat of [...rootCats, ...childCats]) {
+          await tx.run(
+            `INSERT INTO categories (
+               id, name, type, icon, color, parent_id, is_system, is_archived, sort_order, created_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              cat.id,
+              cat.name,
+              cat.type,
+              cat.icon,
+              cat.color,
+              cat.parentId,
+              cat.isSystem ? 1 : 0,
+              cat.isArchived ? 1 : 0,
+              cat.sortOrder,
+              cat.createdAt,
+            ]
+          );
+        }
+        step('写入分类', { count: payload.categories.length });
 
-    // 5. 写入交易（严格先普通交易后退款交易，满足 refund_of_id 自引用外键）
-    const baseTxs = payload.transactions.filter((t) => t.type !== 'refund');
-    const refundTxs = payload.transactions.filter((t) => t.type === 'refund');
-    for (const txRow of [...baseTxs, ...refundTxs]) {
-      await tx.run(
-        `INSERT INTO transactions (
-           id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
-           occurred_on, note, created_at, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          txRow.id,
-          txRow.type,
-          txRow.amountCents,
-          txRow.categoryId,
-          txRow.accountId,
-          txRow.toAccountId,
-          txRow.refundOfId,
-          txRow.occurredOn,
-          txRow.note,
-          txRow.createdAt,
-          txRow.updatedAt,
-        ]
-      );
-    }
+        // 4. 写入快捷模板
+        for (const tpl of payload.quickTemplates) {
+          await tx.run(
+            `INSERT INTO quick_templates (
+               id, name, type, amount_cents, category_id, account_id, note, sort_order, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              tpl.id,
+              tpl.name,
+              tpl.type,
+              tpl.amountCents,
+              tpl.categoryId,
+              tpl.accountId,
+              tpl.note,
+              tpl.sortOrder,
+              tpl.createdAt,
+              tpl.updatedAt,
+            ]
+          );
+        }
+        step('写入快捷模板', { count: payload.quickTemplates.length });
 
-    // 6. 写入应用配置（外观主题）
-    await setThemePreferenceSetting(tx, payload.settings.themePreference, now);
+        // 5. 写入交易（严格先普通交易后退款交易，满足 refund_of_id 自引用外键）
+        const baseTxs = payload.transactions.filter((t) => t.type !== 'refund');
+        const refundTxs = payload.transactions.filter((t) => t.type === 'refund');
+        for (const txRow of [...baseTxs, ...refundTxs]) {
+          await tx.run(
+            `INSERT INTO transactions (
+               id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
+               occurred_on, note, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              txRow.id,
+              txRow.type,
+              txRow.amountCents,
+              txRow.categoryId,
+              txRow.accountId,
+              txRow.toAccountId,
+              txRow.refundOfId,
+              txRow.occurredOn,
+              txRow.note,
+              txRow.createdAt,
+              txRow.updatedAt,
+            ]
+          );
+        }
+        step('写入交易', { count: payload.transactions.length });
+
+        // 6. 写入应用配置（外观 / 诊断 / 预算 / 周期 / 报销 / 提醒 / 安全开关等非敏感项）并锁定分类种子完成标记
+        // 先清空引用账本实体 ID 的旧配置，避免备份未携带时残留指向已替换账户/分类/交易的悬挂数据
+        const referencePlaceholders = LEDGER_REFERENCING_SETTING_KEYS.map(() => '?').join(', ');
+        await tx.run(`DELETE FROM app_settings WHERE key IN (${referencePlaceholders})`, [
+          ...LEDGER_REFERENCING_SETTING_KEYS,
+        ]);
+        for (const [key, value] of Object.entries(payload.settings.appSettings)) {
+          await setAppSetting(tx, key, value, now, { silent: true });
+        }
+        await setThemePreferenceSetting(tx, payload.settings.themePreference, now, { silent: true });
+        await markCategoriesSeeded(tx, now);
+        step('写入应用配置', { settingCount: Object.keys(payload.settings.appSettings).length });
+      }),
   });
 
   return {

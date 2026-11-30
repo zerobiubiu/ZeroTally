@@ -3,6 +3,10 @@ import { createNodeTestDatabase } from '../../db/node-test-client';
 import { initializeSchema } from '../../db/schema';
 import { DEFAULT_WALLET_ACCOUNT_ID, seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
+import {
+  __resetDiagnosticsForTests,
+  getDiagnosticEntries,
+} from '../../shared/diagnostics/logger';
 import { getAccountById } from '../accounts/service';
 import { createTransaction } from '../transactions/service';
 import {
@@ -60,20 +64,20 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
     });
 
     const result = await listQuickRecordButtons(db, '2026-11-26');
-    expect(result.mode).toBe('recommended');
-    expect(result.items).toHaveLength(2);
-    expect(result.items[0]).toMatchObject({
+    expect(result.custom).toHaveLength(0);
+    expect(result.recommendations).toHaveLength(2);
+    expect(result.recommendations[0]).toMatchObject({
       source: 'recommended',
       categoryId: 'cat_exp_transport_metro',
       amountCents: 500,
     });
 
     // 推荐项被快速点击记账导致排名变化后，其 ID 必须保持稳定（确保 3 秒原地撤销卡片不丢失状态）
-    const coffeeBefore = result.items[1]!;
+    const coffeeBefore = result.recommendations[1]!;
     await executeQuickRecord(db, coffeeBefore, '2026-11-26');
     await executeQuickRecord(db, coffeeBefore, '2026-11-26');
     const reordered = await listQuickRecordButtons(db, '2026-11-26');
-    expect(reordered.items[0]?.id).toBe(coffeeBefore.id);
+    expect(reordered.recommendations[0]?.id).toBe(coffeeBefore.id);
   });
 
   it('支持自定义快捷模板增改删，存在自定义时优先展示自定义，并可一键入账联动余额', async () => {
@@ -98,16 +102,141 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
     expect(updated.amountCents).toBe(1500);
 
     const list = await listQuickRecordButtons(db, '2026-11-26');
-    expect(list.mode).toBe('custom');
-    expect(list.items).toHaveLength(1);
+    expect(list.custom).toHaveLength(1);
+    expect(list.recommendations).toHaveLength(0);
 
-    const tx = await executeQuickRecord(db, list.items[0]!, '2026-11-26');
+    const tx = await executeQuickRecord(db, list.custom[0]!, '2026-11-26');
     expect(tx.amountCents).toBe(1500);
     expect(tx.note).toBe('豆浆包子');
     expect((await getAccountById(db, DEFAULT_WALLET_ACCOUNT_ID))?.balanceCents).toBe(-1500);
 
     await deleteQuickTemplate(db, tpl.id);
     const afterDelete = await listQuickRecordButtons(db, '2026-11-26');
-    expect(afterDelete.mode).toBe('recommended');
+    expect(afterDelete.custom).toHaveLength(0);
+    // 删除模板后，此前一键入账留下的同签名高频流水重新成为未覆盖推荐
+    expect(afterDelete.recommendations).toHaveLength(1);
+    expect(afterDelete.recommendations[0]).toMatchObject({
+      categoryId: 'cat_exp_food_breakfast',
+      amountCents: 1500,
+    });
+  });
+
+  it('存在自定义模板时仍返回常用推荐，并剔除与活跃模板同签名的已覆盖项', async () => {
+    for (const date of ['2026-11-24', '2026-11-25']) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents: 500,
+        categoryId: 'cat_exp_transport_metro',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: date,
+      });
+    }
+    await createTransaction(db, {
+      type: 'expense',
+      amountCents: 1800,
+      categoryId: 'cat_exp_food_drinks',
+      accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      toAccountId: null,
+      occurredOn: '2026-11-25',
+    });
+    // 自定义模板覆盖「地铁 5 元」签名（模板名称与推荐不同，不影响判定）
+    await createQuickTemplate(db, {
+      name: '上班地铁',
+      type: 'expense',
+      amountCents: 500,
+      categoryId: 'cat_exp_transport_metro',
+      accountId: DEFAULT_WALLET_ACCOUNT_ID,
+    });
+
+    const result = await listQuickRecordButtons(db, '2026-11-26');
+    expect(result.custom).toHaveLength(1);
+    expect(result.recommendations).toHaveLength(1);
+    expect(result.recommendations[0]).toMatchObject({
+      source: 'recommended',
+      categoryId: 'cat_exp_food_drinks',
+      amountCents: 1800,
+    });
+  });
+
+  it('推荐项转为常驻模板后，因签名被覆盖立即从推荐区消失', async () => {
+    for (const date of ['2026-11-24', '2026-11-25']) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents: 500,
+        categoryId: 'cat_exp_transport_metro',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: date,
+      });
+    }
+    const before = await listQuickRecordButtons(db, '2026-11-26');
+    expect(before.recommendations).toHaveLength(1);
+    const rec = before.recommendations[0]!;
+
+    // 模拟「常驻」按钮：以推荐项字段（名称取分类名）创建自定义模板
+    const promoted = await createQuickTemplate(db, {
+      name: rec.name,
+      type: rec.type,
+      amountCents: rec.amountCents,
+      categoryId: rec.categoryId,
+      accountId: rec.accountId,
+      note: '',
+    });
+    expect(promoted.name).toBe(rec.categoryName);
+
+    const after = await listQuickRecordButtons(db, '2026-11-26');
+    expect(after.custom).toHaveLength(1);
+    expect(after.recommendations).toHaveLength(0);
+  });
+
+  it('模板增改删各聚合一条 before/after 日志；一键入账只由 transactions 层发事件', async () => {
+    __resetDiagnosticsForTests();
+    const tpl = await createQuickTemplate(db, {
+      name: '早餐',
+      type: 'expense',
+      amountCents: 1200,
+      categoryId: 'cat_exp_food_breakfast',
+      accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      note: '',
+    });
+    await updateQuickTemplate(db, tpl.id, {
+      name: '早餐套餐',
+      type: 'expense',
+      amountCents: 1500,
+      categoryId: 'cat_exp_food_breakfast',
+      accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      note: '',
+    });
+
+    const created = getDiagnosticEntries().filter((e) => e.event === 'template_created');
+    expect(created).toHaveLength(1);
+    expect(created[0]!.module).toBe('quick-record');
+    expect(created[0]!.data?.after).toMatchObject({
+      id: tpl.id,
+      name: '早餐',
+      amountCents: 1200,
+    });
+    const updated = getDiagnosticEntries().filter((e) => e.event === 'template_updated');
+    expect(updated).toHaveLength(1);
+    expect(updated[0]!.data?.before).toMatchObject({ amountCents: 1200 });
+    expect(updated[0]!.data?.after).toMatchObject({ name: '早餐套餐', amountCents: 1500 });
+    expect(typeof updated[0]!.data?.durationMs).toBe('number');
+
+    // 一键入账：quick-record 层不发事件，仅 transactions 层一条 transaction_created
+    __resetDiagnosticsForTests();
+    await executeQuickRecord(db, tpl, '2026-11-26');
+    const execEntries = getDiagnosticEntries();
+    expect(execEntries.filter((e) => e.module === 'quick-record')).toHaveLength(0);
+    expect(execEntries.filter((e) => e.event === 'transaction_created')).toHaveLength(1);
+
+    // 删除：warn 级单条终态含 before 快照
+    __resetDiagnosticsForTests();
+    await deleteQuickTemplate(db, tpl.id);
+    const deleted = getDiagnosticEntries().filter((e) => e.event === 'template_deleted');
+    expect(deleted).toHaveLength(1);
+    expect(deleted[0]!.level).toBe('warn');
+    expect(deleted[0]!.data?.before).toMatchObject({ id: tpl.id, amountCents: 1500 });
+    __resetDiagnosticsForTests();
   });
 });

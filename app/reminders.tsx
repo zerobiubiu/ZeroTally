@@ -41,7 +41,7 @@ import { useTheme } from '../src/theme/theme-context';
 export default function RemindersScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const { db } = useDatabase();
+  const { db, notifyChange } = useDatabase();
 
   const [config, setConfig] = useState<DailyReminderConfig>(DEFAULT_DAILY_REMINDER_CONFIG);
   const [saving, setSaving] = useState(false);
@@ -64,10 +64,12 @@ export default function RemindersScreen(): React.JSX.Element {
     setNotice(null);
     try {
       const saved = await saveDailyReminderConfig(db, next);
+      notifyChange();
       setConfig(saved);
       const result = await syncDailyReminderSchedule(saved);
       if (saved.enabled && result.permissionDenied) {
         const disabledFallback = await saveDailyReminderConfig(db, { ...saved, enabled: false });
+        notifyChange();
         setConfig(disabledFallback);
         setNotice({
           tone: 'warning',

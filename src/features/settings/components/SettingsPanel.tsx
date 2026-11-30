@@ -5,18 +5,22 @@
  */
 import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
-import React from 'react';
+import React, { useRef } from 'react';
 import { Platform, Pressable, StatusBar as RNStatusBar, StyleSheet, Text, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../../db/database-context';
-import { hapticLight } from '../../../shared/haptics/haptics';
+import { hapticLight, hapticSuccess } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { SettingLinkRow } from '../../../shared/ui/SettingRow';
 import { SlidingSegmentedControl } from '../../../shared/ui/SlidingSegmentedControl';
 import { SurfaceCard } from '../../../shared/ui/SurfaceCard';
 import { useTheme, type ThemePreference } from '../../../theme/theme-context';
-import { setThemePreferenceSetting } from '../repository';
+import {
+  getDiagnosticConfig,
+  setDiagnosticConfig,
+  setThemePreferenceSetting,
+} from '../repository';
 
 const THEME_OPTIONS: readonly { value: ThemePreference; label: string }[] = [
   { value: 'system', label: '系统' },
@@ -25,6 +29,7 @@ const THEME_OPTIONS: readonly { value: ThemePreference; label: string }[] = [
 ];
 
 type SettingsRoutePath =
+  | '/search'
   | '/categories'
   | '/recurring'
   | '/budgets'
@@ -34,6 +39,7 @@ type SettingsRoutePath =
   | '/reminders'
   | '/gestures-guide'
   | '/about'
+  | '/diagnostics'
   | '/advanced-settings';
 
 export interface SettingsPanelProps {
@@ -48,9 +54,34 @@ export function SettingsPanel({
   const { theme, preference, setPreference } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { db } = useDatabase();
+  const { db, notifyChange } = useDatabase();
 
-  const appVersion = Constants.expoConfig?.version ?? '2.0.0';
+  const appVersion = Constants.expoConfig?.version ?? '2.2.0';
+  const versionTapCountRef = useRef(0);
+  const versionLastTapMsRef = useRef(0);
+
+  const handlePressFooterVersion = () => {
+    const now = Date.now();
+    if (now - versionLastTapMsRef.current > 2500) {
+      versionTapCountRef.current = 0;
+    }
+    versionLastTapMsRef.current = now;
+    versionTapCountRef.current += 1;
+
+    if (versionTapCountRef.current >= 5) {
+      versionTapCountRef.current = 0;
+      hapticSuccess();
+      void (async () => {
+        const cfg = await getDiagnosticConfig(db);
+        if (!cfg.unlocked) {
+          await setDiagnosticConfig(db, { ...cfg, unlocked: true });
+          notifyChange();
+        }
+        onClose?.();
+        router.push('/diagnostics');
+      })();
+    }
+  };
   const isDrawer = variant === 'drawer';
   const topInset = isDrawer
     ? Platform.OS === 'android'
@@ -63,7 +94,9 @@ export function SettingsPanel({
       return;
     }
     setPreference(next);
-    void setThemePreferenceSetting(db, next).catch(() => {});
+    void setThemePreferenceSetting(db, next)
+      .then(() => notifyChange())
+      .catch(() => {});
   };
 
   const navigateTo = (pathname: SettingsRoutePath) => {
@@ -73,6 +106,7 @@ export function SettingsPanel({
   };
 
   const primaryGroup: readonly { key: string; label: string; icon: string; path: SettingsRoutePath }[] = [
+    { key: 'search', label: '搜索账单', icon: 'search-outline', path: '/search' },
     { key: 'categories', label: '分类管理', icon: 'pricetags-outline', path: '/categories' },
     { key: 'recurring', label: '周期账单', icon: 'repeat-outline', path: '/recurring' },
     { key: 'budgets', label: '预算管理', icon: 'pie-chart-outline', path: '/budgets' },
@@ -198,16 +232,18 @@ export function SettingsPanel({
           </SurfaceCard>
         </View>
 
-        {/* 最底部居中版本标识 */}
+        {/* 最底部居中版本标识（连点 5 次可唤出隐藏诊断日志） */}
         <View style={styles.versionFooter}>
-          <Text
-            style={{
-              color: theme.colors.textMuted,
-              fontSize: theme.fontSize.xs,
-            }}
-          >
-            ZeroTally v{appVersion}
-          </Text>
+          <Pressable onPress={handlePressFooterVersion} hitSlop={10}>
+            <Text
+              style={{
+                color: theme.colors.textMuted,
+                fontSize: theme.fontSize.xs,
+              }}
+            >
+              ZeroTally v{appVersion}
+            </Text>
+          </Pressable>
         </View>
       </ScrollView>
     </View>

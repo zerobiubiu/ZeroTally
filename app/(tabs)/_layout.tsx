@@ -36,10 +36,8 @@ import {
   computeQuickSheetHeight,
   QuickRecordSheet,
 } from '../../src/features/quick-record/components/QuickRecordSheet';
-import {
-  hitTestRadialOption,
-  MAX_RADIAL_QUICK_ITEMS,
-} from '../../src/features/quick-record/radial-menu-rules';
+import { hitTestRadialOption } from '../../src/features/quick-record/radial-menu-rules';
+import { fillRadialQuickItems } from '../../src/features/quick-record/recommendation-rules';
 import {
   executeQuickRecord,
   listQuickRecordButtons,
@@ -258,6 +256,7 @@ function SwipeTabsContent({
       }
       springToIndex(targetIndex, velocityPxPerSec);
       if (targetIndex !== activeIndexRef.current) {
+        hapticSelection();
         actions.navigate(targetRoute.name);
       }
     },
@@ -511,7 +510,6 @@ function SwipeTabsContent({
         canPreventDefault: true,
       });
       if (!isFocused && !event.defaultPrevented) {
-        hapticSelection();
         navigateToIndex(routeIndex);
       }
     };
@@ -620,7 +618,7 @@ function SwipeTabsContent({
             </Pressable>
 
             <View style={styles.rightActionsSlot}>
-              {/* 明细页右侧：轻量搜索入口 + 按月 / 按年 / 全部滑动三段切换 */}
+              {/* 明细页右侧：按月 / 按年 / 全部滑动三段切换 */}
               <Animated.View
                 pointerEvents={activeIndex === 0 ? 'auto' : 'none'}
                 style={[
@@ -632,25 +630,6 @@ function SwipeTabsContent({
                   },
                 ]}
               >
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="搜索账单"
-                  hitSlop={6}
-                  onPress={() => {
-                    hapticLight();
-                    router.push('/search');
-                  }}
-                  style={({ pressed }) => [
-                    styles.headerSearchBtn,
-                    {
-                      backgroundColor: theme.colors.surfaceRaised,
-                      borderRadius: theme.radius.full,
-                    },
-                    pressed && { opacity: theme.opacity.pressed },
-                  ]}
-                >
-                  <AppIcon name="search-outline" size={18} color={theme.colors.text} />
-                </Pressable>
                 <SlidingSegmentedControl
                   options={PERIOD_MODE_OPTIONS}
                   value={ledgerPeriodMode}
@@ -892,7 +871,8 @@ export default function TabsLayout(): React.JSX.Element {
       if (!active) {
         return;
       }
-      const sliced = res.items.slice(0, MAX_RADIAL_QUICK_ITEMS);
+      // 扇形补位：优先自定义模板，不足 5 项时用未被覆盖的常用推荐补足
+      const sliced = fillRadialQuickItems(res.custom, res.recommendations);
       radialItemsRef.current = sliced;
       setRadialItems(sliced);
     })();
@@ -1176,12 +1156,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  headerSearchBtn: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   addAccountBtn: {
     height: 40,

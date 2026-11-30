@@ -1,13 +1,13 @@
 /**
  * 约束简报（Workflow B / C）：
  * - 视觉层级：柔和浅灰画布（surfaceGrouped）配纯白无描边卡片（圆角 14px，内部控件 10px），卡片内部采用缩进极浅分割线（divider）
- * - 模块权重由重到轻：顶部轻权重横向账户类型条（纯文字无换行）→ 核心信息卡（左嵌 40×40 可换图标徽章 + 名称、大号等宽初始余额聚焦态、单行备注）→ 卡面信息平铺双列压缩卡（卡号每 4 位自动空格、银行/开户日期并排、开户行）→ 单行平铺三项可勾选属性胶囊 → 贴底主保存按钮（并与顶栏右侧轻量「保存」共用提交与禁用逻辑）
+ * - 模块权重由重到轻：顶部模板类型条（六选，创建后锁定）+ 子类型条 → 核心信息卡（左嵌 40×40 可换图标徽章 + 名称、大号等宽初始余额聚焦态、单行备注）→ 账户信息平铺双列压缩卡（全模板可填）+ 模板专属信息卡（信用卡账期 / 欠款借出利息与提醒 / 固定存款）→ 单行平铺三项可勾选属性胶囊（净资产 ⊆ 总资产联动）→ 贴底主保存按钮（唯一保存入口）
  * - 零业务破坏：完全沿用既有接口字段、默认值、类型驱动性质与校验规则；编辑态兼容全部字段回显与底部账户管理（归档 / 恢复 / 三重确认删除）
+ * - 新建态账户名称智能默认：默认名（手动切换过的图标显示名 > 当前类型 label）仅作「账户名称：xx」占位提示不写入输入框，空输入保存直接落默认名；编辑态回显与空名校验保持现状
  */
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
-  ActivityIndicator,
   Keyboard,
   KeyboardAvoidingView,
   Pressable,
@@ -30,9 +30,11 @@ import {
   MAX_ACCOUNT_NOTE_LENGTH,
   MAX_BANK_TEXT_LENGTH,
   MAX_CARD_NUMBER_LENGTH,
+  MAX_COUNTERPARTY_LENGTH,
   describeAccountBalance,
+  getAccountCategoryMeta,
+  getAccountTemplateMeta,
   kindForCategory,
-  supportsCardInfo,
 } from '../src/features/accounts/rules';
 import {
   archiveAccount,
@@ -44,8 +46,10 @@ import {
 import {
   ACCOUNT_CATEGORY_METAS,
   ACCOUNT_COLOR_OPTIONS,
+  ACCOUNT_TEMPLATE_METAS,
   type Account,
   type AccountCategory,
+  type AccountTemplateType,
 } from '../src/features/accounts/types';
 import { DatePickerSheet } from '../src/features/transactions/components/DatePickerSheet';
 import {
@@ -60,10 +64,12 @@ import {
   parseYuanToCents,
   truncateExcessDecimalsInput,
 } from '../src/shared/money/money';
+import { isBrandIconName, isBrandLineIconName } from '../src/shared/ui/brand-icons';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { Button } from '../src/shared/ui/Button';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
+import { getIconDisplayLabel } from '../src/shared/ui/icon-catalog';
 import { useTheme } from '../src/theme/theme-context';
 
 const CARD_RADIUS = 14;
@@ -95,11 +101,14 @@ export default function AccountFormScreen(): React.JSX.Element {
   const isEditing = Boolean(editId);
 
   const [name, setName] = useState('');
+  const [templateType, setTemplateType] = useState<AccountTemplateType>('funds');
   const [category, setCategory] = useState<AccountCategory>('bank');
   /** 初始留空以浅灰占位提示 0.00，直接键入即可免手删 */
   const [initialInput, setInitialInput] = useState('');
   const [amountFocused, setAmountFocused] = useState(false);
   const [icon, setIcon] = useState<string>('card-outline');
+  /** 新建态本次会话主动通过选择器切换过的图标；null 表示未切换，默认名跟随账户类型 */
+  const [iconOverride, setIconOverride] = useState<string | null>(null);
   const [color, setColor] = useState<string>(ACCOUNT_COLOR_OPTIONS[0] ?? '#0F766E');
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [includeInTotalAssets, setIncludeInTotalAssets] = useState(true);
@@ -110,6 +119,17 @@ export default function AccountFormScreen(): React.JSX.Element {
   const [bankBranch, setBankBranch] = useState('');
   const [openedOn, setOpenedOn] = useState('');
   const [datePickerOpen, setDatePickerOpen] = useState(false);
+  const [counterparty, setCounterparty] = useState('');
+  const [statementDay, setStatementDay] = useState('');
+  const [repaymentDay, setRepaymentDay] = useState('');
+  const [creditLimitInput, setCreditLimitInput] = useState('');
+  const [interestRateInput, setInterestRateInput] = useState('');
+  const [interestStartDate, setInterestStartDate] = useState('');
+  const [depositTermInput, setDepositTermInput] = useState('');
+  const [depositStartDate, setDepositStartDate] = useState('');
+  const [reminderDaysBefore, setReminderDaysBefore] = useState(0);
+  /** 当前日期选择器落值目标：开户日期 / 起息日 / 起存日 */
+  const [datePickerTarget, setDatePickerTarget] = useState<'openedOn' | 'interestStart' | 'depositStart'>('openedOn');
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -133,7 +153,26 @@ export default function AccountFormScreen(): React.JSX.Element {
   const [showRightCategoryFade, setShowRightCategoryFade] = useState(true);
 
   const isLiability = kindForCategory(category) === 'liability';
-  const showCardInfo = supportsCardInfo(category);
+  const templateMeta = getAccountTemplateMeta(templateType);
+  const isCreditTemplate = templateType === 'credit';
+  const isDebtOrLent = templateType === 'debt' || templateType === 'lent';
+  const isInvestmentTemplate = templateType === 'investment';
+  const hasDueDay = isCreditTemplate || isDebtOrLent;
+  const hasInterestRate = isDebtOrLent || isInvestmentTemplate;
+  const dueDayLabel = templateType === 'lent' ? '每月收款日' : '每月还款日';
+  const isFullColorBrandIcon = isBrandIconName(icon) && !isBrandLineIconName(icon);
+  /** 新建态默认账户名：手动切换过图标取其显示名（含品牌图标中文名），否则取当前类型 label；编辑态不参与 */
+  const defaultAccountName = useMemo(() => {
+    if (isEditing) {
+      return '';
+    }
+    return iconOverride !== null
+      ? getIconDisplayLabel(iconOverride)
+      : getAccountCategoryMeta(category).label;
+  }, [isEditing, iconOverride, category]);
+  const visibleCategoryMetas = ACCOUNT_CATEGORY_METAS.filter((meta) =>
+    templateMeta.categories.includes(meta.value)
+  );
   const saveDisabled = saving || (isEditing && !loadedAccount);
 
   const editBalanceInfo = useMemo(
@@ -180,6 +219,7 @@ export default function AccountFormScreen(): React.JSX.Element {
         setLoadedAccount(acc);
         setTxCount(count);
         setName(acc.name);
+        setTemplateType(acc.templateType);
         setCategory(acc.category);
         setIcon(acc.icon);
         setColor(acc.color);
@@ -191,6 +231,19 @@ export default function AccountFormScreen(): React.JSX.Element {
         setBankBranch(acc.bankBranch);
         setOpenedOn(acc.openedOn);
         setNote(acc.note);
+        setCounterparty(acc.counterparty ?? '');
+        setStatementDay(acc.statementDay !== null ? String(acc.statementDay) : '');
+        setRepaymentDay(acc.repaymentDay !== null ? String(acc.repaymentDay) : '');
+        setCreditLimitInput(
+          acc.creditLimitCents !== null ? (acc.creditLimitCents / 100).toFixed(2) : ''
+        );
+        setInterestRateInput(
+          acc.interestRateBp !== null ? (acc.interestRateBp / 100).toFixed(2) : ''
+        );
+        setInterestStartDate(acc.interestStartDate ?? '');
+        setDepositTermInput(acc.depositTermMonths !== null ? String(acc.depositTermMonths) : '');
+        setDepositStartDate(acc.depositStartDate ?? '');
+        setReminderDaysBefore(acc.reminderDaysBefore ?? 0);
         scrollCategoryIntoView(acc.category, false);
       }
     })();
@@ -200,22 +253,129 @@ export default function AccountFormScreen(): React.JSX.Element {
   }, [db, editId, scrollCategoryIntoView]);
 
   const handleSelectCategory = (nextCat: AccountCategory) => {
+    if (isEditing) {
+      return;
+    }
     hapticLight();
     setCategory(nextCat);
     const meta = ACCOUNT_CATEGORY_METAS.find((m) => m.value === nextCat);
-    if (meta && !isEditing) {
+    if (meta) {
       setIcon(meta.defaultIcon);
       setColor(meta.defaultColor);
     }
     scrollCategoryIntoView(nextCat, true);
   };
 
+  /** 新建态切换模板：子类型重置为该模板首个默认项；编辑态锁定不可切换 */
+  const handleSelectTemplate = (nextTemplate: AccountTemplateType) => {
+    if (isEditing || nextTemplate === templateType) {
+      return;
+    }
+    hapticLight();
+    setTemplateType(nextTemplate);
+    const nextCategory = getAccountTemplateMeta(nextTemplate).categories[0]!;
+    setCategory(nextCategory);
+    const meta = ACCOUNT_CATEGORY_METAS.find((m) => m.value === nextCategory);
+    if (meta) {
+      setIcon(meta.defaultIcon);
+      setColor(meta.defaultColor);
+    }
+    scrollCategoryIntoView(nextCategory, false);
+    if (formError) {
+      setFormError(null);
+    }
+  };
+
+  /** 模板专属字段解析（空串 → null；非法输入报错阻断保存） */
+  const parseExtraInfo = useCallback((): {
+    statementDay: number | null;
+    repaymentDay: number | null;
+    creditLimitCents: number | null;
+    counterparty: string | null;
+    interestRateBp: number | null;
+    interestStartDate: string | null;
+    depositTermMonths: number | null;
+    depositStartDate: string | null;
+    reminderDaysBefore: number | null;
+  } | null => {
+    const parseDay = (raw: string, label: string): number | null => {
+      const trimmed = raw.trim();
+      if (!trimmed) {
+        return null;
+      }
+      const value = Number(trimmed);
+      if (!Number.isInteger(value) || value < 1 || value > 31) {
+        throw new Error(`${label}须为 1-31 的整数`);
+      }
+      return value;
+    };
+    try {
+      let creditLimitCents: number | null = null;
+      if (isCreditTemplate && creditLimitInput.trim()) {
+        const parsed = parseYuanToCents(creditLimitInput.trim());
+        if (parsed === null) {
+          throw new Error('信用额度格式无效（最多两位小数）');
+        }
+        creditLimitCents = parsed;
+      }
+      let interestRateBp: number | null = null;
+      if (hasInterestRate && interestRateInput.trim()) {
+        const percent = Number(interestRateInput.trim());
+        if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+          throw new Error('年利率须为 0-100 之间的百分比数字');
+        }
+        interestRateBp = Math.round(percent * 100);
+      }
+      let depositTermMonths: number | null = null;
+      if (isInvestmentTemplate && depositTermInput.trim()) {
+        const value = Number(depositTermInput.trim());
+        if (!Number.isInteger(value) || value < 1) {
+          throw new Error('存期须为正整数月');
+        }
+        depositTermMonths = value;
+      }
+      return {
+        statementDay: isCreditTemplate ? parseDay(statementDay, '出账日') : null,
+        repaymentDay: hasDueDay ? parseDay(repaymentDay, dueDayLabel) : null,
+        creditLimitCents,
+        counterparty: counterparty.trim() || null,
+        interestRateBp,
+        interestStartDate: isDebtOrLent ? interestStartDate || null : null,
+        depositTermMonths,
+        depositStartDate: isInvestmentTemplate ? depositStartDate || null : null,
+        reminderDaysBefore: hasDueDay ? reminderDaysBefore : null,
+      };
+    } catch (err) {
+      hapticWarning();
+      setFormError(err instanceof Error ? err.message : '账户信息格式无效');
+      return null;
+    }
+  }, [
+    isCreditTemplate,
+    hasDueDay,
+    isDebtOrLent,
+    isInvestmentTemplate,
+    hasInterestRate,
+    dueDayLabel,
+    statementDay,
+    repaymentDay,
+    creditLimitInput,
+    interestRateInput,
+    interestStartDate,
+    depositTermInput,
+    depositStartDate,
+    counterparty,
+    reminderDaysBefore,
+  ]);
+
   const handleSave = useCallback(async () => {
     if (saving || (isEditing && !loadedAccount)) {
       return;
     }
     setFormError(null);
-    if (!name.trim()) {
+    // 新建态空输入回退默认名（占位提示所示），不再报错；编辑态空名仍按现状报错
+    const resolvedName = isEditing ? name : name.trim() || defaultAccountName;
+    if (isEditing && !name.trim()) {
       hapticWarning();
       setFormError('请输入账户名称');
       return;
@@ -224,11 +384,15 @@ export default function AccountFormScreen(): React.JSX.Element {
     Keyboard.dismiss();
     setSaving(true);
     try {
-      const cardInfo = { cardNumber, bankName, bankBranch, openedOn };
+      const extraInfo = parseExtraInfo();
+      if (!extraInfo) {
+        setSaving(false);
+        return;
+      }
+      const cardInfo = { cardNumber, bankName, bankBranch, openedOn, ...extraInfo };
       if (editId) {
         await updateAccount(db, editId, {
-          name,
-          category,
+          name: resolvedName,
           includeInTotalAssets,
           includeInNetWorth,
           isSelectable,
@@ -263,7 +427,8 @@ export default function AccountFormScreen(): React.JSX.Element {
         }
 
         await createAccount(db, {
-          name,
+          name: resolvedName,
+          templateType,
           category,
           initialBalanceCents,
           includeInTotalAssets,
@@ -289,6 +454,7 @@ export default function AccountFormScreen(): React.JSX.Element {
     isEditing,
     loadedAccount,
     name,
+    defaultAccountName,
     cardNumber,
     bankName,
     bankBranch,
@@ -303,6 +469,8 @@ export default function AccountFormScreen(): React.JSX.Element {
     color,
     note,
     initialInput,
+    templateType,
+    parseExtraInfo,
     isLiability,
     notifyChange,
     router,
@@ -363,9 +531,17 @@ export default function AccountFormScreen(): React.JSX.Element {
       key: 'includeInTotalAssets',
       label: '计入总资产',
       checked: includeInTotalAssets,
+      disabled: false,
       onToggle: () => {
         hapticLight();
-        setIncludeInTotalAssets((prev) => !prev);
+        setIncludeInTotalAssets((prev) => {
+          const next = !prev;
+          // 三开关层级：关总资产 ⇒ 净资产自动关（净资产 ⊆ 总资产）
+          if (!next) {
+            setIncludeInNetWorth(false);
+          }
+          return next;
+        });
         if (formError) {
           setFormError(null);
         }
@@ -375,7 +551,11 @@ export default function AccountFormScreen(): React.JSX.Element {
       key: 'includeInNetWorth',
       label: '计入净资产',
       checked: includeInNetWorth,
+      disabled: !includeInTotalAssets,
       onToggle: () => {
+        if (!includeInTotalAssets) {
+          return;
+        }
         hapticLight();
         setIncludeInNetWorth((prev) => !prev);
         if (formError) {
@@ -387,6 +567,7 @@ export default function AccountFormScreen(): React.JSX.Element {
       key: 'isSelectable',
       label: '记账时可选',
       checked: isSelectable,
+      disabled: false,
       onToggle: () => {
         hapticLight();
         setIsSelectable((prev) => !prev);
@@ -410,35 +591,6 @@ export default function AccountFormScreen(): React.JSX.Element {
       <Stack.Screen
         options={{
           title: isEditing ? '编辑账户' : '新增账户',
-          headerRight: () => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="保存账户"
-              accessibilityState={{ disabled: saveDisabled, busy: saving }}
-              disabled={saveDisabled}
-              hitSlop={10}
-              onPress={() => void handleSave()}
-              style={({ pressed }) => [
-                styles.headerSaveBtn,
-                saveDisabled && { opacity: theme.opacity.disabled },
-                pressed && !saveDisabled && { opacity: theme.opacity.pressed },
-              ]}
-            >
-              {saving ? (
-                <ActivityIndicator size="small" color={theme.colors.action} />
-              ) : (
-                <Text
-                  style={{
-                    color: theme.colors.action,
-                    fontSize: theme.fontSize.base,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  保存
-                </Text>
-              )}
-            </Pressable>
-          ),
         }}
       />
 
@@ -453,7 +605,7 @@ export default function AccountFormScreen(): React.JSX.Element {
           showsVerticalScrollIndicator={false}
           contentContainerStyle={styles.scrollContent}
         >
-          {/* 1. 账户类型：轻权重单行横向纯文字胶囊栏，消除锯齿换行 */}
+          {/* 1. 账户分类：模板类型六选（创建后锁定）+ 模板下子类型条 */}
           <View>
             <Text
               style={[
@@ -462,9 +614,61 @@ export default function AccountFormScreen(): React.JSX.Element {
                 { color: theme.colors.textMuted },
               ]}
             >
-              账户类型
+              {isEditing ? '账户分类 · 创建后不可更改' : '账户分类'}
             </Text>
-            <View style={styles.categoryStripWrap}>
+            <View style={[styles.templateGrid, { opacity: isEditing ? theme.opacity.disabled : 1 }]}>
+              {ACCOUNT_TEMPLATE_METAS.map((meta) => {
+                const selected = templateType === meta.value;
+                return (
+                  <Pressable
+                    key={meta.value}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected, disabled: isEditing }}
+                    disabled={isEditing}
+                    onPress={() => handleSelectTemplate(meta.value)}
+                    hitSlop={4}
+                    style={({ pressed }) => [
+                      styles.templatePill,
+                      {
+                        backgroundColor: selected
+                          ? theme.colors.actionSurface
+                          : theme.colors.surfaceRaised,
+                        borderRadius: CONTROL_RADIUS,
+                      },
+                      pressed && !isEditing && { opacity: theme.opacity.pressed },
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: selected
+                          ? theme.colors.actionTextOnSubtle
+                          : theme.colors.textSecondary,
+                        fontSize: theme.fontSize.sm,
+                        fontWeight: selected
+                          ? theme.fontWeight.semibold
+                          : theme.fontWeight.regular,
+                      }}
+                    >
+                      {meta.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            {visibleCategoryMetas.length > 1 ? (
+              <Text
+                style={[
+                  styles.sectionTitle,
+                  styles.sectionTitleIndented,
+                  { color: theme.colors.textMuted, marginTop: 10 },
+                ]}
+              >
+                账户类型
+              </Text>
+            ) : null}
+            {visibleCategoryMetas.length > 1 ? (
+            <View style={[styles.categoryStripWrap, { opacity: isEditing ? theme.opacity.disabled : 1 }]}>
               <ScrollView
                 ref={categoryScrollRef}
                 horizontal
@@ -487,13 +691,14 @@ export default function AccountFormScreen(): React.JSX.Element {
                 }}
                 contentContainerStyle={styles.categoryScrollContent}
               >
-                {ACCOUNT_CATEGORY_METAS.map((meta) => {
+                {visibleCategoryMetas.map((meta) => {
                   const selected = category === meta.value;
                   return (
                     <Pressable
                       key={meta.value}
                       accessibilityRole="button"
-                      accessibilityState={{ selected }}
+                      accessibilityState={{ selected, disabled: isEditing }}
+                      disabled={isEditing}
                       onLayout={(e) => {
                         categoryLayoutsRef.current[meta.value] = {
                           x: e.nativeEvent.layout.x,
@@ -547,6 +752,7 @@ export default function AccountFormScreen(): React.JSX.Element {
                 />
               ) : null}
             </View>
+            ) : null}
           </View>
 
           {/* 2. 核心信息卡片（第一视觉焦点：内嵌图标 + 名称 + 大号初始余额 + 轻量备注） */}
@@ -564,14 +770,17 @@ export default function AccountFormScreen(): React.JSX.Element {
                 }}
                 style={({ pressed }) => [
                   styles.iconBadge,
-                  {
-                    backgroundColor: theme.colors.actionSurface,
-                    borderRadius: CONTROL_RADIUS,
-                  },
+                  // 全彩品牌图标满幅去壳；线框 / 普通图标保留浅色底壳
+                  isFullColorBrandIcon
+                    ? null
+                    : {
+                        backgroundColor: theme.colors.actionSurface,
+                        borderRadius: CONTROL_RADIUS,
+                      },
                   pressed && { opacity: theme.opacity.pressed },
                 ]}
               >
-                <AppIcon name={icon} size={22} color={theme.colors.action} />
+                <AppIcon name={icon} size={isFullColorBrandIcon ? 40 : 22} color={theme.colors.action} />
                 <View
                   style={[
                     styles.iconBadgeCorner,
@@ -592,9 +801,9 @@ export default function AccountFormScreen(): React.JSX.Element {
                   }
                 }}
                 placeholder={
-                  isLiability
-                    ? '输入账户名称，如招行信用卡'
-                    : '输入账户名称，如招商储蓄卡'
+                  isEditing
+                    ? (isLiability ? '输入账户名称，如招行信用卡' : '输入账户名称，如招商储蓄卡')
+                    : `账户名称：${defaultAccountName}`
                 }
                 placeholderTextColor={theme.colors.placeholder}
                 maxLength={MAX_ACCOUNT_NAME_LENGTH}
@@ -747,9 +956,8 @@ export default function AccountFormScreen(): React.JSX.Element {
             </View>
           </View>
 
-          {/* 3. 卡面信息卡片（中等权重：平铺不折叠，2 列并排压缩高度） */}
-          {showCardInfo ? (
-            <View style={styles.moduleGap}>
+          {/* 3. 账户信息卡片（全模板可填：平铺不折叠，2 列并排压缩高度） */}
+          <View style={styles.moduleGap}>
               <Text
                 style={[
                   styles.sectionTitle,
@@ -757,7 +965,7 @@ export default function AccountFormScreen(): React.JSX.Element {
                   { color: theme.colors.textMuted },
                 ]}
               >
-                卡面信息 · 选填
+                账户信息 · 选填
               </Text>
               <View style={[styles.card, cardSurfaceStyle]}>
                 {/* 第 1 行（整行）：卡号，每 4 位自动空格 + 等宽数字 */}
@@ -826,6 +1034,7 @@ export default function AccountFormScreen(): React.JSX.Element {
                         onPress={() => {
                           Keyboard.dismiss();
                           hapticLight();
+                          setDatePickerTarget('openedOn');
                           setDatePickerOpen(true);
                         }}
                         style={({ pressed }) => [
@@ -871,6 +1080,7 @@ export default function AccountFormScreen(): React.JSX.Element {
                           onPress={() => {
                             Keyboard.dismiss();
                             hapticLight();
+                            setDatePickerTarget('openedOn');
                             setDatePickerOpen(true);
                           }}
                           style={styles.gridDateAction}
@@ -903,6 +1113,272 @@ export default function AccountFormScreen(): React.JSX.Element {
                     style={[styles.rowInput, { color: theme.colors.text }]}
                   />
                 </View>
+
+                <View style={[styles.insetDivider, { backgroundColor: theme.colors.divider }]} />
+
+                {/* 第 4 行（整行）：对方 / 归属人（欠款借出合并计算依据） */}
+                <View style={styles.compactRow}>
+                  <Text style={[styles.fixedLabel, { color: theme.colors.textSecondary }]}>
+                    对方
+                  </Text>
+                  <TextInput
+                    accessibilityLabel="对方或归属人"
+                    value={counterparty}
+                    onChangeText={setCounterparty}
+                    placeholder="选填，人名或机构名"
+                    placeholderTextColor={theme.colors.placeholder}
+                    maxLength={MAX_COUNTERPARTY_LENGTH}
+                    style={[styles.rowInput, { color: theme.colors.text }]}
+                  />
+                </View>
+              </View>
+          </View>
+
+          {/* 3b. 信用卡信息（仅 credit 模板）：出账日 / 还款日 / 额度 */}
+          {isCreditTemplate ? (
+            <View style={styles.moduleGap}>
+              <Text
+                style={[styles.sectionTitle, styles.sectionTitleCard, { color: theme.colors.textMuted }]}
+              >
+                信用卡信息 · 选填
+              </Text>
+              <View style={[styles.card, cardSurfaceStyle]}>
+                <View style={styles.twoColRow}>
+                  <View style={styles.twoColLeft}>
+                    <Text style={[styles.gridLabel, { color: theme.colors.textMuted }]}>出账日</Text>
+                    <TextInput
+                      accessibilityLabel="出账日"
+                      value={statementDay}
+                      onChangeText={(text) => setStatementDay(text.replace(/[^0-9]/g, '').slice(0, 2))}
+                      keyboardType="number-pad"
+                      placeholder="1-31"
+                      placeholderTextColor={theme.colors.placeholder}
+                      style={[styles.gridInput, styles.tabular, { color: theme.colors.text }]}
+                    />
+                  </View>
+                  <View style={[styles.verticalDivider, { backgroundColor: theme.colors.divider }]} />
+                  <View style={styles.twoColRight}>
+                    <Text style={[styles.gridLabel, { color: theme.colors.textMuted }]}>每月还款日</Text>
+                    <TextInput
+                      accessibilityLabel="每月还款日"
+                      value={repaymentDay}
+                      onChangeText={(text) => setRepaymentDay(text.replace(/[^0-9]/g, '').slice(0, 2))}
+                      keyboardType="number-pad"
+                      placeholder="1-31"
+                      placeholderTextColor={theme.colors.placeholder}
+                      style={[styles.gridInput, styles.tabular, { color: theme.colors.text }]}
+                    />
+                  </View>
+                </View>
+                <View style={[styles.insetDivider, { backgroundColor: theme.colors.divider }]} />
+                <View style={styles.compactRow}>
+                  <Text style={[styles.fixedLabel, { color: theme.colors.textSecondary }]}>额度</Text>
+                  <TextInput
+                    accessibilityLabel="信用额度"
+                    value={creditLimitInput}
+                    onChangeText={(text) => setCreditLimitInput(truncateExcessDecimalsInput(text))}
+                    keyboardType="decimal-pad"
+                    placeholder="选填，元"
+                    placeholderTextColor={theme.colors.placeholder}
+                    style={[styles.rowInput, styles.tabular, { color: theme.colors.text }]}
+                  />
+                </View>
+                <Text style={[styles.fieldHint, { color: theme.colors.textMuted }]}>
+                  出账日当天的消费计入下一期账单；2 月等短月按当月最后一天出账。
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {/* 3c. 欠款 / 借出信息（debt / lent 模板）：利息与到期日 */}
+          {isDebtOrLent ? (
+            <View style={styles.moduleGap}>
+              <Text
+                style={[styles.sectionTitle, styles.sectionTitleCard, { color: theme.colors.textMuted }]}
+              >
+                {templateType === 'debt' ? '欠款信息 · 选填' : '借出信息 · 选填'}
+              </Text>
+              <View style={[styles.card, cardSurfaceStyle]}>
+                <View style={styles.twoColRow}>
+                  <View style={styles.twoColLeft}>
+                    <Text style={[styles.gridLabel, { color: theme.colors.textMuted }]}>年利率 %</Text>
+                    <TextInput
+                      accessibilityLabel="年利率百分比"
+                      value={interestRateInput}
+                      onChangeText={(text) => setInterestRateInput(text.replace(/[^0-9.]/g, '').slice(0, 6))}
+                      keyboardType="decimal-pad"
+                      placeholder="0=无息"
+                      placeholderTextColor={theme.colors.placeholder}
+                      style={[styles.gridInput, styles.tabular, { color: theme.colors.text }]}
+                    />
+                  </View>
+                  <View style={[styles.verticalDivider, { backgroundColor: theme.colors.divider }]} />
+                  <View style={styles.twoColRight}>
+                    <Text style={[styles.gridLabel, { color: theme.colors.textMuted }]}>起息日</Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="选择起息日"
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        hapticLight();
+                        setDatePickerTarget('interestStart');
+                        setDatePickerOpen(true);
+                      }}
+                      style={({ pressed }) => [
+                        styles.gridDateTrigger,
+                        pressed && { opacity: theme.opacity.pressed },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.tabular,
+                          styles.gridDateText,
+                          { color: interestStartDate ? theme.colors.text : theme.colors.placeholder },
+                        ]}
+                      >
+                        {interestStartDate || '选择日期'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+                <View style={[styles.insetDivider, { backgroundColor: theme.colors.divider }]} />
+                <View style={styles.compactRow}>
+                  <Text style={[styles.fixedLabel, { color: theme.colors.textSecondary }]}>
+                    {dueDayLabel}
+                  </Text>
+                  <TextInput
+                    accessibilityLabel={dueDayLabel}
+                    value={repaymentDay}
+                    onChangeText={(text) => setRepaymentDay(text.replace(/[^0-9]/g, '').slice(0, 2))}
+                    keyboardType="number-pad"
+                    placeholder="选填，1-31"
+                    placeholderTextColor={theme.colors.placeholder}
+                    style={[styles.rowInput, styles.tabular, { color: theme.colors.text }]}
+                  />
+                </View>
+                <Text style={[styles.fieldHint, { color: theme.colors.textMuted }]}>
+                  仅支持转账；利息按日单利（实际天数/365），在详情页手动「利息计入余额」走平账入账。
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {/* 3d. 固定存款（仅 investment 模板）：存期 + 年利率 + 起存日，留空 = 普通投资理财 */}
+          {isInvestmentTemplate ? (
+            <View style={styles.moduleGap}>
+              <Text
+                style={[styles.sectionTitle, styles.sectionTitleCard, { color: theme.colors.textMuted }]}
+              >
+                固定存款 · 选填
+              </Text>
+              <View style={[styles.card, cardSurfaceStyle]}>
+                <View style={styles.twoColRow}>
+                  <View style={styles.twoColLeft}>
+                    <Text style={[styles.gridLabel, { color: theme.colors.textMuted }]}>存期（月）</Text>
+                    <TextInput
+                      accessibilityLabel="存期月数"
+                      value={depositTermInput}
+                      onChangeText={(text) => setDepositTermInput(text.replace(/[^0-9]/g, '').slice(0, 3))}
+                      keyboardType="number-pad"
+                      placeholder="如 12"
+                      placeholderTextColor={theme.colors.placeholder}
+                      style={[styles.gridInput, styles.tabular, { color: theme.colors.text }]}
+                    />
+                  </View>
+                  <View style={[styles.verticalDivider, { backgroundColor: theme.colors.divider }]} />
+                  <View style={styles.twoColRight}>
+                    <Text style={[styles.gridLabel, { color: theme.colors.textMuted }]}>年利率 %</Text>
+                    <TextInput
+                      accessibilityLabel="年利率百分比"
+                      value={interestRateInput}
+                      onChangeText={(text) => setInterestRateInput(text.replace(/[^0-9.]/g, '').slice(0, 6))}
+                      keyboardType="decimal-pad"
+                      placeholder="0=无息"
+                      placeholderTextColor={theme.colors.placeholder}
+                      style={[styles.gridInput, styles.tabular, { color: theme.colors.text }]}
+                    />
+                  </View>
+                </View>
+                <View style={[styles.insetDivider, { backgroundColor: theme.colors.divider }]} />
+                <View style={styles.compactRow}>
+                  <Text style={[styles.fixedLabel, { color: theme.colors.textSecondary }]}>起存日</Text>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="选择起存日"
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      hapticLight();
+                      setDatePickerTarget('depositStart');
+                      setDatePickerOpen(true);
+                    }}
+                    style={({ pressed }) => [
+                      styles.gridDateTrigger,
+                      pressed && { opacity: theme.opacity.pressed },
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.tabular,
+                        styles.gridDateText,
+                        { color: depositStartDate ? theme.colors.text : theme.colors.placeholder },
+                      ]}
+                    >
+                      {depositStartDate || '选择日期'}
+                    </Text>
+                  </Pressable>
+                </View>
+                <Text style={[styles.fieldHint, { color: theme.colors.textMuted }]}>
+                  三项齐备即按固定存款整期计息（本金×年利率×存期/12），到期手动入账，不自动计提。
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
+          {/* 3e. 到期提醒（credit / debt / lent 且已设还款/收款日） */}
+          {hasDueDay && repaymentDay.trim() ? (
+            <View style={styles.moduleGap}>
+              <Text
+                style={[styles.sectionTitle, styles.sectionTitleCard, { color: theme.colors.textMuted }]}
+              >
+                到期提醒
+              </Text>
+              <View style={[styles.card, cardSurfaceStyle, styles.reminderRow]}>
+                {[0, 1, 2, 3, 7].map((days) => {
+                  const selected = reminderDaysBefore === days;
+                  return (
+                    <Pressable
+                      key={days}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => {
+                        hapticLight();
+                        setReminderDaysBefore(days);
+                      }}
+                      style={({ pressed }) => [
+                        styles.reminderPill,
+                        {
+                          backgroundColor: selected
+                            ? theme.colors.actionSurface
+                            : theme.colors.chipInactive,
+                          borderRadius: CONTROL_RADIUS,
+                        },
+                        pressed && { opacity: theme.opacity.pressed },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: selected ? theme.colors.actionTextOnSubtle : theme.colors.textMuted,
+                          fontSize: theme.fontSize.xs,
+                          fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
+                        }}
+                      >
+                        {days === 0 ? '不提醒' : `提前${days}天`}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
               </View>
             </View>
           ) : null}
@@ -914,7 +1390,8 @@ export default function AccountFormScreen(): React.JSX.Element {
                 key={flag.key}
                 accessibilityRole="checkbox"
                 accessibilityLabel={flag.label}
-                accessibilityState={{ checked: flag.checked }}
+                accessibilityState={{ checked: flag.checked, disabled: flag.disabled }}
+                disabled={flag.disabled}
                 onPress={flag.onToggle}
                 hitSlop={{ top: 5, bottom: 5 }}
                 style={({ pressed }) => [
@@ -925,7 +1402,8 @@ export default function AccountFormScreen(): React.JSX.Element {
                       : theme.colors.chipInactive,
                     borderRadius: CONTROL_RADIUS,
                   },
-                  pressed && { opacity: theme.opacity.pressed },
+                  pressed && !flag.disabled && { opacity: theme.opacity.pressed },
+                  flag.disabled && { opacity: theme.opacity.disabled },
                 ]}
               >
                 {flag.checked ? (
@@ -1099,15 +1577,33 @@ export default function AccountFormScreen(): React.JSX.Element {
       <AccountIconPickerSheet
         visible={iconPickerOpen}
         selectedIcon={icon}
-        onSelect={setIcon}
+        onSelect={(nextIcon) => {
+          setIcon(nextIcon);
+          // 新建态主动切换图标后默认名改用图标显示名，后续切换类型不再覆盖
+          if (!isEditing) {
+            setIconOverride(nextIcon);
+          }
+        }}
         onClose={() => setIconPickerOpen(false)}
       />
 
       <DatePickerSheet
         visible={datePickerOpen}
-        selectedDate={openedOn || getTodayIsoDate()}
+        selectedDate={
+          (datePickerTarget === 'openedOn'
+            ? openedOn
+            : datePickerTarget === 'interestStart'
+              ? interestStartDate
+              : depositStartDate) || getTodayIsoDate()
+        }
         onSelect={(iso) => {
-          setOpenedOn(iso);
+          if (datePickerTarget === 'openedOn') {
+            setOpenedOn(iso);
+          } else if (datePickerTarget === 'interestStart') {
+            setInterestStartDate(iso);
+          } else {
+            setDepositStartDate(iso);
+          }
           setDatePickerOpen(false);
         }}
         onClose={() => setDatePickerOpen(false)}
@@ -1159,13 +1655,6 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  headerSaveBtn: {
-    minWidth: 44,
-    minHeight: 36,
-    paddingHorizontal: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
   scrollContent: {
     paddingTop: 12,
     paddingBottom: 24,
@@ -1183,6 +1672,36 @@ const styles = StyleSheet.create({
   },
   sectionTitleCard: {
     paddingHorizontal: 20,
+  },
+  templateGrid: {
+    marginHorizontal: 16,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  templatePill: {
+    height: 36,
+    paddingHorizontal: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fieldHint: {
+    fontSize: 11,
+    lineHeight: 16,
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 10,
+  },
+  reminderRow: {
+    flexDirection: 'row',
+    padding: 12,
+    gap: 8,
+  },
+  reminderPill: {
+    flex: 1,
+    height: 34,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   categoryStripWrap: {
     position: 'relative',

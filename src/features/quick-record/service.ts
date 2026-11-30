@@ -1,5 +1,6 @@
 import type { SqlExecutor } from '../../db/types';
 import { getTodayIsoDate, shiftIsoDate } from '../../shared/date/date';
+import { traceWriteOperation } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import { MAX_AMOUNT_CENTS } from '../../shared/money/money';
 import { findAccountById } from '../accounts/repository';
@@ -16,6 +17,7 @@ import {
   insertQuickTemplateRow,
   updateQuickTemplateRow,
 } from './repository';
+import { filterUncoveredRecommendations } from './recommendation-rules';
 import type {
   CreateQuickTemplateInput,
   QuickRecordButtonItem,
@@ -73,46 +75,72 @@ export async function listAllQuickTemplates(db: SqlExecutor): Promise<QuickTempl
 }
 
 /**
- * 加载快捷记账面板按钮列表：
- * - 若用户已自定义模板，优先展示自定义模板；
- * - 若尚未自定义，自动回退为近 30 天高频消费/收入推荐按钮。
+ * 加载快捷记账面板按钮列表：自定义模板与常用推荐同时返回。
+ * - custom：全部活跃自定义模板（面板主体网格）；
+ * - recommendations：近 30 天高频收支推荐，剔除与活跃模板同签名（type+分类+账户+金额）的已覆盖项，
+ *   并对推荐内部同签名去重；每次打开面板或账本 revision 变化时由调用方重新拉取，无后台定时器。
  */
 export async function listQuickRecordButtons(
   db: SqlExecutor,
   todayIso: string = getTodayIsoDate()
-): Promise<{ mode: 'custom' | 'recommended'; items: QuickRecordButtonItem[] }> {
-  const custom = await findActiveQuickTemplateButtons(db);
-  if (custom.length > 0) {
-    return { mode: 'custom', items: custom };
-  }
-  const sinceIso = shiftIsoDate(todayIso, -30);
-  const recommended = await findRecommendedQuickButtons(db, sinceIso, 8);
-  return { mode: 'recommended', items: recommended };
+): Promise<{ custom: QuickRecordButtonItem[]; recommendations: QuickRecordButtonItem[] }> {
+  const [custom, aggregated] = await Promise.all([
+    findActiveQuickTemplateButtons(db),
+    findRecommendedQuickButtons(db, shiftIsoDate(todayIso, -30), 8),
+  ]);
+  return {
+    custom,
+    recommendations: filterUncoveredRecommendations(aggregated, custom),
+  };
+}
+
+/** 诊断快照：快捷模板前后状态（金额可记，备注不入日志） */
+function quickTemplateLogSnapshot(record: QuickTemplate): Record<string, unknown> {
+  return {
+    id: record.id,
+    name: record.name,
+    type: record.type,
+    amountCents: record.amountCents,
+    categoryId: record.categoryId,
+    accountId: record.accountId,
+  };
 }
 
 export async function createQuickTemplate(
   db: SqlExecutor,
   rawInput: CreateQuickTemplateInput
 ): Promise<QuickTemplate> {
-  const input = normalizeQuickTemplateInput(rawInput);
-  await verifyTemplateReferences(db, input);
+  let created: QuickTemplate | null = null;
+  return traceWriteOperation({
+    module: 'quick-record',
+    event: 'template_created',
+    message: '新增快捷记账模板',
+    context: () => (created ? { after: quickTemplateLogSnapshot(created) } : {}),
+    run: async (step) => {
+      const input = normalizeQuickTemplateInput(rawInput);
+      await verifyTemplateReferences(db, input);
+      step('校验分类与账户引用', { categoryId: input.categoryId, accountId: input.accountId });
 
-  const now = new Date().toISOString();
-  const sortOrder = await getNextQuickTemplateSortOrder(db);
-  const record: QuickTemplate = {
-    id: createId('qtp'),
-    name: input.name,
-    type: input.type,
-    amountCents: input.amountCents,
-    categoryId: input.categoryId,
-    accountId: input.accountId,
-    note: input.note ?? '',
-    sortOrder,
-    createdAt: now,
-    updatedAt: now,
-  };
-  await insertQuickTemplateRow(db, record);
-  return record;
+      const now = new Date().toISOString();
+      const sortOrder = await getNextQuickTemplateSortOrder(db);
+      const record: QuickTemplate = {
+        id: createId('qtp'),
+        name: input.name,
+        type: input.type,
+        amountCents: input.amountCents,
+        categoryId: input.categoryId,
+        accountId: input.accountId,
+        note: input.note ?? '',
+        sortOrder,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await insertQuickTemplateRow(db, record);
+      step('写入模板行', { templateId: record.id, amountCents: record.amountCents });
+      created = record;
+      return record;
+    },
+  });
 }
 
 export async function updateQuickTemplate(
@@ -120,29 +148,60 @@ export async function updateQuickTemplate(
   id: string,
   rawInput: UpdateQuickTemplateInput
 ): Promise<QuickTemplate> {
-  const existing = await findQuickTemplateById(db, id);
-  if (!existing) {
-    throw new Error('快捷项不存在');
-  }
-  const input = normalizeQuickTemplateInput(rawInput);
-  await verifyTemplateReferences(db, input);
+  let before: QuickTemplate | null = null;
+  let after: QuickTemplate | null = null;
+  return traceWriteOperation({
+    module: 'quick-record',
+    event: 'template_updated',
+    message: '更新快捷记账模板',
+    context: () => ({
+      ...(before ? { before: quickTemplateLogSnapshot(before) } : {}),
+      ...(after ? { after: quickTemplateLogSnapshot(after) } : {}),
+    }),
+    run: async (step) => {
+      const existing = await findQuickTemplateById(db, id);
+      if (!existing) {
+        throw new Error('快捷项不存在');
+      }
+      before = existing;
+      step('读取模板快照', { templateId: id });
+      const input = normalizeQuickTemplateInput(rawInput);
+      await verifyTemplateReferences(db, input);
+      step('校验分类与账户引用', { categoryId: input.categoryId, accountId: input.accountId });
 
-  const updated: QuickTemplate = {
-    ...existing,
-    name: input.name,
-    type: input.type,
-    amountCents: input.amountCents,
-    categoryId: input.categoryId,
-    accountId: input.accountId,
-    note: input.note ?? '',
-    updatedAt: new Date().toISOString(),
-  };
-  await updateQuickTemplateRow(db, updated);
-  return updated;
+      const updated: QuickTemplate = {
+        ...existing,
+        name: input.name,
+        type: input.type,
+        amountCents: input.amountCents,
+        categoryId: input.categoryId,
+        accountId: input.accountId,
+        note: input.note ?? '',
+        updatedAt: new Date().toISOString(),
+      };
+      await updateQuickTemplateRow(db, updated);
+      step('写入模板行', { templateId: updated.id, amountCents: updated.amountCents });
+      after = updated;
+      return updated;
+    },
+  });
 }
 
 export async function deleteQuickTemplate(db: SqlExecutor, id: string): Promise<void> {
-  await deleteQuickTemplateRow(db, id);
+  let before: QuickTemplate | null = null;
+  await traceWriteOperation({
+    module: 'quick-record',
+    event: 'template_deleted',
+    message: '删除快捷记账模板',
+    level: 'warn',
+    context: () => (before ? { before: quickTemplateLogSnapshot(before) } : {}),
+    run: async (step) => {
+      before = await findQuickTemplateById(db, id);
+      step('读取模板快照', { templateId: id, existed: before !== null });
+      await deleteQuickTemplateRow(db, id);
+      step('删除模板行', { templateId: id });
+    },
+  });
 }
 
 /**

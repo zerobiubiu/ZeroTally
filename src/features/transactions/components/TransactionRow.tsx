@@ -1,27 +1,27 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 信息层级：主（分类名/转账方向 + 右对齐带符号金额 16px/600）、次（账户、备注与已退/实付状态 12px）、弱（左滑带出的操作按钮：退款 / 修改 / 删除）
+ * - 信息层级：主（分类名/转账方向 + 右对齐带符号金额 16px/600）、次（账户、备注与已退/实付状态 12px）、弱（左滑带出的类型感知操作按钮：修改 / 复制 / 删除 / 退款，固定全序按类型过滤）
  * - 语义双重编码：颜色 + 正负号前缀（-¥ / +¥ / 转账）+ 退款显式文字标签
  * - iOS 原生左滑手势复现：静息态操作区完全收在右侧屏外；左滑时所有操作按钮与记录行联动自右向左平推展开，按 iOS 抽屉比例匀速分摊可视宽度，越界带阻尼橡皮筋拉伸并按松手速度弹性回弹；纵向滑动交还 ScrollView
+ * - 长按滑选：按住 300ms 绽放顶层动作胶囊浮层（与左滑菜单同源 buildRowActions），滑到动作上松手即执行；minDistance 恒 99999 防微抖抢单击（0027 教训）
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
-import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import { GestureDetector, useCompetingGestures, usePanGesture } from 'react-native-gesture-handler';
 import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
+import { buildRowActions, rowActionColors, type RowAction } from '../row-actions-rules';
 import type { TransactionListItem } from '../types';
+import type { TransactionPressMenuControls } from './useTransactionListInteractions';
 
 const ACTION_BUTTON_WIDTH = 72;
 const MAX_OVERSCROLL = 44;
 
-interface SwipeActionItem {
-  key: 'refund' | 'edit' | 'delete';
-  label: string;
-  icon: string;
+interface SwipeActionItem extends RowAction {
   bg: string;
   fg: string;
-  onPress: () => void;
 }
 
 interface TransactionRowProps {
@@ -32,12 +32,15 @@ interface TransactionRowProps {
   perspectiveAccountId?: string;
   /** 左滑二级菜单回调（提供任意一项即启用左滑展开） */
   onEdit?: (item: TransactionListItem) => void;
+  onCopy?: (item: TransactionListItem) => void;
   onDelete?: (item: TransactionListItem) => void;
   onRefund?: (item: TransactionListItem) => void;
   /** 受控展开状态，保证同列表最多展开一行 */
   isSwipeOpen?: boolean;
   onSwipeOpen?: (id: string) => void;
   onSwipeClose?: (id: string) => void;
+  /** 长按滑选菜单控制通道（由交互 Hook 提供；缺省时行仅保留点按与左滑） */
+  pressMenuControls?: TransactionPressMenuControls;
 }
 
 export function TransactionRow({
@@ -46,11 +49,13 @@ export function TransactionRow({
   showDivider = false,
   perspectiveAccountId,
   onEdit,
+  onCopy,
   onDelete,
   onRefund,
   isSwipeOpen = false,
   onSwipeOpen,
   onSwipeClose,
+  pressMenuControls,
 }: TransactionRowProps): React.JSX.Element {
   const { theme } = useTheme();
 
@@ -60,42 +65,18 @@ export function TransactionRow({
   const hasRefund = item.type === 'expense' && item.refundedCents > 0;
   const isFullyRefunded = hasRefund && item.refundedCents >= item.amountCents;
   const isExactFullRefund = hasRefund && item.refundedCents === item.amountCents;
-  const canRefund = item.type === 'expense' && Boolean(onRefund);
-
-  const actions = useMemo<SwipeActionItem[]>(() => {
-    const list: SwipeActionItem[] = [];
-    if (canRefund && onRefund) {
-      list.push({
-        key: 'refund',
-        label: '退款',
-        icon: 'return-down-back-outline',
-        bg: theme.colors.warningSubtle,
-        fg: theme.colors.warningTextOnSubtle,
-        onPress: () => onRefund(item),
-      });
-    }
-    if (onEdit) {
-      list.push({
-        key: 'edit',
-        label: '修改',
-        icon: 'create-outline',
-        bg: theme.colors.actionSubtle,
-        fg: theme.colors.actionTextOnSubtle,
-        onPress: () => onEdit(item),
-      });
-    }
-    if (onDelete) {
-      list.push({
-        key: 'delete',
-        label: '删除',
-        icon: 'trash-outline',
-        bg: theme.colors.expense,
-        fg: theme.colors.onAction,
-        onPress: () => onDelete(item),
-      });
-    }
-    return list;
-  }, [canRefund, item, onDelete, onEdit, onRefund, theme.colors]);
+  const rowActions = useMemo(
+    () => buildRowActions(item, { onEdit, onCopy, onDelete, onRefund }),
+    [item, onEdit, onCopy, onDelete, onRefund]
+  );
+  const actions = useMemo<SwipeActionItem[]>(
+    () =>
+      rowActions.map((action) => ({
+        ...action,
+        ...rowActionColors(action.key, theme.colors),
+      })),
+    [rowActions, theme.colors]
+  );
 
   const swipeEnabled = actions.length > 0;
   const totalActionsWidth = actions.length * ACTION_BUTTON_WIDTH;
@@ -105,6 +86,9 @@ export function TransactionRow({
   const offsetRef = useRef(0);
   const didSwipeRef = useRef(false);
   const actionsWidthRef = useRef(totalActionsWidth);
+  const didLongPressRef = useRef(false);
+  const pressActiveRef = useRef(false);
+  const rowRef = useRef<ComponentRef<typeof View>>(null);
 
   useEffect(() => {
     actionsWidthRef.current = totalActionsWidth;
@@ -177,6 +161,66 @@ export function TransactionRow({
     },
   });
 
+  // 长按滑选：照 fabRadialPanGesture 配方（0027）：minDistance 必须 99999，禁止设 0，
+  // 防长按未满时微抖提前激活拦截单击；不设 activeOffsetX/Y 与 failOffsetY，
+  // 300ms 内快速横划/纵划由原生 touchSlop 让位左滑与列表滚动
+  const longPressPanGesture = usePanGesture({
+    enabled: swipeEnabled && Boolean(pressMenuControls),
+    disableReanimated: true,
+    runOnJS: true,
+    activateAfterLongPress: 300,
+    minDistance: 99999,
+    onActivate: (event) => {
+      didLongPressRef.current = true;
+      pressActiveRef.current = true;
+      if (offsetRef.current !== 0) {
+        snapTo(0, false);
+      }
+      // RNGH v3 激活瞬间 translation 归零（0033），absoluteX/Y 即手指屏幕坐标（取消死区原点）
+      const originX = event.absoluteX;
+      const originY = event.absoluteY;
+      rowRef.current?.measureInWindow((x, y, width, height) => {
+        if (!pressActiveRef.current) {
+          return;
+        }
+        pressMenuControls?.open(
+          rowActions,
+          { left: x, top: y, right: x + width, bottom: y + height },
+          originX,
+          originY
+        );
+      });
+    },
+    onUpdate: (event) => {
+      if (!pressActiveRef.current) {
+        return;
+      }
+      pressMenuControls?.update(event.absoluteX, event.absoluteY);
+    },
+    onDeactivate: () => {
+      if (!pressActiveRef.current) {
+        return;
+      }
+      pressActiveRef.current = false;
+      pressMenuControls?.finish(true);
+      setTimeout(() => {
+        didLongPressRef.current = false;
+      }, 80);
+    },
+    onFinalize: () => {
+      if (!pressActiveRef.current) {
+        return;
+      }
+      pressActiveRef.current = false;
+      pressMenuControls?.finish(false);
+      setTimeout(() => {
+        didLongPressRef.current = false;
+      }, 80);
+    },
+  });
+
+  const rowGestures = useCompetingGestures(longPressPanGesture, panGesture);
+
   const categoryTitle = item.categoryParentName
     ? `${item.categoryParentName} · ${item.categoryName ?? ''}`
     : (item.categoryName ?? '未分类');
@@ -217,7 +261,8 @@ export function TransactionRow({
   let amountText = formatTransactionAmount(item.type, item.amountCents);
   let badgeBg = theme.colors.expenseSubtle;
   let badgeIconColor = theme.colors.expenseTextOnSubtle;
-  let iconName = item.categoryIcon ?? 'pricetag-outline';
+  // 分类图标恒线框：存量全彩 brand: 仅在渲染时映射，不改数据
+  let iconName = toCategoryLineIcon(item.categoryIcon ?? 'pricetag-outline');
 
   if (item.type === 'income') {
     amountColor = theme.colors.income;
@@ -253,7 +298,7 @@ export function TransactionRow({
   }
 
   const handleRowPress = () => {
-    if (didSwipeRef.current) {
+    if (didSwipeRef.current || didLongPressRef.current) {
       return;
     }
     if (isSwipeOpen || offsetRef.current < -4) {
@@ -358,8 +403,8 @@ export function TransactionRow({
   });
 
   return (
-    <GestureDetector gesture={panGesture}>
-      <View style={styles.swipeContainer}>
+    <GestureDetector gesture={rowGestures}>
+      <View ref={rowRef} collapsable={false} style={styles.swipeContainer}>
         {/* 记录行本体随手势横向平推 */}
         <Animated.View style={{ transform: [{ translateX }] }}>{rowBody}</Animated.View>
 

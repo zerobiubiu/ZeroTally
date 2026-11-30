@@ -38,7 +38,7 @@ interface SecurityContextValue {
 const SecurityContext = createContext<SecurityContextValue | null>(null);
 
 export function SecurityProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
-  const { db, isReady } = useDatabaseContext();
+  const { db, isReady, notifyChange } = useDatabaseContext();
   const [config, setConfig] = useState<PrivacySecurityConfig>(DEFAULT_PRIVACY_SECURITY_CONFIG);
   const [ready, setReady] = useState(false);
   const [biometric, setBiometric] = useState<BiometricCapability>({
@@ -134,11 +134,15 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
       setConfig(next);
       configRef.current = next;
       if (db) {
-        await setAppSetting(db, PRIVACY_SECURITY_SETTING_KEY, JSON.stringify(next));
+        await setAppSetting(db, PRIVACY_SECURITY_SETTING_KEY, JSON.stringify(next), undefined, {
+          module: 'security',
+          event: 'privacy_security_config_updated',
+        });
+        notifyChange();
       }
       await applyScreenCaptureProtection(next.preventScreenCapture);
     },
-    [db]
+    [db, notifyChange]
   );
 
   const updateConfig = useCallback(

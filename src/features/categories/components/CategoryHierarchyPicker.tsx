@@ -8,6 +8,7 @@ import React, { useMemo } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { hapticSelection } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import type { Category, CategoryTreeNode } from '../types';
 
@@ -140,7 +141,7 @@ export function CategoryHierarchyPicker({
                           },
                         ]}
                       >
-                        <AppIcon name={node.category.icon} size={18} color={iconColor} />
+                        <AppIcon name={toCategoryLineIcon(node.category.icon)} size={18} color={iconColor} />
                       </View>
 
                       {hasChildren ? (
@@ -288,7 +289,7 @@ function SubCategoryDrawer({
                     ]}
                   >
                     <AppIcon
-                      name={child.icon}
+                      name={toCategoryLineIcon(child.icon)}
                       size={14}
                       color={selected ? theme.colors.onAction : theme.colors.textSecondary}
                     />

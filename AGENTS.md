@@ -7,6 +7,7 @@
 - 文档与代码注释一律使用简体中文。
 - 源码变更（功能、修复、优化、模块增删）在交付前同步写入 `docs/changes/` 并在 `docs/README.md` 补齐索引。
 - 涉及模块职责、核心规则或目录边界调整时，同步更新 `docs/architecture/overview.md`。
+- 凡变更涉及用户可见交互、手势或功能，交付前必须同步更新首启教程（`src/features/onboarding/`）与「手势与快捷技巧」页（`app/gestures-guide.tsx`）及相关用户向说明（README、关于页），保持文案与实现一致。
 
 ## Git 规则
 

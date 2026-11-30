@@ -15,9 +15,11 @@ import type { NetWorthSummary } from '../types';
 
 interface NetWorthCardProps {
   summary: NetWorthSummary;
+  /** 点击数据区直达「资产变化趋势分析」（与明细卡直达账务分析同交互形态） */
+  onPressTrend?: () => void;
 }
 
-export function NetWorthCard({ summary }: NetWorthCardProps): React.JSX.Element {
+export function NetWorthCard({ summary, onPressTrend }: NetWorthCardProps): React.JSX.Element {
   const { theme } = useTheme();
   const { config, amountsHidden, toggleAmountsHidden } = useSecurity();
 
@@ -41,25 +43,59 @@ export function NetWorthCard({ summary }: NetWorthCardProps): React.JSX.Element 
         >
           净资产
         </Text>
-        {config.showAmountPrivacyToggle ? (
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel={amountsHidden ? '显示金额' : '隐藏金额'}
-            hitSlop={10}
-            onPress={() => {
-              hapticLight();
-              toggleAmountsHidden();
-            }}
-            style={({ pressed }) => [pressed && { opacity: theme.opacity.pressed }]}
-          >
-            <AppIcon
-              name={amountsHidden ? 'eye-off-outline' : 'eye-outline'}
-              size={18}
-              color={theme.colors.heroSubtext}
-            />
-          </Pressable>
-        ) : null}
+        <View style={styles.topRightRow}>
+          {config.showAmountPrivacyToggle ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={amountsHidden ? '显示金额' : '隐藏金额'}
+              hitSlop={10}
+              onPress={() => {
+                hapticLight();
+                toggleAmountsHidden();
+              }}
+              style={({ pressed }) => [pressed && { opacity: theme.opacity.pressed }]}
+            >
+              <AppIcon
+                name={amountsHidden ? 'eye-off-outline' : 'eye-outline'}
+                size={18}
+                color={theme.colors.heroSubtext}
+              />
+            </Pressable>
+          ) : null}
+          {onPressTrend ? (
+            <View style={styles.trendCue}>
+              <AppIcon name="bar-chart-outline" size={14} color={theme.colors.heroSubtext} />
+              <Text
+                style={{
+                  color: theme.colors.heroSubtext,
+                  fontSize: theme.fontSize.xs,
+                  fontWeight: theme.fontWeight.semibold,
+                  marginLeft: 4,
+                }}
+              >
+                趋势
+              </Text>
+              <AppIcon name="chevron-forward" size={14} color={theme.colors.heroSubtext} />
+            </View>
+          ) : null}
+        </View>
       </View>
+      <Pressable
+        accessibilityRole={onPressTrend ? 'button' : 'none'}
+        accessibilityLabel={onPressTrend ? '进入资产变化趋势分析' : undefined}
+        disabled={!onPressTrend}
+        onPress={
+          onPressTrend
+            ? () => {
+                hapticLight();
+                onPressTrend();
+              }
+            : undefined
+        }
+        style={({ pressed }) => [
+          pressed && onPressTrend ? { opacity: theme.opacity.pressed } : null,
+        ]}
+      >
       <Text
         numberOfLines={1}
         adjustsFontSizeToFit
@@ -129,6 +165,7 @@ export function NetWorthCard({ summary }: NetWorthCardProps): React.JSX.Element 
           </Text>
         </View>
       </View>
+      </Pressable>
 
       {summary.excludedCount > 0 ? (
         <Text
@@ -151,6 +188,15 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+  },
+  topRightRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  trendCue: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   divider: {
     height: 1,

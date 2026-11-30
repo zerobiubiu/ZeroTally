@@ -65,6 +65,17 @@ export async function findCategoryById(db: SqlExecutor, id: string): Promise<Cat
   return row ? mapCategoryRow(row) : null;
 }
 
+export async function findChildCategories(
+  db: SqlExecutor,
+  parentId: string
+): Promise<Category[]> {
+  const rows = await db.getAll<CategoryRow>(
+    'SELECT * FROM categories WHERE parent_id = ? ORDER BY is_archived ASC, sort_order ASC, created_at ASC',
+    [parentId]
+  );
+  return rows.map(mapCategoryRow);
+}
+
 /** 在同一上级（parentId 为 null 表示一级）下按名称查找启用分类，用于同级重名拦截 */
 export async function findActiveSiblingByName(
   db: SqlExecutor,
@@ -124,11 +135,50 @@ export async function insertCategoryRow(db: SqlExecutor, category: Category): Pr
 export async function updateCategoryRow(
   db: SqlExecutor,
   id: string,
-  fields: { name: string; icon: string; color: string }
+  fields: {
+    name: string;
+    icon: string;
+    color: string;
+    parentId?: string | null;
+    sortOrder?: number;
+  }
 ): Promise<number> {
+  if (fields.parentId !== undefined && fields.sortOrder !== undefined) {
+    const res = await db.run(
+      'UPDATE categories SET name = ?, icon = ?, color = ?, parent_id = ?, sort_order = ? WHERE id = ?',
+      [fields.name, fields.icon, fields.color, fields.parentId, fields.sortOrder, id]
+    );
+    return res.changes;
+  }
   const res = await db.run(
     'UPDATE categories SET name = ?, icon = ?, color = ? WHERE id = ?',
     [fields.name, fields.icon, fields.color, id]
+  );
+  return res.changes;
+}
+
+export async function updateChildrenColorRows(
+  db: SqlExecutor,
+  parentId: string,
+  color: string
+): Promise<number> {
+  const res = await db.run('UPDATE categories SET color = ? WHERE parent_id = ?', [
+    color,
+    parentId,
+  ]);
+  return res.changes;
+}
+
+export async function updateCategoryParentAndSortRow(
+  db: SqlExecutor,
+  id: string,
+  parentId: string | null,
+  color: string,
+  sortOrder: number
+): Promise<number> {
+  const res = await db.run(
+    'UPDATE categories SET parent_id = ?, color = ?, sort_order = ? WHERE id = ?',
+    [parentId, color, sortOrder, id]
   );
   return res.changes;
 }

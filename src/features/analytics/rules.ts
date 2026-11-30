@@ -4,6 +4,7 @@ import {
   getTodayIsoDate,
   shiftMonthKey,
 } from '../../shared/date/date';
+import { toCategoryLineIcon } from '../../shared/ui/brand-icons';
 import type { MonthlySummary, TransactionListItem } from '../transactions/types';
 import type {
   AccountBreakdownItem,
@@ -63,7 +64,10 @@ export function buildCategoryBreakdown(
     const isChild = item.categoryParentId !== null;
     const key = (isChild ? item.categoryParentId : item.categoryId) ?? 'uncategorized';
     const rootName = (isChild ? item.categoryParentName : item.categoryName) ?? '未分类';
-    const rootIcon = (isChild ? item.categoryParentIcon : item.categoryIcon) ?? 'pricetag-outline';
+    // 分类图标恒线框：存量全彩 brand: 仅在展示层映射，不改数据
+    const rootIcon = toCategoryLineIcon(
+      (isChild ? item.categoryParentIcon : item.categoryIcon) ?? 'pricetag-outline'
+    );
     const rootColor = (isChild ? item.categoryParentColor : item.categoryColor) ?? '#5C6479';
     const delta = isExpenseRefund ? -item.amountCents : item.amountCents;
     const countDelta = isExpenseRefund ? 0 : 1;
@@ -93,7 +97,7 @@ export function buildCategoryBreakdown(
       entry.childMap.set(subKey, {
         categoryId: isChild ? (item.categoryId ?? key) : key,
         name: isChild ? (item.categoryName ?? '未分类') : '未细分',
-        icon: isChild ? (item.categoryIcon ?? rootIcon) : rootIcon,
+        icon: isChild ? toCategoryLineIcon(item.categoryIcon ?? rootIcon) : rootIcon,
         totalCents: delta,
         count: countDelta,
         isDirectParent: !isChild,

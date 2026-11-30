@@ -13,6 +13,7 @@ import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { CountdownRing } from '../../../shared/ui/CountdownRing';
 import { useTheme } from '../../../theme/theme-context';
 import type { Account } from '../../accounts/types';
@@ -398,7 +399,7 @@ export function QuickRecordTile({
                 {busy ? (
                   <ActivityIndicator size="small" color={item.categoryColor} />
                 ) : (
-                  <AppIcon name={item.categoryIcon} size={18} color={item.categoryColor} />
+                  <AppIcon name={toCategoryLineIcon(item.categoryIcon)} size={18} color={item.categoryColor} />
                 )}
               </View>
               <Text

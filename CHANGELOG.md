@@ -2,6 +2,110 @@
 
 本文件记录「ZeroTally」的语义化版本变更。
 
+## [2.2.0] - 2026-11-28
+
+### 修复
+
+- **修复账户图标选择浮窗上滑展开后内容区未同步展开（下半屏留白）Bug**（`src/features/accounts/components/AccountIconPickerSheet.tsx`）：
+  - 根因：浮窗此前开启 `expandable` 但未启用 `BottomSheet` 内置 `scrollable` 协同，且内层 `ScrollView` 硬编码 `maxHeight: 360`，导致窗口上滑至近全屏时图标网格仍被锁死在 360dp。
+  - 修复：改为使用 `BottomSheet` 原生 `expandable + scrollable` 协同架构，将标题栏、搜索框与分组标签固定于 `header` 插槽，4 列图标网格直接挂载于弹性 `flex: 1` 滚动主体，上滑展开后铺满全屏可视高度且支持顶部平滑下滑收起。
+
+- **修复账户图标选择浮窗搜索框唤起键盘后顶部超出屏幕 Bug**（`src/shared/ui/BottomSheet.tsx`）：
+  - 根因：两段式浮窗布局高度固定为近全屏，键盘弹起时 `KeyboardAvoidingView` 已把容器上移至键盘上缘，固定高度与容器上移双重叠加导致顶部顶出屏幕/安全区。
+  - 修复：基座监听实测键盘高度，键盘可见时把两段式渲染高度夹紧到「屏高 − 键盘高 − 安全区」，header（标题/搜索框/分组条）保持可见可点、网格区收缩让位键盘，收起键盘恢复原高度；半屏与展开态均正确，其余 `avoidKeyboard` 弹窗同口径受益。
+
+- **修复快捷记账面板网格内「添加快捷」占位卡点击无效 Bug**（`src/features/quick-record/components/QuickRecordSheet.tsx`）：
+  - 根因：占位卡是网格内唯一无本地手势检测器包裹的 RN `Pressable`，触摸直接落入祖先横向分页/整窗 Pan 检测器，JS 单击在 RNGH 原生仲裁下被取消（0027 同族坑）；右上角加号在网格 Pan 之外故正常。
+  - 修复：占位卡改用 RNGH 原生 `Pressable` 并 `requireToFail` 挂接两个面板 Pan（静止单击稳定触发、拖动仍归手势），与右上角加号共用同一新建入口；新增常用推荐行点按与「常驻」按钮同步加固。
+
+### 新增与优化
+
+- **账户体系升级为六模板类型 + 账户信息扩展 + 信用账期 + 还款手续费 + 欠款/借出虚拟账户**（`src/db/schema.ts`（v7）、`src/features/accounts/`、`src/features/transactions/{types,rules,repository}.ts`、`src/features/export/`、`src/features/reminders/native-reminder.ts`、`app/{account-form,account-detail,repayment,record}.tsx`）：
+  - 新增账户模板类型（信用 / 资金 / 投资理财 / 储值 / 欠款 / 借出），**创建后锁定不可更改**（编辑态选择器置灰提示）；新建先选模板再选其下子类型；资产页四分组（信用账户=信用+欠款、资金账户、投资理财=投资理财+借出、储值账户）按模板归属渲染，信用置顶。存量账户按子类型自动回填模板（schema v7 原子重建迁移，历史流水零丢失）。
+  - 「卡面信息」更名「账户信息」且**全模板可填**；信用卡新增出账日 / 还款日 / 额度，欠款/借出新增对方归属人、年利率、起息日与每月还款/收款日，投资理财新增固定存款（存期+年利率+起存日）。
+  - **信用账期**：消费按出账日归期，**出账日当天消费计入下一期**（短月按当月最后一天钳制，UI 提示写明）；详情头卡显示本期消费净额与剩余待还、支持上一期/下一期切换与「去还这一期」；还款页支持全额 / 按账期 / 提前三种还款方式（金额预填差异，落库仍为普通还款，新建不允许超过当前总欠款）。账期仅为展示口径，还款后各期按最早账期优先就近抵扣显示。
+  - **还款手续费**：可选输入（默认 0），同事务生成独立支出流水（落「其他支出」，备注关联还款记录），编辑冲抵重建、删除还款连带清除；无账户直接还款禁用手续费。
+  - **欠款/借出为虚拟账户**：仅支持转账，禁支出/收入/退款/还款（服务边界强制，含批量记账）；按日单利应计利息（实际天数/365）与固定存款整期计息（本金×年利率×存期/12）在详情头卡展示，「利息计入余额」走平账预填手动入账；同对方多账户合并净额精简展示。
+  - **到期提前提醒**：信用/欠款/借出可配提前 0-7 天提醒，启动与账本变动后扫描当日命中账户聚合为单条本地通知（复用每日提醒渠道，未授权静默跳过，不新增权限请求）。
+  - **三开关层级**：净资产 ⊆ 总资产——关总资产自动关净资产且表单禁用置灰，创建/编辑/导入/存量迁移统一规整。
+  - **信用账户还款优先**：详情页底部主按钮按模板分派（信用=还款、欠款=转账还款、借出=转账收款、其余=记一笔），平账降为次级入口；账户表单/详情/还款页全彩品牌图标满幅去壳。
+  - 导出备份携带模板与新字段（旧备份缺失宽容推导，导出格式版本保持 v6）；还款页付款来源条接入近 90 天常用度排序。
+- **资产页组内长按拖拽排序 + 四分组信用置顶 + 记账账户条常用度排序 + 资产变化趋势分析页**（`app/(tabs)/assets.tsx`、`app/asset-trend.tsx`、`app/record.tsx`、`app/batch-record.tsx`、`src/features/accounts/{drag-sort-rules,account-order-rules,usage-query}.ts`、`components/{AccountRow,NetWorthCard}.tsx`、`src/features/analytics/{asset-trend-rules.ts,service.ts}`、`RefundSheet.tsx`）：
+  - 资产页账户支持组内长按 260ms 拖拽排序（照分类管理配方：浮起缩放、让位弹簧、边缘追随自动滚动、三档震动），松手单事务批量落库 `sort_order`；拖动仅限信用 / 资金 / 投资理财 / 储值各自分组内，归档账户不参与；分组按账户模板归属渲染且信用账户置顶，透支第一眼可见。
+  - 记账账户条（记一笔收支/转账、批量记账账户浮窗、退款退回账户）改为「近 90 天常用度降序 → 手动排序升序 → 名称稳定兜底」双口径呈现，资产页仍按手动排序；分类记忆账户、编辑/复制回填、转账槽位等默认选中机制零改动；账户条同步按当前记账类型过滤模板交易限制（投资理财禁支出、欠款/借出仅转账）。
+  - 净资产总览卡数据区可点按直达新增「资产变化趋势」二级页：以当前余额为锚点按月逆推回放流水，自绘柱图展示近 6 月 / 近 12 月 / 全部历史的月末净资产走势，点按某月查看净资产 / 总资产 / 总负债明细与环比变化，口径与总览卡三开关一致。
+  - 账户行全彩品牌图标满幅去壳（40px 无底章），徽标按「净资产 ⊆ 总资产」不变式收敛非法态文案。
+- **新增单账户统计看板 + 账户详情标题栏右上角「看板 / 编辑」双按钮**（`app/account-dashboard.tsx`、`app/account-detail.tsx`、`app/_layout.tsx`、`src/features/analytics/{account-dashboard-rules.ts,service.ts}`）：
+  - 账户详情标题栏右上角新增「看板」（bar-chart）与「编辑」（create）双图标按钮（轻震动 + 无障碍标签）；页内原次级「编辑」按钮位改为「查看看板」次级入口，平账与其余头卡内容不动。
+  - 看板页（路由 `account-dashboard?accountId=`）：账户身份卡（图标 / 类型与三开关标签 / 负债正数待还余额）+ 累计流入 / 流出 / 净流水与笔数 KPI + 近 30 天逐日 / 近 12 月逐月双柱趋势（自绘 View 柱图零新依赖，30 天窗口横向滚动）+ 支出一级分类 Top 5 占比横条（退款已抵扣）+ 近 6 月收支对照精简表。
+  - 统计口径与详情流水行视角一致：本账户转出计流出、转入计流入，收入 / 退款入账 / 收到还款计流入，支出 − 退款 / 转出还款（含手续费）计流出；平账与初始余额无流水不参与（页脚声明）。聚合收口纯规则 `account-dashboard-rules.ts`（12 条确定性单测）+ analytics 域单次参数化只读 SELECT（2 条真实 SQLite 集成测试），零写入。
+- **明细行长按滑选动作菜单 + 左滑菜单补「复制」+ 类型感知固定顺序**（`src/features/transactions/row-actions-rules.ts`、`components/TransactionRow.tsx`、`components/TransactionPressMenuOverlay.tsx`、`components/useTransactionListInteractions.tsx`、`components/TransactionDetailSheet.tsx`、`app/(tabs)/index.tsx`、`app/account-detail.tsx`、`app/search.tsx`）：
+  - 按住明细行 300ms 中震动绽放顶层动作胶囊浮层（pointerEvents 全透传、zIndex 120），滑到动作上松手即执行（删除仍走确认弹窗），原点 42px 死区内松手取消；长按手势照 0027 配方 `minDistance: 99999` 防微抖抢单击，与左滑/点按/滚动零冲突；明细、账户详情、搜索三页同源生效。
+  - 左滑菜单新增「复制」（复用详情浮窗 `copyFromId` 链路，转账复制带双账户）；左滑、长按浮层与详情按钮排统一固定全序「修改 → 复制 → 删除 → 退款」，按类型过滤（复制排除退款/还款、退款仅支出）且相对顺序不变，可用性收口纯函数 `buildRowActions` 并配 11 条确定性单测。
+- **快捷批量记账整页重做：真正快捷、真正批量**（`app/batch-record.tsx`、`src/features/transactions/batch-rules.ts`）：
+  - 收支与分类融合为一个选择项：点按分类胶囊弹出记一笔同款层级分类浮窗（支出/收入分段 + 一级→二级钻取、图标+名称），选分类即定收支，点选二级直接确认收起；彻底移除单击循环切换类型/分类/账户。
+  - 复制与继承：行尾「复制」图标与键盘「复制」键一键把完整副本插入下一行并聚焦改数，支持连续复制；「下一笔」落当前行并新增继承行（同类型/分类/账户，金额空聚焦），同分类连续多笔只键入数字；首行按分类账户记忆自动带出账户。
+  - 金额改用内置 4×4 计算键盘（与记一笔同款加减试算、退格长按清空，不弹系统键盘），备注可选弹系统键盘；账户改弹选浮窗；模板/常用推荐追加条保留并加收支色点。
+  - 底部实时「N 笔 · 支 xx · 收 xx」合计，「全部入账」仍走单事务原子批量入账；行继承/复制/合计/装配抽为纯规则 `batch-rules.ts` 并配 15 条确定性单测。
+- **快捷记账「常用推荐」常驻化：推荐不再被自定义模板屏蔽，支持一键转常驻**（`src/features/quick-record/`、`app/(tabs)/_layout.tsx`、`app/batch-record.tsx`）：
+  - 面板在自定义模板网格下方新增紧凑「常用推荐」区（最多 2 行，视觉权重更低），持续展示近 30 天高频、且未被现有活跃模板覆盖的记账模式；覆盖判定为「类型+分类+账户+金额」四元组签名（新增 `recommendation-rules.ts` 纯规则，推荐内部同签名去重）。
+  - 推荐行点按即一秒入账并原地进入 3 秒圆环撤销；「常驻」小按钮一键把该项固化为自定义快捷模板（成功震动 + 「已常驻」提示，随即因被覆盖退出推荐区），不弹系统 Alert。
+  - 每次打开面板或账本变动即重新聚合推荐（近 30 天窗口、只读流水表，无后台定时器）；长按「+」扇形保持模板优先、不足 5 项用推荐补位；批量记账追加条同步展示模板与推荐。
+- **新增账户名称智能默认：占位提示即默认名，空输入直接保存**（`app/account-form.tsx`）：新建态名称占位动态显示「账户名称：xx」（未手动换图标时取当前账户类型名，主动切换图标后取图标中文显示名，含 `brand:` / `brand-line:` 银行与支付品牌），默认名不写入输入框、键入即覆盖；不输入名称直接保存自动落默认名，不再报空名错误；编辑态回显、占位与空名校验保持现状。
+- **明细页单日汇总支持点按切换「收支 / 结余」显示**（`app/(tabs)/index.tsx`）：按日分组日头的小计区域改为可点按按钮（轻震动反馈 + 无障碍标签），点按在「支 xx / 收 xx」与当日「结余 ±xx.xx」（收含退款 − 支，正绿负红零灰）间来回切换；逐日独立、默认收支模式，状态仅存内存不持久化，聚合与统计口径不变。
+- **主界面横滑翻页补震动反馈**（`app/(tabs)/_layout.tsx`）：页面主体与底栏（快捷面板上滑触发区）横滑切换「明细 / 资产」成功时触发一次选择震动（`hapticSelection`），与 Tab 点按震感一致；震动收口至翻页唯一出口 `navigateToIndex` 并移除 Tab 点按处的重复调用防双震，未过阈值回弹不震，手势参数与右滑抽屉、上滑快捷面板、长按扇形等既有交互零改动。
+- **引入 `react-native-svg` 与 `jaywcjlove/icongo` 真实矢量银行/App 图标库，彻底消除文字替代并支持全彩/线框双模式**（`scripts/extract-icongo-vectors.mjs`、`src/shared/ui/icongo-vectors.ts`、`brand-icons.ts`、`AppIcon.tsx`、`icon-catalog.ts`、`src/theme/theme-context.tsx`、`src/features/settings/`、`app/_layout.tsx`、`plugins/with-windows-cmake-path-fix.js`）：
+  - 从 `@icongo/bl`（国内 33 家商业银行与国际/港卡外资银行真实官方矢量行徽）、`@icongo/lg`（多色银联/Mastercard/PayPal/Google/抖音等）、`@icongo/ccp`（原生卡面线框）与 `@icongo/si`（微信/支付宝/淘宝/华为/小米/B 站/星巴克/麦当劳/OpenAI 等）精选提取，并补齐本土金融与专户 24×24 原生几何双模式 SVG，共 **117 项真实双模式矢量图标**（零中文单字替代），分类图标扩充至 **340+ 项**，账户图标扩充至 **110+ 项**。
+  - **全彩 / 线框双模式（逐图标选择，无全局开关）**：账户图标选择浮窗把两种变体按「·全彩 / ·线框」拆分独立分组罗列（组内纯净、同一品牌一一对应），支持横向滑动切换分组、分组条点按直达并同步选中态，点选即按各自变体保存（`brand:<id>` / `brand-line:<id>`，线框无背景方章、遵循主题语义色）；分类图标恒以线框呈现与保存（存量 `brand:` 仅在分类渲染语境映射为线框，不改数据、不影响账户全彩）。
+- **优化分类管理新建与编辑弹窗交互：新建回归纯净表单，编辑提供独立层级切换按钮**（`src/features/categories/components/CategoryEditorDialog.tsx`）：
+  - **新建分类**：彻底移除表单内的「一级分类 / 二级分类」切换项，回归经典简洁的新建体验，仅聚焦名称、颜色（仅一级）与图标选择，同时完整保留加固后的防键盘错位布局。
+  - **编辑分类**：在底部操作区上方提供独立的按需层级切换按钮（一级分类显示「转为二级分类」，二级分类显示「转为一级分类」与「更换上级」），点按后才按需展开目标上级选择条，兼顾界面清爽与层级转换能力。
+- **统一转账与负债还款页面布局为上下占满双卡 + 全面复用键盘上方横向账户条，并丝滑重构下拉退出手势**（`src/features/transactions/components/RecordKeypad.tsx`、`TransferRoutePanel.tsx`、`app/record.tsx`、`app/repayment.tsx`）：
+  - 彻底删除转账页与负债还款页错位的 2 列内联账户网格与模式切换分段条；转账页将「转出账户 / 转入账户」上下对称铺满主舞台（居中竖向互换按钮），负债还款页将「付款来源 / 还款负债」上下铺满主舞台，点击卡片或底部键盘上方统一横向账户条（还款首位含「无账户支出」卡片）即可零跳动切换账户，与支出/收入保持完全一致的选择体验。
+  - 重构负债还款与记一笔下拉手势：消除主舞台冗余滚动争抢，采集激活首帧偏移杜绝 RNGH v3 激活跳动，放宽自然单手斜向容差并支持轻甩惯性顺滑退出。
+- **平账弹窗升级为内置 4×4 计算键盘，彻底告别系统软键盘弹窗**（`src/features/accounts/components/SettleBalanceSheet.tsx`、`src/features/accounts/settle-keypad-rules.ts`）：
+  - 移除平账弹窗中的系统 `TextInput`，改为内置与记一笔/还款完全一致的 4×4 数字与加减计算键盘（资产账户支持前导负号与加减试算，负债账户支持非负待还与清零，直接展示实时差额与可选平账记录分类）。
+- **诊断日志升级为单一全量模式 + 三条自动清理规则**（`src/shared/diagnostics/`、`app/diagnostics.tsx`、`src/db/database-context.tsx`）：
+  - 删除「详细追踪」开关，默认记录全部 debug/info/warn/error 事件；新增「最多条目 / 保留天数 / 文件容量」三组可配置上限，任一超限自动丢弃最旧记录。
+  - 全量插桩账户创建/编辑/平账/归档/恢复、账目增删改/退款/还款/平账/批量/删账户、快捷模板增删改，以及全部 `app_settings` 写入与导入导出；日志仅存本机，自动脱敏密码/PIN/凭据/完整卡号，允许记录账目金额与前后余额（替代早期「不含金额」口径）。
+  - **日志记录操作前后状态与过程（单事件聚合流水）**：每个完整写操作只发一条终态日志，`data` 统一 `{ before, after, steps, durationMs }` 形状（步骤链记关键步骤名与结果/关键 id，失败另发一条 error 终态带已到达步骤）；批量多笔聚合为一条事件（entries 摘要数组）；steps 数组截断单独放宽到 50 项，默认字节上限上调至 5 MiB，三条自动清理策略照旧。
+  - **日志分类分级**：level 语义固定（error=失败/回滚、warn=破坏性操作成功与降级、info=常规写成功、debug=纯过程线索），module 统一 15 项枚举（`DIAGNOSTIC_MODULES`）；诊断页新增模块 × 级别组合筛选 chips；既有插桩级别错位定点修正（停用/删除分类、清空账本、覆盖导入改 warn）。
+  - **其余模块日志补齐前后状态（单事件聚合）**：settings 配置写入按键提取 before/after 摘要（诊断/云备份/预算/周期/报销/提醒/安全，凭据与连接信息禁记）；全量导出生成 info、覆盖导入 warn 含本地账本 before 快照；快捷模板增改删聚合快照（一键入账仅由账目层发事件）；云备份成功 info/失败 warn 含通道上次→本次备份状态；budgets/recurring/reimbursement/reminders/security 配置写入各归本模块枚举，批量导入逐键写入静默防重复。
+- **自动云备份默认开启并改为固定单文件滚动，与手动快照彻底分离**（`src/features/cloud-backup/`、`app/cloud-backup.tsx`、`app/_layout.tsx`）：
+  - 新装默认开启「账本变动自动云备份」；自动备份始终覆盖 `ZeroTally-auto.json`（Google Drive 先查同名文件再 `PATCH` 覆盖），手动备份仍生成时间戳快照并按保留上限裁剪，自动文件永不参与裁剪。
+  - 历史快照面板为自动文件显示「自动」徽标并隐藏删除按钮；安全、提醒、云备份策略与外观配置写入后统一通知账本变更，纳入 15 秒防抖自动备份。
+- **全量备份升级至 Schema v6：完整导出/恢复非敏感设置**（`src/features/export/`、`src/features/settings/repository.ts`）：
+  - `settings` 新增 `iconStylePreference` 与白名单 `appSettings`（诊断配置、云备份、预算、周期、报销、提醒、安全开关、onboarding、分类种子标记等），只存配置不存日志条目，PIN 哈希与云盘密码/Token 永不进入备份；兼容 v1~v5 旧备份导入。
+- **入口收敛**：明细页顶栏搜索按钮迁移至设置抽屉「搜索账单」；新增/编辑账户页移除顶栏保存按钮，仅保留贴底主按钮。
+- **移除全局图标风格切换，图标全彩/线框按单个图标自行选择**（`src/theme/theme-context.tsx`、`src/shared/ui/AppIcon.tsx`、`src/features/settings/`、`src/features/export/`、`app/_layout.tsx`）：删除设置抽屉「银行与品牌图标」全局三段开关、`icon_style_preference` 持久化键与全局覆盖渲染；备份 `settings` 移除 `iconStylePreference` 字段（Schema 保持 6），旧备份携带该字段宽容忽略不报错。
+- **全彩品牌图标满幅渲染（去外层壳）**（`src/shared/ui/AppIcon.tsx`、`AccountPickerSheet.tsx`、`AccountIconPickerSheet.tsx`）：全彩 `brand:` 图标自带圆角底板即本体，删除 ×1.22 放大与内缩套壳、满幅撑满展示位；账户选择浮窗与图标选择网格在全彩时去外层圆壳底色并把尺寸提到容器大小（38/34dp），线框与普通图标容器保持现状（账户列表/详情/表单/还款页配套由各自改动一并交付）。
+- **同步首启教程与手势技巧页至 v2.2.0 交互，并写入用户向文案同步规则**（`src/features/onboarding/`、`app/gestures-guide.tsx`、`AGENTS.md`、`README.md`、`docs/`）：首启精选卡更新为 5 项核心手势（快捷面板、扇形记账、快捷卡微调、行长按滑选、资产拖拽排序），手势技巧目录扩至 16 条并覆盖本轮新增交互（横滑翻页震动、单日结余切换、左滑类型感知菜单、常用推荐常驻、批量复制/继承、账户图标分组横滑、信用卡分账期还款、资产趋势页）；AGENTS「语言与文档」节新增「用户可见交互变更交付前必须同步首启教程与手势技巧页及相关用户向说明」执行规则；修复变更索引 0048–0052 缺生效版本列与空行断表，补齐架构用例导航（批量重做、资产拖拽/趋势、行手势、账期、首启引导）与 README 功能亮点。
+
+## [2.1.0] - 2026-11-28
+
+### 修复
+
+- **彻底修复已删除默认分类被静默恢复（重置）Bug**（`src/db/seed.ts`、`src/db/schema.ts`、`src/features/categories/portability.ts`、`src/features/export/service.ts`）：
+  - 定位根因：此前每次应用冷启动时 `DatabaseProvider` 调用 `seedDefaultData` 都会无条件对 82 个预设分类执行 `INSERT OR IGNORE`，导致用户物理删除默认分类或覆盖导入自定义分类后，下次冷启动时所有缺失的默认分类又被自动灌回。
+  - 修复方案：引入 `app_settings` 持久化种子标记 `categories_seeded_version`，仅在全新空库、显式「清空账本重置」或旧版 v1 首次升级至 v2+ 一次性补齐时写入预设分类；已有分类（含 v2.0.0 老用户覆盖升级、物理删除默认分类、覆盖导入分类或导入全量备份）重启后绝不再自动灌回任何已删默认分类。
+- **彻底修复一级分类新增/编辑弹窗弹出系统键盘后输入框错位 Bug**（`src/features/categories/components/CategoryEditorDialog.tsx`）：
+  - 定位根因：Android 透明 `Modal` 内使用 `KeyboardAvoidingView behavior="padding"` 与 `adjustResize` 窗口收缩冲突，且一级分类因多出一行选色区导致总高超出无滚动画布 `maxHeight: '86%'` 触发溢出与原生 `EditText` 错位（二级分类无选色行恰好未溢出）。
+  - 修复方案：移除冲突的 `KeyboardAvoidingView`，改为结合真实键盘高度与容器实测高度差值精准扣重，并重排为「顶部固定标题与名称输入 + 中部弹性滚动配置与图标区 + 底部固定错误与操作栏」，一级/二级、新增/编辑全场景零错位。
+
+### 新增与优化
+
+- **分类管理合并为单一连续列表卡片并支持拖拽排序屏幕追随滚动**（`app/categories.tsx`、`src/features/categories/components/CategoryManageRows.tsx`、`src/features/categories/drag-sort-rules.ts`）：
+  - 将原先每个一级分类独立卡片（带 10px 间隙）合并为与明细条目一致的单一连续圆角列表卡片，保留全部图标、计数胶囊、右侧 `+`、iOS 左滑菜单与内嵌二级面板样式，行间以细线清晰分隔。
+  - 长按一级或二级分类拖拽接近视口上下边缘时，自动以 60fps 渐进速度追随滚动屏幕，实时融合容器滚动增量使拖拽卡片紧贴手指并流畅换位，同时补偿一级拖拽合拢上方展开子面板的位移差。
+- **支持一级分类 ↔ 二级分类自由互转与更换所属一级**（`src/features/categories/service.ts`、`repository.ts`、`CategoryEditorDialog.tsx`）：
+  - 在分类编辑与新增弹窗内新增「分类层级」切换（一级分类 / 二级分类）与「所属一级」选择条；二级转一级自动分配排序并支持独立选色；一级转二级若原分类下已有子分类，校验无重名后在同一 SQLite 事务内将其与子分类平滑归入目标一级，同时保留至少一个启用一级分类保护。
+- **大幅扩展分类与账户可选图标库，内置商业 App 与银行品牌扩展包**（`src/shared/ui/brand-icons.ts`、`AppIcon.tsx`、`icon-catalog.ts`、`AccountIconPickerSheet.tsx`、`portability.ts`）：
+  - `AppIcon` 新增接入 `AntDesign`、`FontAwesome5`、`FontAwesome6`、`MaterialIcons`、`Fontisto` 与内置离线商业品牌扩展包（`brand:` 前缀）。
+  - 分类图标由 9 组 146 项扩充至 **13 大主题 330+ 项**（含「运动户外」「宠物育儿」「商业与 App」等细分主题）；账户图标由 8 项扩充至 **5 大主题 95 项**（覆盖微信支付/支付宝/花呗/借呗/余额宝/云闪付/数字人民币/京东白条/美团/抖音/Apple Pay/PayPal 等支付 App、27 家国内商业银行、Visa/Mastercard/Amex/JCB/汇丰/渣打及医保/社保/公积金/证券/基金专户），并双端配备中英文关键词实时搜索。
+- **新增隐藏式本地诊断日志与一键导出排查包**（`src/shared/diagnostics/`、`app/diagnostics.tsx`、`app/about.tsx`、`SettingsPanel.tsx`、`app/advanced-settings.tsx`、`app/_layout.tsx`、`AppErrorBoundary.tsx`）：
+  - 默认静默隐藏零干扰；在「关于」页或设置侧栏底部连点版本号 **5 次** 即可解锁进入「诊断日志」页（并可在高级设置显示/重新隐藏入口）。
+  - 本地 800 条环形缓冲区持久化记录启动、数据库迁移、分类种子与变更、导入导出、未捕获异常等脱敏轨迹（自动遮罩密码/令牌/卡号/PIN，不记录账目金额），支持开启「详细追踪模式」、按级别筛选预览、复制纯文本摘要及导出完整 JSON 诊断包发送排查。
+
 ## [2.0.0] - 2026-11-27
 
 ### 里程碑发布（ZeroTally 2.0）

@@ -38,4 +38,6 @@ export interface UpdateCategoryInput {
   name: string;
   icon: string;
   color: string;
+  /** 可选：变更分类层级（null 转为一级分类，传入同类型启用一级 ID 转为或迁移至该一级下） */
+  parentId?: string | null;
 }

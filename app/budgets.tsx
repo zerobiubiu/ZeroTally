@@ -36,6 +36,7 @@ import {
   truncateExcessDecimalsInput,
 } from '../src/shared/money/money';
 import { AppIcon } from '../src/shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../src/shared/ui/brand-icons';
 import { BottomSheet, type BottomSheetHandle } from '../src/shared/ui/BottomSheet';
 import { Button } from '../src/shared/ui/Button';
 import { InsetDivider } from '../src/shared/ui/InsetDivider';
@@ -330,7 +331,7 @@ export default function BudgetsScreen(): React.JSX.Element {
                               { backgroundColor: theme.colors.chipInactive, borderRadius: 10 },
                             ]}
                           >
-                            <AppIcon name={cat.icon} size={17} color={cat.color} />
+                            <AppIcon name={toCategoryLineIcon(cat.icon)} size={17} color={cat.color} />
                           </View>
                           <View>
                             <Text

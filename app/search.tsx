@@ -708,11 +708,13 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
                   item={row.item}
                   onPress={interactions.handleInspect}
                   onEdit={interactions.handleEdit}
+                  onCopy={interactions.handleCopy}
                   onRefund={interactions.handleRefund}
                   onDelete={interactions.handleDelete}
                   isSwipeOpen={interactions.openSwipeId === row.item.id}
                   onSwipeOpen={interactions.handleSwipeOpen}
                   onSwipeClose={interactions.handleSwipeClose}
+                  pressMenuControls={interactions.pressMenuControls}
                   showDivider={!row.isLastInDay}
                 />
               </View>

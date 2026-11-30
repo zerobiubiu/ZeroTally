@@ -3,10 +3,18 @@ import { createNodeTestDatabase } from '../../db/node-test-client';
 import { initializeSchema } from '../../db/schema';
 import { DEFAULT_WALLET_ACCOUNT_ID, resetDatabase, seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
+import {
+  __resetDiagnosticsForTests,
+  getDiagnosticEntries,
+} from '../../shared/diagnostics/logger';
 import { adjustAccountBalance, createAccount, getAccountById } from '../accounts/service';
 import { createCategory, listCategories } from '../categories/service';
 import { createQuickTemplate, listAllQuickTemplates } from '../quick-record/service';
-import { getThemePreferenceSetting, setThemePreferenceSetting } from '../settings/repository';
+import {
+  getAppSetting,
+  getThemePreferenceSetting,
+  setThemePreferenceSetting,
+} from '../settings/repository';
 import { createRefundTransaction, createTransaction, getAllLedger } from '../transactions/service';
 import {
   generateLedgerExport,
@@ -38,7 +46,7 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
       category: 'bank',
       initialBalanceCents: 50000,
       includeInTotalAssets: false,
-      includeInNetWorth: true,
+      includeInNetWorth: false,
       isSelectable: true,
       icon: 'card-outline',
       color: '#0284C7',
@@ -108,6 +116,11 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
     // 清空账本并切回浅色，模拟新机或清空后恢复
     await resetDatabase(db);
     await setThemePreferenceSetting(db, 'light');
+    // 模拟本机残留指向旧账本实体的配置，导入后必须被清理
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)`,
+      ['budget_config_v1', '{"enabled":true}', new Date().toISOString()]
+    );
     expect((await getAllLedger(db)).summary.transactionCount).toBe(0);
 
     // 校验并执行完整恢复
@@ -120,11 +133,12 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
     expect(imported.quickTemplateCount).toBe(1);
 
     expect(await getThemePreferenceSetting(db)).toBe('dark');
+    expect(await getAppSetting(db, 'budget_config_v1')).toBeNull();
     expect((await getAccountById(db, DEFAULT_WALLET_ACCOUNT_ID))?.balanceCents).toBe(80000);
     const restoredBank = await getAccountById(db, bank.id);
     expect(restoredBank?.balanceCents).toBe(60000);
     expect(restoredBank?.includeInTotalAssets).toBe(false);
-    expect(restoredBank?.includeInNetWorth).toBe(true);
+    expect(restoredBank?.includeInNetWorth).toBe(false);
     expect(restoredBank?.isSelectable).toBe(true);
     expect(restoredBank?.cardNumber).toBe('6225 8801 2345 6789');
     expect(restoredBank?.bankName).toBe('招商银行');
@@ -152,5 +166,47 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
 
     const fkIssues = await db.getAll('PRAGMA foreign_key_check;');
     expect(fkIssues).toHaveLength(0);
+  });
+
+  it('导出生成与覆盖导入各聚合一条日志：导入 warn 含本地 before 快照且逐键配置写入不重复发事件', async () => {
+    await createTransaction(db, {
+      type: 'expense',
+      amountCents: 2500,
+      categoryId: 'cat_exp_food',
+      accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      toAccountId: null,
+      occurredOn: '2026-11-25',
+    });
+    __resetDiagnosticsForTests();
+    const artifact = await generateLedgerExport(db);
+    const exportEntries = getDiagnosticEntries().filter(
+      (e) => e.event === 'ledger_export_generated'
+    );
+    expect(exportEntries).toHaveLength(1);
+    expect(exportEntries[0]!.level).toBe('info');
+    expect(exportEntries[0]!.data?.after).toMatchObject({ transactionCount: 1 });
+
+    // 覆盖导入：一条 warn 终态，before 为本地账本数量快照，逐键 setAppSetting 静默
+    __resetDiagnosticsForTests();
+    const validated = parseAndValidateFullBackup(artifact.content);
+    await importFullLedgerBackup(db, validated.payload);
+    const importEntries = getDiagnosticEntries().filter((e) => e.event === 'full_backup_imported');
+    expect(importEntries).toHaveLength(1);
+    expect(importEntries[0]!.level).toBe('warn');
+    expect(importEntries[0]!.data?.before).toMatchObject({ transactionCount: 1 });
+    expect(importEntries[0]!.data?.after).toMatchObject({ transactionCount: 1 });
+    expect(
+      (importEntries[0]!.data?.steps as { step: string }[]).map((s) => s.step)
+    ).toEqual([
+      '读取本地账本快照',
+      '清空本地账本',
+      '写入账户',
+      '写入分类',
+      '写入快捷模板',
+      '写入交易',
+      '写入应用配置',
+    ]);
+    expect(getDiagnosticEntries().filter((e) => e.event === 'app_setting_written')).toHaveLength(0);
+    __resetDiagnosticsForTests();
   });
 });

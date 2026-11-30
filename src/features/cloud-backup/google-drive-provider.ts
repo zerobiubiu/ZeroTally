@@ -393,6 +393,80 @@ export async function ensureGoogleDriveFolder(
 }
 
 /**
+ * 在备份目录中按文件名查找已存在的文件 ID（自动备份单文件滚动用）。
+ */
+async function findGoogleDriveFileId(
+  accessToken: string,
+  folderId: string,
+  filename: string,
+  fetchFn: typeof fetch
+): Promise<string | null> {
+  const escaped = filename.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const query = `name = '${escaped}' and '${folderId}' in parents and trashed = false`;
+  const url = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&fields=files(id,name)&spaces=drive&pageSize=1`;
+  const res = await fetchWithTimeout(
+    fetchFn,
+    url,
+    {
+      method: 'GET',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    },
+    DEFAULT_TIMEOUT_MS
+  );
+  const json = await parseJsonSafe(res);
+  if (!res.ok) {
+    throw mapDriveApiError(res.status, json, '查找同名备份');
+  }
+  const files = Array.isArray(json.files) ? json.files : [];
+  const first = files[0] as Record<string, unknown> | undefined;
+  return typeof first?.id === 'string' && SAFE_DRIVE_ID_RE.test(first.id) ? first.id : null;
+}
+
+/**
+ * 以 media 方式覆盖已有文件的正文内容（保留文件 ID 与名称，不新建文件）。
+ */
+async function updateGoogleDriveFileContent(params: {
+  accessToken: string;
+  fileId: string;
+  filename: string;
+  content: string;
+  fetchFn: typeof fetch;
+}): Promise<CloudSnapshotItem> {
+  const safeFileId = assertValidDriveId(params.fileId, '文件 ID');
+  const res = await fetchWithTimeout(
+    params.fetchFn,
+    `${DRIVE_UPLOAD_API}/${encodeURIComponent(safeFileId)}?uploadType=media&fields=id,name,size,modifiedTime`,
+    {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${params.accessToken}`,
+        'Content-Type': 'application/json; charset=utf-8',
+      },
+      body: params.content,
+    },
+    TRANSFER_TIMEOUT_MS
+  );
+  const json = await parseJsonSafe(res);
+  if (!res.ok) {
+    throw mapDriveApiError(res.status, json, '覆盖备份');
+  }
+  const parsedSize =
+    typeof json.size === 'string' || typeof json.size === 'number'
+      ? Number(json.size)
+      : utf8ToBytes(params.content).length;
+  return {
+    provider: 'google-drive',
+    id: typeof json.id === 'string' ? json.id : safeFileId,
+    filename: typeof json.name === 'string' ? json.name : params.filename,
+    sizeBytes: Number.isFinite(parsedSize) && parsedSize >= 0 ? Math.floor(parsedSize) : null,
+    modifiedAt:
+      typeof json.modifiedTime === 'string'
+        ? json.modifiedTime
+        : parseTimestampFromSnapshotFilename(params.filename),
+  };
+}
+
+/**
  * 通过 multipart/related 将 JSON 备份上传到 `ZeroTally/` 文件夹。
  */
 export async function uploadGoogleDriveSnapshot(params: {
@@ -401,12 +475,32 @@ export async function uploadGoogleDriveSnapshot(params: {
   filename: string;
   content: string;
   fetchFn?: typeof fetch;
+  /** 覆盖同名文件（自动备份单文件滚动用），false 时始终新建 */
+  replaceExisting?: boolean;
 }): Promise<CloudSnapshotItem> {
   const fetchFn = params.fetchFn ?? fetch;
   if (!isCloudSnapshotFilename(params.filename)) {
     throw new Error('云快照文件名不合法');
   }
   const safeFolderId = assertValidDriveId(params.folderId, '目录 ID');
+
+  if (params.replaceExisting) {
+    const existingId = await findGoogleDriveFileId(
+      params.accessToken,
+      safeFolderId,
+      params.filename,
+      fetchFn
+    );
+    if (existingId) {
+      return await updateGoogleDriveFileContent({
+        accessToken: params.accessToken,
+        fileId: existingId,
+        filename: params.filename,
+        content: params.content,
+        fetchFn,
+      });
+    }
+  }
 
   const boundary = `zerotally_boundary_${Date.now().toString(36)}`;
   const metadataJson = JSON.stringify({

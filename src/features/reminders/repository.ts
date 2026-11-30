@@ -17,6 +17,9 @@ export async function saveDailyReminderConfig(
   config: DailyReminderConfig
 ): Promise<DailyReminderConfig> {
   const normalized = normalizeDailyReminderConfig(config);
-  await setAppSetting(db, DAILY_REMINDER_CONFIG_KEY, JSON.stringify(normalized));
+  await setAppSetting(db, DAILY_REMINDER_CONFIG_KEY, JSON.stringify(normalized), undefined, {
+    module: 'reminders',
+    event: 'daily_reminder_config_updated',
+  });
   return normalized;
 }

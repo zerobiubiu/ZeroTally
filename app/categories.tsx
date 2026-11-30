@@ -1,25 +1,33 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 单列表呈现：取消独立「已停用」分区，停用的一级与二级分类分别沉至所在队列末尾并整体灰显；一级停用后其下二级同步不可用，历史账务不删除
- * - 层级交互分工：一级行默认右侧仅显示「+」（直接添加二级），左滑带出「编辑 / 停用(启用) / 删除」；展开的二级子表无底部添加按钮，每行直接显示「编辑 / 停用(启用) / 删除」
- * - 拖拽排序：长按一级先合拢所有展开的二级再触发一级间拖动排序；长按二级仅在所属子表内排序，不交叉
- * - 独立配置流转：顶栏支持分类树 JSON 单独导出与增量/覆盖导入，新增与编辑均走居中浮窗 + 9 主题分类图标库
+ * - 单一合并列表卡片：全部一级分类合并收纳在统一圆角卡片内（对齐明细条目 sectionCard 形态），行间细线分隔、零间隙，停用项沉底灰显
+ * - 层级交互分工：一级行右侧保留浅玉青圆形「+」（添加二级），左滑带出「编辑 / 停用(启用) / 删除」；编辑弹窗支持一级 ↔ 二级自由互转与 13 大主题 330+ 扩展图标检索
+ * - 长按拖拽边缘追随滚动：长按一级先合拢展开的二级并补偿滚动位移，拖拽接近视口上下边缘时以 60fps 渐进速度追随滚动且保持卡片紧贴手指；二级仅在所属子表内排序同样支持追随滚动
+ * - 独立配置流转：顶栏支持分类树 JSON 单独导出与增量/覆盖导入
  */
 import { Stack } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { Animated, Pressable, StyleSheet, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import { CategoryDeleteDialog } from '../src/features/categories/components/CategoryDeleteDialog';
 import { CategoryEditorDialog } from '../src/features/categories/components/CategoryEditorDialog';
 import {
+  CHILD_PANEL_EXTRA_HEIGHT,
+  CHILD_ROW_HEIGHT,
   CategoryChildRow,
   CategoryRootRow,
-  CHILD_ROW_HEIGHT,
-  ROOT_CARD_GAP,
   ROOT_DRAG_STRIDE,
 } from '../src/features/categories/components/CategoryManageRows';
+import {
+  computeAutoScrollStep,
+  computeCollapsedHeightAbove,
+  computeDragTargetIndex,
+  computeEffectiveDragOffset,
+  computeRowShiftOffset,
+  moveItemInArray,
+} from '../src/features/categories/drag-sort-rules';
 import {
   generateCategoriesExport,
   importCategoriesFromValidated,
@@ -44,6 +52,7 @@ import {
   saveExportArtifactToDirectory,
   shareExportArtifact,
 } from '../src/features/export/native-io';
+import { logDebug } from '../src/shared/diagnostics/logger';
 import {
   hapticLight,
   hapticSelection,
@@ -71,33 +80,6 @@ interface DragSortState {
   activeCount: number;
 }
 
-function moveItemInArray<T>(list: readonly T[], from: number, to: number): T[] {
-  const copy = [...list];
-  const [moved] = copy.splice(from, 1);
-  if (moved !== undefined) {
-    copy.splice(to, 0, moved);
-  }
-  return copy;
-}
-
-function computeRowShiftOffset(
-  rowIndex: number,
-  rowHeight: number,
-  fromIndex: number,
-  toIndex: number
-): number {
-  if (fromIndex === toIndex || rowIndex === fromIndex) {
-    return 0;
-  }
-  if (fromIndex < toIndex && rowIndex > fromIndex && rowIndex <= toIndex) {
-    return -rowHeight;
-  }
-  if (fromIndex > toIndex && rowIndex >= toIndex && rowIndex < fromIndex) {
-    return rowHeight;
-  }
-  return 0;
-}
-
 export default function CategoriesScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -109,6 +91,20 @@ export default function CategoriesScreen(): React.JSX.Element {
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [dragState, setDragState] = useState<DragSortState | null>(null);
   const dragStateRef = useRef<DragSortState | null>(null);
+
+  // 拖拽追随滚动容器状态与动画值
+  const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const viewportBoxRef = useRef<ComponentRef<typeof View>>(null);
+  const viewportTopRef = useRef(0);
+  const viewportHeightRef = useRef(0);
+  const contentHeightRef = useRef(0);
+  const scrollOffsetYRef = useRef(0);
+  const dragStartScrollYRef = useRef(0);
+  const latestFingerTranslationYRef = useRef(0);
+  const latestPointerAbsoluteYRef = useRef(0);
+  const autoScrollRafRef = useRef<number | null>(null);
+  const lastAutoScrollTsRef = useRef<number | null>(null);
+  const [activeDragY] = useState(() => new Animated.Value(0));
 
   // 居中浮窗：新增或编辑分类
   const [editorTarget, setEditorTarget] = useState<{
@@ -184,10 +180,122 @@ export default function CategoriesScreen(): React.JSX.Element {
     [orderedTree]
   );
 
+  const availableRoots = useMemo(
+    () => activeRootNodes.map((n) => n.category),
+    [activeRootNodes]
+  );
+
+  const editingChildCount = useMemo(() => {
+    const editing = editorTarget?.editing;
+    if (!editing || editing.parentId !== null) {
+      return 0;
+    }
+    return orderedTree.find((n) => n.category.id === editing.id)?.children.length ?? 0;
+  }, [editorTarget?.editing, orderedTree]);
+
   const orderedTreeRef = useRef(orderedTree);
+  const expandedRootIdsRef = useRef(expandedRootIds);
   useEffect(() => {
     orderedTreeRef.current = orderedTree;
   }, [orderedTree]);
+  useEffect(() => {
+    expandedRootIdsRef.current = expandedRootIds;
+  }, [expandedRootIds]);
+
+  const measureViewport = useCallback(() => {
+    viewportBoxRef.current?.measureInWindow((_x, y, _w, h) => {
+      if (h > 0) {
+        viewportTopRef.current = y;
+        viewportHeightRef.current = h;
+      }
+    });
+  }, []);
+
+  const stopAutoScrollLoop = useCallback(() => {
+    if (autoScrollRafRef.current !== null) {
+      cancelAnimationFrame(autoScrollRafRef.current);
+      autoScrollRafRef.current = null;
+    }
+    lastAutoScrollTsRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      stopAutoScrollLoop();
+    };
+  }, [stopAutoScrollLoop]);
+
+  const syncDragOffsetAndTarget = useCallback(() => {
+    const current = dragStateRef.current;
+    if (!current) {
+      return;
+    }
+    const rowStride = current.scope === 'root' ? ROOT_DRAG_STRIDE : CHILD_ROW_HEIGHT;
+    const effectiveOffsetY = computeEffectiveDragOffset({
+      fingerTranslationY: latestFingerTranslationYRef.current,
+      startScrollY: dragStartScrollYRef.current,
+      currentScrollY: scrollOffsetYRef.current,
+      fromIndex: current.fromIndex,
+      activeCount: current.activeCount,
+      rowStride,
+    });
+    activeDragY.setValue(effectiveOffsetY);
+
+    const nextTo = computeDragTargetIndex({
+      effectiveOffsetY,
+      fromIndex: current.fromIndex,
+      activeCount: current.activeCount,
+      rowStride,
+    });
+    if (nextTo !== current.toIndex) {
+      hapticSelection();
+      const updated = { ...current, toIndex: nextTo };
+      dragStateRef.current = updated;
+      setDragState(updated);
+    }
+  }, [activeDragY]);
+
+  const startAutoScrollLoop = useCallback(() => {
+    stopAutoScrollLoop();
+
+    const tick = (ts: number) => {
+      const current = dragStateRef.current;
+      if (!current) {
+        stopAutoScrollLoop();
+        return;
+      }
+
+      const dt = lastAutoScrollTsRef.current !== null ? ts - lastAutoScrollTsRef.current : 16.67;
+      lastAutoScrollTsRef.current = ts;
+
+      const maxScrollY = Math.max(0, contentHeightRef.current - viewportHeightRef.current);
+      const canScrollUp = current.scope === 'root' ? true : current.toIndex > 0;
+      const canScrollDown =
+        current.scope === 'root' ? true : current.toIndex < current.activeCount - 1;
+
+      const deltaY = computeAutoScrollStep({
+        pointerAbsoluteY: latestPointerAbsoluteYRef.current,
+        viewportTop: viewportTopRef.current,
+        viewportHeight: viewportHeightRef.current,
+        currentScrollY: scrollOffsetYRef.current,
+        maxScrollY,
+        canScrollUp,
+        canScrollDown,
+        frameScale: dt / 16.67,
+      });
+
+      if (Math.abs(deltaY) > 0.1) {
+        const nextScrollY = Math.max(0, Math.min(maxScrollY, scrollOffsetYRef.current + deltaY));
+        scrollOffsetYRef.current = nextScrollY;
+        scrollViewRef.current?.scrollTo({ y: nextScrollY, animated: false });
+        syncDragOffsetAndTarget();
+      }
+
+      autoScrollRafRef.current = requestAnimationFrame(tick);
+    };
+
+    autoScrollRafRef.current = requestAnimationFrame(tick);
+  }, [stopAutoScrollLoop, syncDragOffsetAndTarget]);
 
   const closeAllSwipes = useCallback(() => {
     setOpenSwipeId(null);
@@ -201,7 +309,7 @@ export default function CategoriesScreen(): React.JSX.Element {
     }));
   }, []);
 
-  // --- 新增 / 编辑分类（居中浮窗） ---
+  // --- 新增 / 编辑分类（居中浮窗，支持一级 ↔ 二级层级互转） ---
   const openCreateRoot = useCallback(() => {
     hapticLight();
     setOpenSwipeId(null);
@@ -227,7 +335,12 @@ export default function CategoriesScreen(): React.JSX.Element {
     [categories]
   );
 
-  const handleSaveEditor = async (values: { name: string; icon: string; color: string }) => {
+  const handleSaveEditor = async (values: {
+    name: string;
+    icon: string;
+    color: string;
+    parentId: string | null;
+  }) => {
     if (!editorTarget || editorSaving) {
       return;
     }
@@ -235,18 +348,27 @@ export default function CategoriesScreen(): React.JSX.Element {
     setEditorError(null);
     try {
       if (editorTarget.editing) {
-        await updateCategory(db, editorTarget.editing.id, values);
+        await updateCategory(db, editorTarget.editing.id, {
+          name: values.name,
+          icon: values.icon,
+          color: values.color,
+          parentId: values.parentId,
+        });
+        if (values.parentId) {
+          const nextParentId = values.parentId;
+          setExpandedRootIds((prev) => ({ ...prev, [nextParentId]: true }));
+        }
       } else {
         await createCategory(db, {
           name: values.name,
           type,
           icon: values.icon,
-          color: editorTarget.parent ? editorTarget.parent.color : values.color,
-          parentId: editorTarget.parent?.id ?? null,
+          color: values.color,
+          parentId: values.parentId,
         });
-        if (editorTarget.parent) {
-          const parentId = editorTarget.parent.id;
-          setExpandedRootIds((prev) => ({ ...prev, [parentId]: true }));
+        if (values.parentId) {
+          const targetParentId = values.parentId;
+          setExpandedRootIds((prev) => ({ ...prev, [targetParentId]: true }));
         }
       }
       setEditorTarget(null);
@@ -326,27 +448,62 @@ export default function CategoriesScreen(): React.JSX.Element {
     }
   };
 
-  // --- 长按拖拽排序（一级先自动合拢二级，二级仅在所属子表内排，不交叉） ---
-  const handleRootDragStart = useCallback((rootId: string, fromIndex: number) => {
-    setOpenSwipeId(null);
-    // 严格遵守规则：一级分类排序时先合拢全部已展开的二级分类
-    setExpandedRootIds({});
-    const activeCount = orderedTreeRef.current.filter((n) => !n.category.isArchived).length;
-    const next: DragSortState = {
-      scope: 'root',
-      parentId: null,
-      itemId: rootId,
-      fromIndex,
-      toIndex: fromIndex,
-      activeCount,
-    };
-    dragStateRef.current = next;
-    setDragState(next);
-  }, []);
+  // --- 长按拖拽排序（支持边缘追随滚动；一级先自动合拢二级并补偿位移，二级仅所属子表内排） ---
+  const handleRootDragStart = useCallback(
+    (rootId: string, fromIndex: number, absoluteY: number) => {
+      setOpenSwipeId(null);
+      measureViewport();
+
+      const collapsedAbove = computeCollapsedHeightAbove({
+        roots: orderedTreeRef.current.map((n) => ({
+          id: n.category.id,
+          childCount: n.children.length,
+        })),
+        expandedRootIds: expandedRootIdsRef.current,
+        targetIndex: fromIndex,
+        childRowHeight: CHILD_ROW_HEIGHT,
+        panelVerticalExtra: CHILD_PANEL_EXTRA_HEIGHT,
+      });
+
+      // 严格遵守规则：一级分类排序时先合拢全部已展开的二级分类
+      setExpandedRootIds({});
+      if (collapsedAbove > 0 && scrollOffsetYRef.current > 0) {
+        const compensatedScrollY = Math.max(0, scrollOffsetYRef.current - collapsedAbove);
+        scrollOffsetYRef.current = compensatedScrollY;
+        scrollViewRef.current?.scrollTo({ y: compensatedScrollY, animated: false });
+      }
+
+      const activeCount = orderedTreeRef.current.filter((n) => !n.category.isArchived).length;
+      const next: DragSortState = {
+        scope: 'root',
+        parentId: null,
+        itemId: rootId,
+        fromIndex,
+        toIndex: fromIndex,
+        activeCount,
+      };
+      dragStateRef.current = next;
+      dragStartScrollYRef.current = scrollOffsetYRef.current;
+      latestFingerTranslationYRef.current = 0;
+      latestPointerAbsoluteYRef.current = absoluteY;
+      activeDragY.setValue(0);
+      setDragState(next);
+      startAutoScrollLoop();
+
+      logDebug('ui', 'category_drag_start', '开始拖拽一级分类排序', {
+        rootId,
+        fromIndex,
+        activeCount,
+        collapsedAbove,
+      });
+    },
+    [activeDragY, measureViewport, startAutoScrollLoop]
+  );
 
   const handleChildDragStart = useCallback(
-    (parentId: string, childId: string, fromIndex: number) => {
+    (parentId: string, childId: string, fromIndex: number, absoluteY: number) => {
       setOpenSwipeId(null);
+      measureViewport();
       const parentNode = orderedTreeRef.current.find((n) => n.category.id === parentId);
       const activeCount = parentNode
         ? parentNode.children.filter((c) => !c.isArchived).length
@@ -360,30 +517,33 @@ export default function CategoriesScreen(): React.JSX.Element {
         activeCount,
       };
       dragStateRef.current = next;
+      dragStartScrollYRef.current = scrollOffsetYRef.current;
+      latestFingerTranslationYRef.current = 0;
+      latestPointerAbsoluteYRef.current = absoluteY;
+      activeDragY.setValue(0);
       setDragState(next);
+      startAutoScrollLoop();
     },
-    []
+    [activeDragY, measureViewport, startAutoScrollLoop]
   );
 
-  const handleDragMove = useCallback((translationY: number) => {
-    const current = dragStateRef.current;
-    if (!current) {
-      return;
-    }
-    const rowStride = current.scope === 'root' ? ROOT_DRAG_STRIDE : CHILD_ROW_HEIGHT;
-    const stepDelta = Math.round(translationY / rowStride);
-    const nextTo = Math.max(0, Math.min(current.activeCount - 1, current.fromIndex + stepDelta));
-    if (nextTo !== current.toIndex) {
-      hapticSelection();
-      const updated = { ...current, toIndex: nextTo };
-      dragStateRef.current = updated;
-      setDragState(updated);
-    }
-  }, []);
+  const handleDragMove = useCallback(
+    (translationY: number, absoluteY: number) => {
+      if (!dragStateRef.current) {
+        return;
+      }
+      latestFingerTranslationYRef.current = translationY;
+      latestPointerAbsoluteYRef.current = absoluteY;
+      syncDragOffsetAndTarget();
+    },
+    [syncDragOffsetAndTarget]
+  );
 
   const handleDragEnd = useCallback(() => {
+    stopAutoScrollLoop();
     const current = dragStateRef.current;
     dragStateRef.current = null;
+    activeDragY.setValue(0);
     setDragState(null);
 
     if (!current || current.fromIndex === current.toIndex) {
@@ -422,7 +582,7 @@ export default function CategoriesScreen(): React.JSX.Element {
         notifyChange();
       });
     }
-  }, [db, notifyChange, type]);
+  }, [activeDragY, db, notifyChange, stopAutoScrollLoop, type]);
 
   // --- 分类单独 JSON 导出与导入（增量 / 覆盖） ---
   const handleExportCategories = async (target: 'save' | 'share') => {
@@ -584,106 +744,141 @@ export default function CategoriesScreen(): React.JSX.Element {
         />
       </View>
 
-      <ScrollView
+      <View
+        ref={viewportBoxRef}
         style={styles.flex}
-        scrollEnabled={dragState === null}
-        onScrollBeginDrag={closeAllSwipes}
-        contentContainerStyle={{
-          paddingHorizontal: theme.spacing.lg,
-          paddingTop: theme.spacing.xs,
-          paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
-          gap: ROOT_CARD_GAP,
+        onLayout={() => {
+          measureViewport();
         }}
       >
-        {orderedTree.map((node, rootIdx) => {
-          const root = node.category;
-          const isExpanded = Boolean(expandedRootIds[root.id]) && dragState?.scope !== 'root';
-          const isDraggingThisRoot =
-            dragState?.scope === 'root' && dragState.itemId === root.id;
-          const rootShift =
-            dragState?.scope === 'root' && !root.isArchived
-              ? computeRowShiftOffset(
-                  rootIdx,
-                  ROOT_DRAG_STRIDE,
-                  dragState.fromIndex,
-                  dragState.toIndex
-                )
-              : 0;
+        <ScrollView
+          ref={scrollViewRef}
+          style={styles.flex}
+          scrollEnabled={dragState === null}
+          scrollEventThrottle={16}
+          onScrollBeginDrag={closeAllSwipes}
+          onContentSizeChange={(_, h) => {
+            contentHeightRef.current = h;
+          }}
+          onScroll={(e) => {
+            scrollOffsetYRef.current = e.nativeEvent.contentOffset.y;
+          }}
+          contentContainerStyle={{
+            paddingHorizontal: theme.spacing.lg,
+            paddingTop: theme.spacing.xs,
+            paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
+          }}
+        >
+          {/* 统一合并列表容器（对齐明细条目 sectionCard 形态，消除分类间独立卡片间隙） */}
+          <View
+            style={[
+              styles.unifiedListCard,
+              theme.elevation.card,
+              {
+                backgroundColor: theme.colors.surfaceRaised,
+                borderRadius: theme.radius.lg,
+                overflow: dragState ? 'visible' : 'hidden',
+              },
+            ]}
+          >
+            {orderedTree.map((node, rootIdx) => {
+              const root = node.category;
+              const isExpanded = Boolean(expandedRootIds[root.id]) && dragState?.scope !== 'root';
+              const isDraggingThisRoot =
+                dragState?.scope === 'root' && dragState.itemId === root.id;
+              const rootShift =
+                dragState?.scope === 'root' && !root.isArchived
+                  ? computeRowShiftOffset(
+                      rootIdx,
+                      ROOT_DRAG_STRIDE,
+                      dragState.fromIndex,
+                      dragState.toIndex
+                    )
+                  : 0;
 
-          const activeChildrenCount = node.children.filter((c) => !c.isArchived).length;
+              const activeChildrenCount = node.children.filter((c) => !c.isArchived).length;
 
-          return (
-            <CategoryRootRow
-              key={root.id}
-              category={root}
-              childCount={node.children.length}
-              expanded={isExpanded}
-              index={rootIdx}
-              activeSiblingCount={activeRootNodes.length}
-              isDraggingThis={isDraggingThisRoot}
-              shiftOffsetY={rootShift}
-              anyDragging={dragState !== null}
-              isSwipeOpen={openSwipeId === root.id}
-              onSwipeOpen={(id) => setOpenSwipeId(id)}
-              onSwipeClose={(id) => setOpenSwipeId((prev) => (prev === id ? null : prev))}
-              onToggleExpand={handleToggleExpand}
-              onAddChild={openCreateChild}
-              onEdit={openEdit}
-              onToggleArchive={(cat) => void handleToggleArchive(cat)}
-              onDelete={(cat) => void handleRequestDelete(cat)}
-              onDragStart={handleRootDragStart}
-              onDragMove={handleDragMove}
-              onDragEnd={handleDragEnd}
-            >
-              {isExpanded && node.children.length > 0
-                ? node.children.map((child, childIdx) => {
-                    const isDraggingThisChild =
-                      dragState?.scope === 'child' &&
-                      dragState.parentId === root.id &&
-                      dragState.itemId === child.id;
-                    const childShift =
-                      dragState?.scope === 'child' &&
-                      dragState.parentId === root.id &&
-                      !child.isArchived
-                        ? computeRowShiftOffset(
-                            childIdx,
-                            CHILD_ROW_HEIGHT,
-                            dragState.fromIndex,
-                            dragState.toIndex
-                          )
-                        : 0;
+              return (
+                <CategoryRootRow
+                  key={root.id}
+                  category={root}
+                  childCount={node.children.length}
+                  expanded={isExpanded}
+                  isFirst={rootIdx === 0}
+                  isLast={rootIdx === orderedTree.length - 1}
+                  showDivider={rootIdx < orderedTree.length - 1}
+                  index={rootIdx}
+                  activeSiblingCount={activeRootNodes.length}
+                  isDraggingThis={isDraggingThisRoot}
+                  activeDragTranslateY={isDraggingThisRoot ? activeDragY : undefined}
+                  shiftOffsetY={rootShift}
+                  anyDragging={dragState !== null}
+                  isSwipeOpen={openSwipeId === root.id}
+                  onSwipeOpen={(id) => setOpenSwipeId(id)}
+                  onSwipeClose={(id) => setOpenSwipeId((prev) => (prev === id ? null : prev))}
+                  onToggleExpand={handleToggleExpand}
+                  onAddChild={openCreateChild}
+                  onEdit={openEdit}
+                  onToggleArchive={(cat) => void handleToggleArchive(cat)}
+                  onDelete={(cat) => void handleRequestDelete(cat)}
+                  onDragStart={handleRootDragStart}
+                  onDragMove={handleDragMove}
+                  onDragEnd={handleDragEnd}
+                >
+                  {isExpanded && node.children.length > 0
+                    ? node.children.map((child, childIdx) => {
+                        const isDraggingThisChild =
+                          dragState?.scope === 'child' &&
+                          dragState.parentId === root.id &&
+                          dragState.itemId === child.id;
+                        const childShift =
+                          dragState?.scope === 'child' &&
+                          dragState.parentId === root.id &&
+                          !child.isArchived
+                            ? computeRowShiftOffset(
+                                childIdx,
+                                CHILD_ROW_HEIGHT,
+                                dragState.fromIndex,
+                                dragState.toIndex
+                              )
+                            : 0;
 
-                    return (
-                      <CategoryChildRow
-                        key={child.id}
-                        category={child}
-                        parentArchived={root.isArchived}
-                        showDivider={childIdx < node.children.length - 1}
-                        index={childIdx}
-                        activeSiblingCount={activeChildrenCount}
-                        isDraggingThis={isDraggingThisChild}
-                        shiftOffsetY={childShift}
-                        onEdit={openEdit}
-                        onToggleArchive={(cat) => void handleToggleArchive(cat)}
-                        onDelete={(cat) => void handleRequestDelete(cat)}
-                        onDragStart={handleChildDragStart}
-                        onDragMove={handleDragMove}
-                        onDragEnd={handleDragEnd}
-                      />
-                    );
-                  })
-                : null}
-            </CategoryRootRow>
-          );
-        })}
-      </ScrollView>
+                        return (
+                          <CategoryChildRow
+                            key={child.id}
+                            category={child}
+                            parentArchived={root.isArchived}
+                            showDivider={childIdx < node.children.length - 1}
+                            index={childIdx}
+                            activeSiblingCount={activeChildrenCount}
+                            isDraggingThis={isDraggingThisChild}
+                            activeDragTranslateY={isDraggingThisChild ? activeDragY : undefined}
+                            shiftOffsetY={childShift}
+                            onEdit={openEdit}
+                            onToggleArchive={(cat) => void handleToggleArchive(cat)}
+                            onDelete={(cat) => void handleRequestDelete(cat)}
+                            onDragStart={handleChildDragStart}
+                            onDragMove={handleDragMove}
+                            onDragEnd={handleDragEnd}
+                          />
+                        );
+                      })
+                    : null}
+                </CategoryRootRow>
+              );
+            })}
+          </View>
+        </ScrollView>
+      </View>
 
-      {/* 居中浮窗：新增 / 编辑分类与 9 大主题图标选择器 */}
+      {/* 居中浮窗：新增 / 编辑分类、一级 ↔ 二级层级互转与 13 大主题扩展图标选择器 */}
       <CategoryEditorDialog
         visible={editorTarget !== null}
         type={type}
         editingCategory={editorTarget?.editing ?? null}
         parentCategory={editorTarget?.parent ?? null}
+        availableRoots={availableRoots}
+        editingChildCount={editingChildCount}
         saving={editorSaving}
         error={editorError}
         onCancel={() => {
@@ -806,13 +1001,14 @@ const styles = StyleSheet.create({
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
   },
   headerIconBtn: {
-    width: 38,
-    height: 38,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
   },
   typeSwitchWrap: {},
+  unifiedListCard: {},
 });

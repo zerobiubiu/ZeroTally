@@ -1,14 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildRepaymentFeeNote,
+  checkAccountTransactionRestriction,
   computeBalanceDeltas,
   computeMonthlySummary,
   EMPTY_CATEGORY_ACCOUNT_MEMORY,
   groupTransactionsByDay,
   invertBalanceDeltas,
+  isAccountSelectableForTxType,
+  isRepaymentFeeNote,
   mergeBalanceDeltas,
+  normalizeRepaymentInput,
   normalizeTransactionInput,
   recordCategoryAccountMemory,
   resolveRememberedAccountId,
+  validateRepaymentFeeCents,
 } from './rules';
 import type { TransactionListItem } from './types';
 
@@ -325,5 +331,90 @@ describe('transactions 领域规则', () => {
     expect(sections).toHaveLength(1);
     expect(sections[0]?.expenseCents).toBe(20_000);
     expect(sections[0]?.incomeCents).toBe(0);
+  });
+});
+
+describe('账户模板交易限制矩阵（debt/lent 仅转账；投资理财禁支出）', () => {
+  it('debt / lent：禁支出 / 收入 / 退款 / 还款（两端），转账放行', () => {
+    for (const templateType of ['debt', 'lent'] as const) {
+      for (const txType of ['expense', 'income', 'refund', 'repayment'] as const) {
+        expect(
+          checkAccountTransactionRestriction({ templateType, accountName: '虚拟户', txType, role: 'account' })
+        ).toContain('仅支持转账');
+      }
+      expect(
+        checkAccountTransactionRestriction({ templateType, accountName: '虚拟户', txType: 'transfer', role: 'account' })
+      ).toBeNull();
+      expect(
+        checkAccountTransactionRestriction({ templateType, accountName: '虚拟户', txType: 'transfer', role: 'transferTarget' })
+      ).toBeNull();
+      expect(
+        checkAccountTransactionRestriction({ templateType, accountName: '虚拟户', txType: 'repayment', role: 'repaymentSource' })
+      ).toContain('仅支持转账');
+    }
+  });
+
+  it('投资理财禁支出，收入 / 转账 / 退款 / 还款来源放行；其余模板不受限', () => {
+    expect(
+      checkAccountTransactionRestriction({ templateType: 'investment', accountName: '基金', txType: 'expense', role: 'account' })
+    ).toContain('不支持直接支出');
+    for (const txType of ['income', 'transfer', 'refund', 'repayment'] as const) {
+      expect(
+        checkAccountTransactionRestriction({ templateType: 'investment', accountName: '基金', txType, role: 'account' })
+      ).toBeNull();
+    }
+    for (const templateType of ['credit', 'funds', 'stored'] as const) {
+      for (const txType of ['expense', 'income', 'transfer', 'refund', 'repayment'] as const) {
+        expect(
+          checkAccountTransactionRestriction({ templateType, accountName: '户', txType, role: 'account' })
+        ).toBeNull();
+      }
+    }
+  });
+
+  it('账户条过滤口径与限制矩阵一致', () => {
+    expect(isAccountSelectableForTxType({ templateType: 'debt' }, 'transfer')).toBe(true);
+    expect(isAccountSelectableForTxType({ templateType: 'lent' }, 'transfer')).toBe(true);
+    expect(isAccountSelectableForTxType({ templateType: 'debt' }, 'expense')).toBe(false);
+    expect(isAccountSelectableForTxType({ templateType: 'lent' }, 'income')).toBe(false);
+    expect(isAccountSelectableForTxType({ templateType: 'debt' }, 'repayment')).toBe(false);
+    expect(isAccountSelectableForTxType({ templateType: 'investment' }, 'expense')).toBe(false);
+    expect(isAccountSelectableForTxType({ templateType: 'investment' }, 'income')).toBe(true);
+    expect(isAccountSelectableForTxType({ templateType: 'funds' }, 'expense')).toBe(true);
+    expect(isAccountSelectableForTxType({ templateType: 'credit' }, 'expense')).toBe(true);
+  });
+});
+
+describe('还款手续费纯规则（独立支出流水 + 备注关联，不加表列）', () => {
+  it('手续费校验：>= 0 整数分；> 0 必须有付款来源账户', () => {
+    expect(validateRepaymentFeeCents(undefined, null)).toBe(0);
+    expect(validateRepaymentFeeCents(0, null)).toBe(0);
+    expect(validateRepaymentFeeCents(1200, 'acc_bank')).toBe(1200);
+    expect(() => validateRepaymentFeeCents(-1, 'acc_bank')).toThrow('不小于 0');
+    expect(() => validateRepaymentFeeCents(1.5, 'acc_bank')).toThrow('不小于 0');
+    expect(() => validateRepaymentFeeCents(1200, null)).toThrow('无账户直接还款不支持手续费');
+  });
+
+  it('normalizeRepaymentInput 透传并校验手续费，缺省归 0', () => {
+    const base = {
+      liabilityAccountId: 'acc_credit',
+      sourceAccountId: 'acc_bank',
+      amountCents: 50000,
+      occurredOn: '2026-11-27',
+    };
+    expect(normalizeRepaymentInput(base).feeCents).toBe(0);
+    expect(normalizeRepaymentInput({ ...base, feeCents: 1200 }).feeCents).toBe(1200);
+    expect(() =>
+      normalizeRepaymentInput({ ...base, sourceAccountId: null, feeCents: 1200 })
+    ).toThrow('无账户直接还款不支持手续费');
+  });
+
+  it('手续费备注构造与识别（含还款 ID 精确匹配）', () => {
+    const note = buildRepaymentFeeNote(1200, 'tx_rep_1');
+    expect(note).toBe('还款手续费 12.00（还款#tx_rep_1）');
+    expect(isRepaymentFeeNote(note)).toBe(true);
+    expect(isRepaymentFeeNote(note, 'tx_rep_1')).toBe(true);
+    expect(isRepaymentFeeNote(note, 'tx_rep_2')).toBe(false);
+    expect(isRepaymentFeeNote('普通备注')).toBe(false);
   });
 });

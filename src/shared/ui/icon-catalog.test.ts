@@ -1,12 +1,145 @@
+import antGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/AntDesign.json';
+import featherGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Feather.json';
+import fa5GlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/FontAwesome5Free.json';
+import fa6GlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/FontAwesome6Free.json';
+import fontistoGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Fontisto.json';
 import ioniconsGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Ionicons.json';
 import mciGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/MaterialCommunityIcons.json';
+import miGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/MaterialIcons.json';
 import { describe, expect, it } from 'vitest';
-import { ALL_CATALOG_ICONS, CATEGORY_ICON_GROUPS } from './icon-catalog';
+import {
+  BRAND_ICONS,
+  getBrandIconSpec,
+  getBrandVectorAsset,
+  isBrandIconName,
+  isBrandLineIconName,
+  toBrandIconVariant,
+  toCategoryLineIcon,
+} from './brand-icons';
+import {
+  ACCOUNT_ICON_GROUPS,
+  ALL_ACCOUNT_CATALOG_ICONS,
+  ALL_CATALOG_ICONS,
+  CATEGORY_ICON_GROUPS,
+  findIconGroupKey,
+  getIconDisplayLabel,
+  searchIconsInGroups,
+} from './icon-catalog';
+import { BRAND_VECTOR_ASSETS } from './icongo-vectors';
 
-describe('icon-catalog 双图库图标名有效性校验', () => {
-  it('全部精选分类图标均真实存在于对应 Ionicons / MaterialCommunityIcons glyphMap 且无同组重复', () => {
-    expect(CATEGORY_ICON_GROUPS.length).toBeGreaterThanOrEqual(8);
-    expect(ALL_CATALOG_ICONS.length).toBeGreaterThanOrEqual(120);
+function isKnownVectorGlyph(icon: string): boolean {
+  if (icon.startsWith('mci:')) {
+    return icon.slice(4) in mciGlyphMap;
+  }
+  if (icon.startsWith('feather:')) {
+    return icon.slice(8) in featherGlyphMap;
+  }
+  if (icon.startsWith('ant:')) {
+    return icon.slice(4) in antGlyphMap;
+  }
+  if (icon.startsWith('fa5:')) {
+    return icon.slice(4) in fa5GlyphMap;
+  }
+  if (icon.startsWith('fa6:')) {
+    return icon.slice(4) in fa6GlyphMap;
+  }
+  if (icon.startsWith('mi:')) {
+    return icon.slice(3) in miGlyphMap;
+  }
+  if (icon.startsWith('fi:')) {
+    return icon.slice(3) in fontistoGlyphMap;
+  }
+  return icon in ioniconsGlyphMap;
+}
+
+function isKnownIcon(icon: string): boolean {
+  if (isBrandIconName(icon)) {
+    const spec = getBrandIconSpec(icon);
+    const asset = getBrandVectorAsset(icon);
+    if (!spec || !asset) {
+      return false;
+    }
+    return asset.color.elements.length > 0 && Boolean(asset.color.viewBox);
+  }
+  return isKnownVectorGlyph(icon);
+}
+
+describe('icon-catalog 分类与账户扩展图标库及 icongo 双模式矢量校验', () => {
+  it('全部商业品牌/App/银行图标均绑定真实 SVG 矢量路径且与注册表一一对齐（零文字替代）', () => {
+    expect(BRAND_ICONS.length).toBeGreaterThanOrEqual(110);
+    const seenIds = new Set<string>();
+    const invalid: string[] = [];
+
+    for (const item of BRAND_ICONS) {
+      expect(seenIds.has(item.id)).toBe(false);
+      seenIds.add(item.id);
+      const asset = getBrandVectorAsset(item.name);
+      const lineAsset = getBrandVectorAsset(item.lineName);
+      if (!asset || !lineAsset || asset.color.elements.length === 0) {
+        invalid.push(item.name);
+      }
+      if (asset?.outline && asset.outline.elements.length === 0) {
+        invalid.push(`${item.lineName}:empty-outline`);
+      }
+    }
+
+    expect(invalid).toEqual([]);
+    // 注册表内不应残留未被 BRAND_ICONS 引用的孤立矢量
+    const orphanKeys = Object.keys(BRAND_VECTOR_ASSETS).filter((k) => !seenIds.has(k));
+    expect(orphanKeys).toEqual([]);
+  });
+
+  it('全彩与线框变体前缀互转无损且支持分组定位与展示名解析', () => {
+    expect(toBrandIconVariant('brand:bank-cmb', 'outline')).toBe('brand-line:bank-cmb');
+    expect(toBrandIconVariant('brand-line:bank-cmb', 'color')).toBe('brand:bank-cmb');
+    expect(toBrandIconVariant('wallet-outline', 'outline')).toBe('wallet-outline');
+    expect(isBrandLineIconName('brand-line:wechat-pay')).toBe(true);
+    expect(isBrandLineIconName('brand:wechat-pay')).toBe(false);
+
+    expect(findIconGroupKey(ACCOUNT_ICON_GROUPS, 'brand-line:bank-cmb')).toBe('banks_cn_line');
+    expect(findIconGroupKey(ACCOUNT_ICON_GROUPS, 'brand:bank-cmb')).toBe('banks_cn');
+    expect(findIconGroupKey(CATEGORY_ICON_GROUPS, 'brand-line:bilibili')).toBe('brands');
+    // 存量全彩分类图标仍能定位到线框分组
+    expect(findIconGroupKey(CATEGORY_ICON_GROUPS, 'brand:bilibili')).toBe('brands');
+    expect(getIconDisplayLabel('brand-line:bank-icbc')).toBe('工商银行');
+    expect(getIconDisplayLabel('brand:bank-icbc')).toBe('工商银行');
+  });
+
+  it('分类图标恒线框：目录零全彩条目，存量 brand: 仅在展示层映射', () => {
+    for (const group of CATEGORY_ICON_GROUPS) {
+      expect(group.icons.some((icon) => icon.startsWith('brand:'))).toBe(false);
+    }
+    expect(toCategoryLineIcon('brand:meituan')).toBe('brand-line:meituan');
+    expect(toCategoryLineIcon('brand-line:meituan')).toBe('brand-line:meituan');
+    expect(toCategoryLineIcon('restaurant-outline')).toBe('restaurant-outline');
+    expect(toCategoryLineIcon('mci:gold')).toBe('mci:gold');
+  });
+
+  it('全彩/线框配对一一对应：117 项品牌两侧 id 一致、线框图形非空、无单变体幽灵配对', () => {
+    // 注册表与矢量资产一一对齐（无孤儿、无缺失），每个 id 同时具备 brand: 与 brand-line: 两个名字
+    expect(BRAND_ICONS.length).toBe(Object.keys(BRAND_VECTOR_ASSETS).length);
+    const unpaired: string[] = [];
+    for (const item of BRAND_ICONS) {
+      expect(item.name).toBe(`brand:${item.id}`);
+      expect(item.lineName).toBe(`brand-line:${item.id}`);
+      const asset = getBrandVectorAsset(item.name);
+      const lineAsset = getBrandVectorAsset(item.lineName);
+      if (!asset || !lineAsset || asset.color.elements.length === 0) {
+        unpaired.push(item.id);
+        continue;
+      }
+      // 线框图形来源：专属 outline 图形（ccp/si/手写）或全彩图形按 stroke-contour 描边派生，两者必有其一
+      const outlineGraphic = asset.outline ?? asset.color;
+      if (outlineGraphic.elements.length === 0) {
+        unpaired.push(`${item.id}:empty-outline`);
+      }
+    }
+    expect(unpaired).toEqual([]);
+  });
+
+  it('全部分类图标均有效且无同组重复，规模覆盖 340+ 项', () => {
+    expect(CATEGORY_ICON_GROUPS.length).toBeGreaterThanOrEqual(13);
+    expect(ALL_CATALOG_ICONS.length).toBeGreaterThanOrEqual(340);
 
     const missing: string[] = [];
     for (const group of CATEGORY_ICON_GROUPS) {
@@ -14,17 +147,75 @@ describe('icon-catalog 双图库图标名有效性校验', () => {
       for (const icon of group.icons) {
         expect(seen.has(icon)).toBe(false);
         seen.add(icon);
-        if (icon.startsWith('mci:')) {
-          const raw = icon.slice(4);
-          if (!(raw in mciGlyphMap)) {
-            missing.push(icon);
-          }
-        } else if (!(icon in ioniconsGlyphMap)) {
-          missing.push(icon);
+        if (!isKnownIcon(icon)) {
+          missing.push(`${group.key}:${icon}`);
         }
       }
     }
 
     expect(missing).toEqual([]);
+  });
+
+  it('账户图标按全彩/线框拆分纯净分组（通用 + 4 组双模式），全部有效且无同组重复', () => {
+    expect(ACCOUNT_ICON_GROUPS.length).toBe(9);
+    expect(ALL_ACCOUNT_CATALOG_ICONS.length).toBeGreaterThanOrEqual(180);
+
+    // 品牌分组组内纯净：全彩组只含 brand:，线框组只含 brand-line:，绝不混排
+    for (const group of ACCOUNT_ICON_GROUPS) {
+      if (group.key === 'general') {
+        expect(group.icons.some((icon) => isBrandIconName(icon))).toBe(false);
+        continue;
+      }
+      if (group.key.endsWith('_line')) {
+        expect(group.label.endsWith('·线框')).toBe(true);
+        expect(group.icons.every((icon) => isBrandLineIconName(icon))).toBe(true);
+      } else {
+        expect(group.label.endsWith('·全彩')).toBe(true);
+        expect(group.icons.every((icon) => icon.startsWith('brand:'))).toBe(true);
+      }
+    }
+
+    // 每个全彩品牌分组都有同序对应的线框分组
+    for (const key of ['payment_apps', 'banks_cn', 'global_cards', 'special']) {
+      const colorGroup = ACCOUNT_ICON_GROUPS.find((g) => g.key === key);
+      const lineGroup = ACCOUNT_ICON_GROUPS.find((g) => g.key === `${key}_line`);
+      expect(colorGroup).toBeDefined();
+      expect(lineGroup).toBeDefined();
+      expect(lineGroup!.icons).toEqual(
+        colorGroup!.icons.map((name) => toBrandIconVariant(name, 'outline'))
+      );
+    }
+
+    const missing: string[] = [];
+    for (const group of ACCOUNT_ICON_GROUPS) {
+      const seen = new Set<string>();
+      for (const icon of group.icons) {
+        expect(seen.has(icon)).toBe(false);
+        seen.add(icon);
+        if (!isKnownIcon(icon)) {
+          missing.push(`${group.key}:${icon}`);
+        }
+      }
+    }
+
+    expect(missing).toEqual([]);
+  });
+
+  it('支持中英文关键词检索银行/App/分类图标与所属分组定位', () => {
+    expect(searchIconsInGroups(ACCOUNT_ICON_GROUPS, '招行')).toContain('brand:bank-cmb');
+    expect(searchIconsInGroups(ACCOUNT_ICON_GROUPS, '招行')).toContain('brand-line:bank-cmb');
+    expect(searchIconsInGroups(ACCOUNT_ICON_GROUPS, 'icbc')).toContain('brand:bank-icbc');
+    expect(searchIconsInGroups(ACCOUNT_ICON_GROUPS, '杭州')).toContain('brand:bank-hzb');
+    expect(searchIconsInGroups(ACCOUNT_ICON_GROUPS, '花旗')).toContain('brand:bank-citi');
+    expect(searchIconsInGroups(ACCOUNT_ICON_GROUPS, '微信')).toContain('brand:wechat-pay');
+    expect(searchIconsInGroups(ACCOUNT_ICON_GROUPS, '花呗')).toContain('brand:huabei');
+    expect(searchIconsInGroups(CATEGORY_ICON_GROUPS, '美团')).toContain('brand-line:meituan');
+    expect(searchIconsInGroups(CATEGORY_ICON_GROUPS, '星巴克')).toContain('brand-line:starbucks');
+    expect(searchIconsInGroups(CATEGORY_ICON_GROUPS, '咖啡')).toContain('cafe-outline');
+
+    expect(findIconGroupKey(ACCOUNT_ICON_GROUPS, 'brand:bank-cmb')).toBe('banks_cn');
+    expect(findIconGroupKey(CATEGORY_ICON_GROUPS, 'brand:bilibili')).toBe('brands');
+    expect(getIconDisplayLabel('brand:bank-cmb')).toBe('招商银行');
+    expect(getIconDisplayLabel('wallet-outline')).toBe('钱包');
   });
 });

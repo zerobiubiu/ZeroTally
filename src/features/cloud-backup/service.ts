@@ -1,4 +1,5 @@
 import type { SqlExecutor } from '../../db/types';
+import { logDiagnostic, logWarn } from '../../shared/diagnostics/logger';
 import type { ThemePreference } from '../../theme/theme-context';
 import {
   generateLedgerExport,
@@ -21,6 +22,7 @@ import {
   uploadGoogleDriveSnapshot,
 } from './google-drive-provider';
 import {
+  AUTO_CLOUD_SNAPSHOT_FILENAME,
   buildCloudSnapshotFilename,
   isValidRetentionLimit,
   normalizeGoogleClientId,
@@ -436,30 +438,57 @@ async function resolveGoogleSession(
   return { accessToken, folderId };
 }
 
+export type CloudBackupMode = 'manual' | 'auto';
+
+/** 诊断快照：云通道备份状态（仅时间与状态，绝不携带服务器地址/用户名/凭据） */
+function cloudChannelStateSnapshot(
+  config: CloudBackupConfig,
+  provider: CloudProviderId
+): Record<string, unknown> {
+  const channel = provider === 'webdav' ? config.webdav : config.googleDrive;
+  return {
+    lastBackupAt: channel.lastBackupAt,
+    lastStatus: channel.lastStatus,
+    lastError: channel.lastError,
+  };
+}
+
 /**
- * 向指定云通道执行一次完整账本快照备份，并在上传成功后按策略裁剪超出上限的历史快照。
+ * 向指定云通道执行一次完整账本快照备份。
+ * - 手动模式：生成带 UTC 时间戳的新快照，并按策略裁剪历史快照；
+ * - 自动模式：始终覆盖固定单文件 `ZeroTally-auto.json`，不产生历史快照、不裁剪手动快照。
  */
 export async function backupToCloudProvider(
   db: SqlExecutor,
   provider: CloudProviderId,
-  deps?: CloudBackupDeps
+  deps?: CloudBackupDeps,
+  mode: CloudBackupMode = 'manual'
 ): Promise<CloudBackupRunResult> {
   const fetchFn = deps?.fetchFn ?? fetch;
   const nowFn = deps?.now ?? (() => new Date());
   const now = nowFn();
+  const startedAt = Date.now();
+  const steps: Record<string, unknown>[] = [];
+  const step = (name: string, detail?: Record<string, unknown>): void => {
+    steps.push({ step: name, ok: true, ...(detail ?? {}) });
+  };
   const credentials = await resolveCredentials(deps);
   const config = await getCloudBackupConfig(db);
+  const beforeState = cloudChannelStateSnapshot(config, provider);
 
   try {
     const artifact = await generateLedgerExport(db, now);
-    const filename = buildCloudSnapshotFilename(now);
+    step('生成账本快照', { transactionCount: artifact.transactionCount });
+    const filename =
+      mode === 'auto' ? AUTO_CLOUD_SNAPSHOT_FILENAME : buildCloudSnapshotFilename(now);
     let prunedCount = 0;
 
     if (provider === 'webdav') {
       const params = await getStoredWebDavParams(config, credentials);
       await uploadWebDavSnapshot(params, filename, artifact.content, fetchFn);
+      step('上传快照', { filename });
 
-      if (config.maxSnapshots > 0) {
+      if (mode === 'manual' && config.maxSnapshots > 0) {
         try {
           const allSnapshots = await listWebDavSnapshots(params, fetchFn);
           const toPrune = selectSnapshotsToPrune(allSnapshots, config.maxSnapshots);
@@ -467,6 +496,7 @@ export async function backupToCloudProvider(
             await deleteWebDavSnapshot(params, stale.filename, fetchFn);
             prunedCount += 1;
           }
+          step('裁剪历史快照', { prunedCount });
         } catch {
           // 历史清理失败不影响本次备份成功
         }
@@ -484,9 +514,11 @@ export async function backupToCloudProvider(
         filename,
         content: artifact.content,
         fetchFn,
+        replaceExisting: mode === 'auto',
       });
+      step('上传快照', { filename });
 
-      if (config.maxSnapshots > 0) {
+      if (mode === 'manual' && config.maxSnapshots > 0) {
         try {
           const allSnapshots = await listGoogleDriveSnapshots(accessToken, folderId, fetchFn);
           const toPrune = selectSnapshotsToPrune(allSnapshots, config.maxSnapshots);
@@ -494,6 +526,7 @@ export async function backupToCloudProvider(
             await deleteGoogleDriveSnapshot(accessToken, stale.id, fetchFn);
             prunedCount += 1;
           }
+          step('裁剪历史快照', { prunedCount });
         } catch {
           // 历史清理失败不影响本次备份成功
         }
@@ -522,7 +555,19 @@ export async function backupToCloudProvider(
               lastError: null,
             },
           };
-    await saveCloudBackupConfig(db, updated, syncedAt);
+    await saveCloudBackupConfig(db, updated, syncedAt, { silent: true });
+    step('落库备份状态', { syncedAt });
+
+    logDiagnostic('info', 'cloud-backup', `backup_${mode}_success`, '云备份完成', {
+      provider,
+      filename,
+      prunedCount,
+      transactionCount: artifact.transactionCount,
+      before: beforeState,
+      after: cloudChannelStateSnapshot(updated, provider),
+      steps,
+      durationMs: Date.now() - startedAt,
+    });
 
     return {
       provider,
@@ -552,7 +597,19 @@ export async function backupToCloudProvider(
               lastError: message,
             },
           };
-    await saveCloudBackupConfig(db, updated);
+    await saveCloudBackupConfig(db, updated, undefined, { silent: true });
+
+    // 降级事件（备份失败待重试）按分级语义记 warn，单条聚合含失败步骤与前后状态
+    steps.push({ step: '备份失败', ok: false, error: message });
+    logWarn('cloud-backup', 'backup_failed', '云备份失败', {
+      provider,
+      mode,
+      error: message,
+      before: beforeState,
+      after: cloudChannelStateSnapshot(updated, provider),
+      steps,
+      durationMs: Date.now() - startedAt,
+    });
 
     return {
       provider,
@@ -696,7 +753,7 @@ export async function runAutoCloudBackupIfNeeded(
 
     const results: CloudBackupRunResult[] = [];
     for (const provider of overview.readyProviders) {
-      results.push(await backupToCloudProvider(db, provider, deps));
+      results.push(await backupToCloudProvider(db, provider, deps, 'auto'));
     }
     lastAutoBackupCompletedAtMs = (deps?.now ? deps.now() : new Date()).getTime();
     return results;

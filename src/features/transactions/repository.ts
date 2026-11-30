@@ -9,6 +9,7 @@ import type {
   TransactionSearchPage,
   TransactionType,
 } from './types';
+import { isRepaymentFeeNote } from './rules';
 
 interface TransactionRow {
   id: string;
@@ -391,6 +392,55 @@ export async function sumRefundsByOriginalId(
     [originalTransactionId]
   );
   return row?.total ?? 0;
+}
+
+/** 单账户日期区间只读聚合（信用账期展示）：净支出 = 支出 − 退款，转账 / 还款 / 收入不计 */
+export async function summarizeAccountTransactionsByDateRange(
+  db: SqlExecutor,
+  accountId: string,
+  startIso: string,
+  endIso: string
+): Promise<{ expenseCents: number; refundCents: number; netExpenseCents: number }> {
+  const row = await db.getFirst<{ expense_cents: number | null; refund_cents: number | null }>(
+    `SELECT
+       SUM(CASE WHEN type = 'expense' THEN amount_cents ELSE 0 END) AS expense_cents,
+       SUM(CASE WHEN type = 'refund' THEN amount_cents ELSE 0 END) AS refund_cents
+     FROM transactions
+     WHERE account_id = ? AND occurred_on >= ? AND occurred_on <= ?`,
+    [accountId, startIso, endIso]
+  );
+  const expenseCents = row?.expense_cents ?? 0;
+  const refundCents = row?.refund_cents ?? 0;
+  return { expenseCents, refundCents, netExpenseCents: expenseCents - refundCents };
+}
+
+/** 账户最早支出日期（账期枚举起点）；无支出为 null */
+export async function findEarliestExpenseDate(
+  db: SqlExecutor,
+  accountId: string
+): Promise<string | null> {
+  const row = await db.getFirst<{ min_on: string | null }>(
+    `SELECT MIN(occurred_on) AS min_on FROM transactions WHERE account_id = ? AND type = 'expense'`,
+    [accountId]
+  );
+  return row?.min_on ?? null;
+}
+
+/** 查找某笔还款关联的手续费支出流水（备注前缀 + 还款 ID 精确匹配，同付款账户） */
+export async function findRepaymentFeeRows(
+  db: SqlExecutor,
+  repaymentId: string,
+  sourceAccountId: string
+): Promise<Transaction[]> {
+  const rows = await db.getAll<TransactionRow>(
+    `SELECT * FROM transactions
+     WHERE type = 'expense' AND account_id = ? AND note LIKE '还款手续费%'
+     ORDER BY created_at ASC`,
+    [sourceAccountId]
+  );
+  return rows
+    .filter((row) => isRepaymentFeeNote(row.note, repaymentId))
+    .map(mapTransactionRow);
 }
 
 export async function insertTransactionRow(

@@ -11,11 +11,39 @@ import { subscribeReminderNotificationTap } from '../src/features/reminders/nati
 import { AppLockOverlay } from '../src/features/security/components/AppLockOverlay';
 import { SecurityProvider } from '../src/features/security/security-context';
 import { getThemePreferenceSetting } from '../src/features/settings/repository';
+import { logError, logInfo } from '../src/shared/diagnostics/logger';
 import { AppErrorBoundary } from '../src/shared/ui/AppErrorBoundary';
 import { ThemeProvider, useTheme } from '../src/theme/theme-context';
 
 /** 账本变动后防抖触发自动云备份的延迟毫秒数 */
 const AUTO_CLOUD_BACKUP_DEBOUNCE_MS = 15_000;
+
+interface GlobalErrorUtilsLike {
+  getGlobalHandler?: () => ((error: unknown, isFatal?: boolean) => void) | undefined;
+  setGlobalHandler?: (handler: (error: unknown, isFatal?: boolean) => void) => void;
+}
+
+let globalErrorHookInstalled = false;
+
+function installGlobalDiagnosticErrorHandler(): void {
+  if (globalErrorHookInstalled) {
+    return;
+  }
+  const errorUtils = (globalThis as { ErrorUtils?: GlobalErrorUtilsLike }).ErrorUtils;
+  if (!errorUtils?.getGlobalHandler || !errorUtils?.setGlobalHandler) {
+    return;
+  }
+  globalErrorHookInstalled = true;
+  const previousHandler = errorUtils.getGlobalHandler();
+  errorUtils.setGlobalHandler((error: unknown, isFatal?: boolean) => {
+    const errObj = error instanceof Error ? error : null;
+    logError('app', 'global_unhandled_error', errObj?.message ?? String(error), {
+      name: errObj?.name ?? 'UnknownError',
+      isFatal: Boolean(isFatal),
+    });
+    previousHandler?.(error, isFatal);
+  });
+}
 
 function RootNavigator(): React.JSX.Element {
   const router = useRouter();
@@ -23,6 +51,10 @@ function RootNavigator(): React.JSX.Element {
   const { db, isReady, error, revision, notifyChange } = useDatabaseContext();
   const lastObservedRevisionRef = useRef(0);
   const autoRecurringCheckedRef = useRef(false);
+
+  useEffect(() => {
+    installGlobalDiagnosticErrorHandler();
+  }, []);
 
   // 点击每日记账本地通知时直达记一笔页（零权限弹窗、零性能开销）
   useEffect(() => {
@@ -42,6 +74,9 @@ function RootNavigator(): React.JSX.Element {
     void processAutoDueRecurringPlans(db)
       .then((res) => {
         if (res.postedCount > 0) {
+          logInfo('recurring', 'auto_posted', '启动自动入账到期周期账单', {
+            postedCount: res.postedCount,
+          });
           notifyChange();
         }
       })
@@ -165,6 +200,12 @@ function RootNavigator(): React.JSX.Element {
           }}
         />
         <Stack.Screen
+          name="asset-trend"
+          options={{
+            title: '资产变化趋势',
+          }}
+        />
+        <Stack.Screen
           name="search"
           options={{
             title: '搜索账单',
@@ -182,6 +223,12 @@ function RootNavigator(): React.JSX.Element {
           name="account-detail"
           options={{
             title: '账户详情',
+          }}
+        />
+        <Stack.Screen
+          name="account-dashboard"
+          options={{
+            title: '账户看板',
           }}
         />
         <Stack.Screen
@@ -260,6 +307,12 @@ function RootNavigator(): React.JSX.Element {
           name="advanced-settings"
           options={{
             title: '高级设置',
+          }}
+        />
+        <Stack.Screen
+          name="diagnostics"
+          options={{
+            title: '诊断日志',
           }}
         />
         <Stack.Screen

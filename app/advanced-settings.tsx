@@ -3,7 +3,7 @@
  * - 职责边界：收口「完整配置与数据 JSON 导出」「JSON 校验与原子导入恢复」「4 位随机验证码清空账本」三大高阶数据管理能力
  * - 安全与一致化：所有确认与结果反馈统一走 ActionSheet / ConfirmDialog / ClearLedgerDialog，零原生 Alert.alert
  */
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -22,6 +22,7 @@ import {
 } from '../src/features/export/service';
 import type { ValidatedLedgerImport } from '../src/features/export/types';
 import { ClearLedgerDialog } from '../src/features/settings/components/ClearLedgerDialog';
+import { getDiagnosticConfig } from '../src/features/settings/repository';
 import {
   hapticLight,
   hapticMedium,
@@ -39,7 +40,9 @@ import { useTheme } from '../src/theme/theme-context';
 export default function AdvancedSettingsScreen(): React.JSX.Element {
   const { theme, setPreference } = useTheme();
   const insets = useSafeAreaInsets();
+  const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
+  const [diagnosticsUnlocked, setDiagnosticsUnlocked] = useState(false);
 
   const [stats, setStats] = useState<DatabaseStats>({
     transactionCount: 0,
@@ -73,9 +76,13 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
   useEffect(() => {
     let active = true;
     void (async () => {
-      const data = await getDatabaseStats(db);
+      const [data, diagCfg] = await Promise.all([
+        getDatabaseStats(db),
+        getDiagnosticConfig(db),
+      ]);
       if (active) {
         setStats(data);
+        setDiagnosticsUnlocked(diagCfg.unlocked);
       }
     })();
     return () => {
@@ -93,7 +100,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
           hapticSuccess();
           setNoticeDialog({
             title: '导出成功',
-            message: `${artifact.filename}（含 ${artifact.transactionCount} 笔账目、${artifact.accountCount} 个账户、${artifact.categoryCount} 个分类及外观配置，已附完整性校验）`,
+            message: `${artifact.filename}（含 ${artifact.transactionCount} 笔账目、${artifact.accountCount} 个账户、${artifact.categoryCount} 个分类及全部应用设置，已附完整性校验）。含账户模板与账期等新字段，旧版本导入仅恢复核心账本。`,
             tone: 'primary',
             icon: 'checkmark-circle-outline',
           });
@@ -153,7 +160,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
       hapticSuccess();
       setNoticeDialog({
         title: '导入恢复成功',
-        message: `已恢复 ${summary.transactionCount} 笔账目、${summary.accountCount} 个账户、${summary.categoryCount} 个分类与外观配置。`,
+        message: `已恢复 ${summary.transactionCount} 笔账目、${summary.accountCount} 个账户、${summary.categoryCount} 个分类与全部应用设置。`,
         tone: 'primary',
         icon: 'checkmark-circle-outline',
       });
@@ -220,7 +227,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
           <SurfaceCard>
             <SettingLinkRow
               title="导出数据与配置（JSON）"
-              subtitle="完整导出账目、账户、分类、快捷模板与外观配置，附校验指纹"
+              subtitle="完整导出账目、账户、分类、快捷模板与全部应用设置（含预算 / 周期 / 报销 / 提醒 / 安全），附校验指纹"
               icon="download-outline"
               iconTone="action"
               accessibilityLabel="导出完整备份 JSON"
@@ -267,12 +274,31 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
             />
           </SurfaceCard>
         </View>
+
+        {diagnosticsUnlocked ? (
+          <View>
+            <SectionHeader title="开发与诊断" />
+            <SurfaceCard>
+              <SettingLinkRow
+                title="诊断日志"
+                subtitle="查看脱敏运行轨迹、开启详细追踪并导出问题排查报告"
+                icon="bug-outline"
+                iconTone="transfer"
+                accessibilityLabel="打开诊断日志"
+                onPress={() => {
+                  hapticLight();
+                  router.push('/diagnostics');
+                }}
+              />
+            </SurfaceCard>
+          </View>
+        ) : null}
       </ScrollView>
 
       <ActionSheet
         visible={exportSheetOpen}
         title="导出完整 JSON 备份"
-        subtitle="包含账目、账户、分类、快捷模板与外观配置"
+        subtitle="包含账目、账户、分类、快捷模板与全部应用设置"
         onClose={() => setExportSheetOpen(false)}
         options={[
           {

@@ -26,7 +26,10 @@ export async function saveReimbursementConfig(
     enabled: Boolean(config.enabled),
     defaultSettlementMode: config.defaultSettlementMode === 'income' ? 'income' : 'refund',
   };
-  await setAppSetting(db, REIMBURSEMENT_CONFIG_KEY, JSON.stringify(normalized));
+  await setAppSetting(db, REIMBURSEMENT_CONFIG_KEY, JSON.stringify(normalized), undefined, {
+    module: 'reimbursement',
+    event: 'reimbursement_config_updated',
+  });
   return normalized;
 }
 
@@ -39,7 +42,10 @@ export async function saveRawReimbursementRecords(
   db: SqlExecutor,
   records: readonly ReimbursementRecord[]
 ): Promise<void> {
-  await setAppSetting(db, REIMBURSEMENT_RECORDS_KEY, JSON.stringify(records));
+  await setAppSetting(db, REIMBURSEMENT_RECORDS_KEY, JSON.stringify(records), undefined, {
+    module: 'reimbursement',
+    event: 'reimbursement_records_saved',
+  });
 }
 
 export async function getReimbursementRecordByTxId(

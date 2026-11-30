@@ -62,6 +62,8 @@ export interface CreateRepaymentInput {
   /** 还款日期（YYYY-MM-DD） */
   occurredOn: string;
   note?: string;
+  /** 还款手续费（分，>= 0，缺省 0）；> 0 时须有付款来源账户，同事务生成一笔独立支出流水 */
+  feeCents?: number;
 }
 
 export interface UpdateRepaymentInput {
@@ -70,6 +72,8 @@ export interface UpdateRepaymentInput {
   amountCents: number;
   occurredOn: string;
   note?: string;
+  /** 还款手续费（分，>= 0，缺省 0）；编辑时同步冲抵/重建关联手续费流水 */
+  feeCents?: number;
 }
 
 export interface CreateRefundInput {
@@ -193,3 +197,13 @@ export interface TransactionSearchPage {
   totalRefundCents: number;
   hasMore: boolean;
 }
+
+/** 单账户账期区间只读聚合结果（信用账户账期展示用，净额 = 支出 − 退款） */
+export interface AccountRangeSummary {
+  expenseCents: number;
+  refundCents: number;
+  netExpenseCents: number;
+}
+
+/** 账户最早支出日期（账期枚举起点）；无支出为 null */
+export type EarliestExpenseDate = string | null;

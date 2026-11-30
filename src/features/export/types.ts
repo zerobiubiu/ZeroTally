@@ -1,5 +1,5 @@
 import type { ThemePreference } from '../../theme/theme-context';
-import type { AccountCategory, AccountKind } from '../accounts/types';
+import type { AccountCategory, AccountKind, AccountTemplateType } from '../accounts/types';
 import type { CategoryType } from '../categories/types';
 import type { QuickRecordType } from '../quick-record/types';
 import type { TransactionType } from '../transactions/types';
@@ -11,6 +11,9 @@ export interface ExportedAccount {
   kindLabel: string;
   category: AccountCategory;
   categoryLabel: string;
+  /** 账户模板类型（v6 起导出；旧备份缺失按 category 推导） */
+  templateType: AccountTemplateType;
+  templateLabel: string;
   balanceCents: number;
   balanceYuan: string;
   includeInNetWorth: boolean;
@@ -25,6 +28,24 @@ export interface ExportedAccount {
   bankName: string;
   bankBranch: string;
   openedOn: string;
+  /** 出账日（1-31，仅 credit），未设为 null */
+  statementDay: number | null;
+  /** 每月还款日 / 收款日（1-31，credit / debt / lent），未设为 null */
+  repaymentDay: number | null;
+  /** 信用额度（分，仅 credit），未设为 null */
+  creditLimitCents: number | null;
+  /** 对方 / 归属人，未填为 null */
+  counterparty: string | null;
+  /** 年利率（基点），未设为 null */
+  interestRateBp: number | null;
+  /** 起息日（YYYY-MM-DD），未设为 null */
+  interestStartDate: string | null;
+  /** 固定存款存期（月），未设为 null */
+  depositTermMonths: number | null;
+  /** 固定存款起存日（YYYY-MM-DD），未设为 null */
+  depositStartDate: string | null;
+  /** 到期提醒提前天数（0-7），未设为 null */
+  reminderDaysBefore: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -95,6 +116,11 @@ export interface LedgerExportPayload {
   };
   settings: {
     themePreference: ThemePreference;
+    /**
+     * 非敏感应用配置快照（白名单键值，含外观/诊断配置/预算/周期/报销/提醒/安全开关等）。
+     * 绝不包含 PIN 哈希、云盘密码或 OAuth Token。
+     */
+    appSettings: Record<string, string>;
   };
   summary: {
     netWorthCents: number;

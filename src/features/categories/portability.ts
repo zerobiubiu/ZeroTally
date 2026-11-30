@@ -7,7 +7,9 @@
  *   2. replace（覆盖）：按文件完整重建分类树与排序；若现有数据库中有含历史账目的旧分类不在文件中，
  *      自动转为停用并沉底保留以保护历史账目外键完整性。
  */
+import { markCategoriesSeeded } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
+import { logDiagnostic } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import { CHECKSUM_ALGORITHM, computeJsonChecksum } from '../../shared/integrity/checksum';
 import { findCategories } from './repository';
@@ -16,7 +18,8 @@ import type { Category, CategoryType } from './types';
 
 export const CATEGORY_EXPORT_SCHEMA_VERSION = 1;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
-const ICON_NAME_RE = /^(?:mci:)?[a-z0-9][a-z0-9-]{0,63}$/;
+const ICON_NAME_RE =
+  /^(?:(?:mci|feather|ant|fa5|fa6|mi|fi|brand|brand-line):)?[a-z0-9][a-z0-9-]{0,63}$/;
 
 export interface ExportedCategoryChildItem {
   id?: string;
@@ -554,6 +557,17 @@ export async function importCategoriesFromValidated(
         }
       }
     }
+
+    // 导入分类后锁定预设种子完成标记，防止重启恢复被覆盖删除的默认分类
+    await markCategoriesSeeded(tx, now);
+
+    logDiagnostic(mode === 'replace' ? 'warn' : 'info', 'categories', 'categories_imported', '分类配置 JSON 导入完成', {
+      mode,
+      createdCount,
+      updatedCount,
+      deletedCount,
+      preservedArchivedCount,
+    });
 
     return {
       mode,

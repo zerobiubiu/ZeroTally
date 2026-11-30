@@ -31,7 +31,10 @@ export async function saveRecurringPlans(
   db: SqlExecutor,
   plans: readonly RecurringPlan[]
 ): Promise<void> {
-  await setAppSetting(db, RECURRING_PLANS_SETTING_KEY, JSON.stringify(plans));
+  await setAppSetting(db, RECURRING_PLANS_SETTING_KEY, JSON.stringify(plans), undefined, {
+    module: 'recurring',
+    event: 'recurring_plans_saved',
+  });
 }
 
 export async function upsertRecurringPlan(

@@ -102,7 +102,8 @@ export async function findActiveQuickTemplateButtons(
 }
 
 /**
- * 当用户尚未自定义快捷模板时，自动从近 30 天活跃收支流水按「分类 + 金额 + 账户」频次聚合推荐高频快捷项。
+ * 从近 30 天活跃收支流水按「类型 + 分类 + 金额 + 账户」频次聚合常用推荐候选（只读 transactions 表）。
+ * 是否已被自定义模板覆盖由 recommendation-rules 纯规则在服务层判定，本查询不做屏蔽。
  */
 export async function findRecommendedQuickButtons(
   db: SqlExecutor,

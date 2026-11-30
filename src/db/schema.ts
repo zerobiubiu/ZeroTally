@@ -1,6 +1,9 @@
+import { logInfo } from '../shared/diagnostics/logger';
 import type { SqlExecutor } from './types';
 
-export const CURRENT_SCHEMA_VERSION = 6;
+export const CURRENT_SCHEMA_VERSION = 7;
+/** 仅在旧版 v1 升至 v2+ 时由迁移写入的一次性标记，提示种子层补齐 v2 默认二级分类 */
+export const LEGACY_V2_BACKFILL_PENDING_KEY = 'pending_v2_preset_child_backfill';
 
 const MIGRATION_V1_SQL = `
 CREATE TABLE IF NOT EXISTS accounts (
@@ -223,6 +226,72 @@ CREATE INDEX IF NOT EXISTS idx_transactions_refund_of_id
   ON transactions (refund_of_id);
 `;
 
+/**
+ * v7：账户模板类型与账户信息扩展（信用账期 / 欠款借出虚拟账户 / 固定存款 / 到期提醒）。
+ * - template_type 按存量子类型回填：credit→credit、loan→debt、investment→investment、lent→lent、stored→stored、其余→funds；
+ * - category CHECK 扩容（新增 'stored' / 'lent'），SQLite 不支持修改 CHECK，需关外键后原子重建账户表；
+ * - transactions.account_id / to_account_id 外键随重建自动改指向新 accounts 表（legacy_alter_table 默认关闭）。
+ */
+const MIGRATION_V7_REBUILD_SQL = `
+CREATE TABLE accounts_v7 (
+  id TEXT PRIMARY KEY NOT NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('asset', 'liability')),
+  category TEXT NOT NULL CHECK (category IN ('cash', 'bank', 'digital', 'investment', 'credit', 'loan', 'stored', 'lent', 'other')),
+  template_type TEXT NOT NULL DEFAULT 'funds' CHECK (template_type IN ('credit', 'funds', 'investment', 'stored', 'debt', 'lent')),
+  balance_cents INTEGER NOT NULL DEFAULT 0,
+  include_in_net_worth INTEGER NOT NULL DEFAULT 1 CHECK (include_in_net_worth IN (0, 1)),
+  include_in_total_assets INTEGER NOT NULL DEFAULT 1 CHECK (include_in_total_assets IN (0, 1)),
+  is_selectable INTEGER NOT NULL DEFAULT 1 CHECK (is_selectable IN (0, 1)),
+  icon TEXT NOT NULL,
+  color TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  card_number TEXT NOT NULL DEFAULT '',
+  bank_name TEXT NOT NULL DEFAULT '',
+  bank_branch TEXT NOT NULL DEFAULT '',
+  opened_on TEXT NOT NULL DEFAULT '',
+  statement_day INTEGER,
+  repayment_day INTEGER,
+  credit_limit_cents INTEGER,
+  counterparty TEXT,
+  interest_rate_bp INTEGER,
+  interest_start_date TEXT,
+  deposit_term_months INTEGER,
+  deposit_start_date TEXT,
+  reminder_days_before INTEGER,
+  is_archived INTEGER NOT NULL DEFAULT 0 CHECK (is_archived IN (0, 1)),
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+INSERT INTO accounts_v7 (
+  id, name, kind, category, template_type, balance_cents, include_in_net_worth,
+  include_in_total_assets, is_selectable, icon, color, note,
+  card_number, bank_name, bank_branch, opened_on,
+  is_archived, sort_order, created_at, updated_at
+)
+SELECT
+  id, name, kind, category,
+  CASE category
+    WHEN 'credit' THEN 'credit'
+    WHEN 'loan' THEN 'debt'
+    WHEN 'investment' THEN 'investment'
+    WHEN 'stored' THEN 'stored'
+    WHEN 'lent' THEN 'lent'
+    ELSE 'funds'
+  END,
+  balance_cents, include_in_net_worth, include_in_total_assets, is_selectable,
+  icon, color, note, card_number, bank_name, bank_branch, opened_on,
+  is_archived, sort_order, created_at, updated_at
+FROM accounts;
+
+DROP TABLE accounts;
+ALTER TABLE accounts_v7 RENAME TO accounts;
+
+UPDATE accounts SET include_in_net_worth = 0 WHERE include_in_total_assets = 0;
+`;
+
 interface MigrationRow {
   version: number;
 }
@@ -243,6 +312,7 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
     'SELECT MAX(version) AS version FROM schema_migrations'
   );
   const currentVersion = applied?.version ?? 0;
+  const upgradedFromLegacyV1 = currentVersion > 0 && currentVersion < 2;
 
   if (currentVersion < 1) {
     await db.withTransaction(async (tx) => {
@@ -283,6 +353,14 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
   if (currentVersion < 4) {
     await db.withTransaction(async (tx) => {
       await tx.exec(MIGRATION_V4_SQL);
+      if (upgradedFromLegacyV1) {
+        await tx.run(
+          `INSERT INTO app_settings (key, value, updated_at)
+           VALUES (?, '1', ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+          [LEGACY_V2_BACKFILL_PENDING_KEY, new Date().toISOString()]
+        );
+      }
       await tx.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [4, new Date().toISOString()]
@@ -315,4 +393,26 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
       await db.exec('PRAGMA foreign_keys = ON;');
     }
   }
+
+  if (currentVersion < 7) {
+    // SQLite 要求在事务外临时关闭外键检查以安全执行 accounts 表重建（CHECK 扩容）
+    await db.exec('PRAGMA foreign_keys = OFF;');
+    try {
+      await db.withTransaction(async (tx) => {
+        await tx.exec(MIGRATION_V7_REBUILD_SQL);
+        await tx.run(
+          'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+          [7, new Date().toISOString()]
+        );
+      });
+    } finally {
+      await db.exec('PRAGMA foreign_keys = ON;');
+    }
+  }
+
+  logInfo('db', 'schema_ready', '数据库 Schema 初始化完成', {
+    previousVersion: currentVersion,
+    currentVersion: CURRENT_SCHEMA_VERSION,
+    upgradedFromLegacyV1,
+  });
 }

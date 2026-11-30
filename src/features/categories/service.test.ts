@@ -358,4 +358,135 @@ describe('categories 服务层与分类 JSON 导入导出（真实 SQLite）', (
     });
     expect(() => validateCategoriesImportJson(invalidDepth)).toThrow('不允许超过两级子分类');
   });
+
+  it('支持二级分类转为一级分类、更换所属一级，以及一级分类转为二级分类（含子分类平滑归并）', async () => {
+    // 1. 二级分类「早餐」提升为一级分类
+    const promoted = await updateCategory(db, 'cat_exp_food_breakfast', {
+      name: '早餐独立',
+      icon: 'sunny-outline',
+      color: '#0F766E',
+      parentId: null,
+    });
+    expect(promoted.parentId).toBeNull();
+    expect(promoted.color).toBe('#0F766E');
+
+    // 2. 二级分类「午餐」从「餐饮美食」迁移到「日用购物」下，颜色自动继承新上级
+    const shopping = (await listCategories(db, { type: 'expense' })).find(
+      (c) => c.id === 'cat_exp_shopping'
+    )!;
+    const reparented = await updateCategory(db, 'cat_exp_food_lunch', {
+      name: '午餐',
+      icon: 'fast-food-outline',
+      color: '#D97706',
+      parentId: shopping.id,
+    });
+    expect(reparented.parentId).toBe(shopping.id);
+    expect(reparented.color).toBe(shopping.color);
+
+    // 3. 一级分类「通讯网络」（其下有 话费 / 宽带 / 云服务 3 个子分类）转为「居住物业」下的二级分类
+    // 同时有一笔旧交易引用其子分类「话费」，转换后交易仍保持有效关联
+    const tx = await createTransaction(db, {
+      type: 'expense',
+      amountCents: 9900,
+      categoryId: 'cat_exp_telecom_phone',
+      accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      toAccountId: null,
+      occurredOn: '2026-11-28',
+    });
+    const housing = (await listCategories(db, { type: 'expense' })).find(
+      (c) => c.id === 'cat_exp_housing'
+    )!;
+
+    const demoted = await updateCategory(db, 'cat_exp_telecom', {
+      name: '通讯网络',
+      icon: 'wifi-outline',
+      color: '#0067B2',
+      parentId: housing.id,
+    });
+    expect(demoted.parentId).toBe(housing.id);
+    expect(demoted.color).toBe(housing.color);
+
+    // 原「通讯网络」下的 3 个子分类一并平滑归入「居住物业」下，不产生非法三级
+    const allAfter = await listCategories(db, { type: 'expense', includeArchived: true });
+    const movedPhone = allAfter.find((c) => c.id === 'cat_exp_telecom_phone');
+    const movedBroadband = allAfter.find((c) => c.id === 'cat_exp_telecom_broadband');
+    const movedCloud = allAfter.find((c) => c.id === 'cat_exp_telecom_cloud');
+    expect(movedPhone?.parentId).toBe(housing.id);
+    expect(movedBroadband?.parentId).toBe(housing.id);
+    expect(movedCloud?.parentId).toBe(housing.id);
+    expect(movedPhone?.color).toBe(housing.color);
+
+    const txAfter = await getTransactionById(db, tx.id);
+    expect(txAfter?.categoryId).toBe('cat_exp_telecom_phone');
+
+    // 4. 拦截将分类设为自己的子分类、跨类型挂载或目标下重名子分类冲突
+    await expect(
+      updateCategory(db, housing.id, {
+        name: housing.name,
+        icon: housing.icon,
+        color: housing.color,
+        parentId: housing.id,
+      })
+    ).rejects.toThrow('不能将分类设为自己的子分类');
+
+    await expect(
+      updateCategory(db, 'cat_exp_food_dinner', {
+        name: '晚餐',
+        icon: 'moon-outline',
+        color: '#D97706',
+        parentId: 'cat_inc_salary',
+      })
+    ).rejects.toThrow('类型不一致');
+
+    // 5. 保留唯一启用一级分类保护：仅剩 1 个启用收入一级时禁止将其降级为二级
+    const incomeRoots = (await listCategories(db, { type: 'income' })).filter(
+      (c) => c.parentId === null
+    );
+    for (const root of incomeRoots.slice(1)) {
+      await archiveCategory(db, root.id);
+    }
+    const onlyIncomeRoot = incomeRoots[0]!;
+    await expect(
+      updateCategory(db, onlyIncomeRoot.id, {
+        name: onlyIncomeRoot.name,
+        icon: onlyIncomeRoot.icon,
+        color: onlyIncomeRoot.color,
+        parentId: incomeRoots[1]!.id,
+      })
+    ).rejects.toThrow();
+  });
+
+  it('分类 JSON 导入导出支持 brand: / ant: / fa5: 等扩展图标前缀，且覆盖导入后重启不复活默认分类', async () => {
+    const customJson = JSON.stringify({
+      app: 'ZeroTally',
+      kind: 'categories',
+      schemaVersion: 1,
+      expense: [
+        {
+          name: '数字订阅',
+          icon: 'brand:apple',
+          color: '#0F766E',
+          children: [
+            { name: '美团外卖', icon: 'brand:meituan' },
+            { name: '会员', icon: 'ant:red-envelope' },
+          ],
+        },
+      ],
+      income: [
+        {
+          name: '工资',
+          icon: 'fa5:wallet',
+          color: '#059669',
+          children: [],
+        },
+      ],
+    });
+    const validated = validateCategoriesImportJson(customJson);
+    await importCategoriesFromValidated(db, validated, 'replace');
+
+    // 模拟冷启动再次调用 seedDefaultData，不应恢复任何默认分类
+    await seedDefaultData(db);
+    const all = await listCategories(db, { includeArchived: true });
+    expect(all.map((c) => c.name).sort()).toEqual(['会员', '工资', '数字订阅', '美团外卖']);
+  });
 });

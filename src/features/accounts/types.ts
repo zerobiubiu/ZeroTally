@@ -1,8 +1,24 @@
 /**
  * 资产与负债账户领域类型定义
  */
+import { ALL_ACCOUNT_CATALOG_ICONS } from '../../shared/ui/icon-catalog';
 
 export type AccountKind = 'asset' | 'liability';
+
+/**
+ * 账户模板类型（创建后锁定，不可更改）：
+ * credit=信用 / funds=资金 / investment=投资理财 / stored=储值 / debt=欠款 / lent=借出
+ */
+export type AccountTemplateType =
+  | 'credit'
+  | 'funds'
+  | 'investment'
+  | 'stored'
+  | 'debt'
+  | 'lent';
+
+/** 资产页四大展示分组（debt 归信用组，lent 归投资理财组） */
+export type AccountGroupKey = 'credit' | 'funds' | 'investment' | 'stored';
 
 export type AccountCategory =
   | 'cash'
@@ -11,12 +27,17 @@ export type AccountCategory =
   | 'investment'
   | 'credit'
   | 'loan'
+  | 'stored'
+  | 'lent'
   | 'other';
 
 export interface Account {
   id: string;
   name: string;
   kind: AccountKind;
+  /** 模板类型（创建后锁定） */
+  templateType: AccountTemplateType;
+  /** 模板下细分子类型（创建后锁定，与 templateType 匹配） */
   category: AccountCategory;
   /**
    * 账户净余额（单位：分）
@@ -30,12 +51,30 @@ export interface Account {
   icon: string;
   color: string;
   note: string;
-  /** 银行卡类账户基础信息（其他类型为 ''） */
+  /** 账户信息（所有模板可填，未填为 ''） */
   cardNumber: string;
   bankName: string;
   bankBranch: string;
   /** 开户日期（YYYY-MM-DD），未填为 '' */
   openedOn: string;
+  /** 出账日（1-31，仅 credit 模板），未设为 null；短月按当月最后一天钳制 */
+  statementDay: number | null;
+  /** 每月还款日 / 收款日（1-31，credit / debt / lent 模板），未设为 null */
+  repaymentDay: number | null;
+  /** 信用额度（分，仅 credit 模板），未设为 null */
+  creditLimitCents: number | null;
+  /** 对方 / 归属人（人名或机构名），未填为 null；同名可挂多个账户合并计算 */
+  counterparty: string | null;
+  /** 年利率（基点整数，1bp=0.01%；0=无息），debt / lent / investment 模板，未设为 null */
+  interestRateBp: number | null;
+  /** 起息日（YYYY-MM-DD，debt / lent 按日单利用），未设为 null */
+  interestStartDate: string | null;
+  /** 固定存款存期（整数月，仅 investment 模板），未设为 null */
+  depositTermMonths: number | null;
+  /** 固定存款起存日（YYYY-MM-DD，仅 investment 模板），未设为 null */
+  depositStartDate: string | null;
+  /** 到期提醒提前天数（0=不提醒，1-7；credit / debt / lent 模板），未设为 null */
+  reminderDaysBefore: number | null;
   isArchived: boolean;
   sortOrder: number;
   createdAt: string;
@@ -44,6 +83,8 @@ export interface Account {
 
 export interface CreateAccountInput {
   name: string;
+  /** 模板类型；缺省按子类型映射推导（兼容旧调用） */
+  templateType?: AccountTemplateType;
   category: AccountCategory;
   /** 账户初始净余额（单位：分；负债欠款应传入负数） */
   initialBalanceCents: number;
@@ -57,11 +98,20 @@ export interface CreateAccountInput {
   bankName?: string;
   bankBranch?: string;
   openedOn?: string;
+  statementDay?: number | null;
+  repaymentDay?: number | null;
+  creditLimitCents?: number | null;
+  counterparty?: string | null;
+  interestRateBp?: number | null;
+  interestStartDate?: string | null;
+  depositTermMonths?: number | null;
+  depositStartDate?: string | null;
+  reminderDaysBefore?: number | null;
 }
 
+/** 编辑输入：模板类型与子类型创建后锁定，不在编辑范围内 */
 export interface UpdateAccountInput {
   name: string;
-  category: AccountCategory;
   includeInNetWorth: boolean;
   includeInTotalAssets: boolean;
   isSelectable: boolean;
@@ -72,6 +122,15 @@ export interface UpdateAccountInput {
   bankName: string;
   bankBranch: string;
   openedOn: string;
+  statementDay?: number | null;
+  repaymentDay?: number | null;
+  creditLimitCents?: number | null;
+  counterparty?: string | null;
+  interestRateBp?: number | null;
+  interestStartDate?: string | null;
+  depositTermMonths?: number | null;
+  depositStartDate?: string | null;
+  reminderDaysBefore?: number | null;
 }
 
 export interface NetWorthSummary {
@@ -128,10 +187,24 @@ export const ACCOUNT_CATEGORY_METAS: readonly AccountCategoryMeta[] = [
   },
   {
     value: 'loan',
-    label: '借款 / 负债',
+    label: '欠款',
     defaultKind: 'liability',
     defaultIcon: 'receipt-outline',
     defaultColor: '#C25A00',
+  },
+  {
+    value: 'stored',
+    label: '储值卡',
+    defaultKind: 'asset',
+    defaultIcon: 'gift-outline',
+    defaultColor: '#7C3AED',
+  },
+  {
+    value: 'lent',
+    label: '借出',
+    defaultKind: 'asset',
+    defaultIcon: 'hand-left-outline',
+    defaultColor: '#0284C7',
   },
   {
     value: 'other',
@@ -140,6 +213,75 @@ export const ACCOUNT_CATEGORY_METAS: readonly AccountCategoryMeta[] = [
     defaultIcon: 'layers-outline',
     defaultColor: '#5C6479',
   },
+] as const;
+
+export interface AccountTemplateMeta {
+  value: AccountTemplateType;
+  label: string;
+  kind: AccountKind;
+  /** 展示分组（资产页四组） */
+  groupKey: AccountGroupKey;
+  /** 模板下可选子类型（首个为新建默认） */
+  categories: readonly AccountCategory[];
+}
+
+/** 模板类型权威定义：新建选择顺序即此数组顺序 */
+export const ACCOUNT_TEMPLATE_METAS: readonly AccountTemplateMeta[] = [
+  {
+    value: 'credit',
+    label: '信用账户',
+    kind: 'liability',
+    groupKey: 'credit',
+    categories: ['credit'],
+  },
+  {
+    value: 'funds',
+    label: '资金账户',
+    kind: 'asset',
+    groupKey: 'funds',
+    categories: ['cash', 'bank', 'digital', 'other'],
+  },
+  {
+    value: 'investment',
+    label: '投资理财',
+    kind: 'asset',
+    groupKey: 'investment',
+    categories: ['investment'],
+  },
+  {
+    value: 'stored',
+    label: '储值账户',
+    kind: 'asset',
+    groupKey: 'stored',
+    categories: ['stored'],
+  },
+  {
+    value: 'debt',
+    label: '欠款',
+    kind: 'liability',
+    groupKey: 'credit',
+    categories: ['loan'],
+  },
+  {
+    value: 'lent',
+    label: '借出',
+    kind: 'asset',
+    groupKey: 'investment',
+    categories: ['lent'],
+  },
+] as const;
+
+export interface AccountGroupMeta {
+  value: AccountGroupKey;
+  label: string;
+}
+
+/** 资产页四分组权威顺序（信用在上） */
+export const ACCOUNT_GROUP_METAS: readonly AccountGroupMeta[] = [
+  { value: 'credit', label: '信用账户' },
+  { value: 'funds', label: '资金账户' },
+  { value: 'investment', label: '投资理财' },
+  { value: 'stored', label: '储值账户' },
 ] as const;
 
 export const ACCOUNT_COLOR_OPTIONS: readonly string[] = [
@@ -152,13 +294,4 @@ export const ACCOUNT_COLOR_OPTIONS: readonly string[] = [
   '#494E62',
 ] as const;
 
-export const ACCOUNT_ICON_OPTIONS: readonly string[] = [
-  'wallet-outline',
-  'cash-outline',
-  'card-outline',
-  'phone-portrait-outline',
-  'trending-up-outline',
-  'business-outline',
-  'receipt-outline',
-  'layers-outline',
-] as const;
+export const ACCOUNT_ICON_OPTIONS: readonly string[] = ALL_ACCOUNT_CATALOG_ICONS;

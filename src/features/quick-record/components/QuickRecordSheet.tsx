@@ -21,9 +21,14 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import {
+  GestureDetector,
+  Pressable as GesturePressable,
+  usePanGesture,
+} from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../../db/database-context';
+import { CountdownRing } from '../../../shared/ui/CountdownRing';
 import {
   hapticLight,
   hapticLongAlert,
@@ -67,12 +72,15 @@ const ITEMS_PER_PAGE = GRID_COLUMNS * GRID_ROWS_PER_PAGE;
 const MAX_PULL_UP_LIFT = 112;
 const EXPAND_HINT_THRESHOLD = 52;
 const EDGE_RESISTANCE = 0.22;
+/** 常用推荐区固定占位高度（两行紧凑行 + 区头），参与面板高度预算保证网格不缩水 */
+const RECOMMEND_SECTION_HEIGHT = 120;
 
 export function computeQuickSheetHeight(windowHeight: number): number {
-  return Math.min(
+  const base = Math.min(
     Math.max(420, Math.round(windowHeight * 0.54)),
     Math.round(windowHeight * 0.64)
   );
+  return Math.min(base + RECOMMEND_SECTION_HEIGHT, Math.round(windowHeight * 0.78));
 }
 
 export interface QuickRecordSheetProps {
@@ -139,11 +147,12 @@ export function QuickRecordSheet({
   const [expandLiftY] = useState(() => new Animated.Value(0));
   const [pagerTranslateX] = useState(() => new Animated.Value(0));
 
-  const [mode, setMode] = useState<'custom' | 'recommended'>('recommended');
   const [items, setItems] = useState<QuickRecordButtonItem[]>([]);
+  const [recommendations, setRecommendations] = useState<QuickRecordButtonItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [loading, setLoading] = useState(true);
+  const [promotingId, setPromotingId] = useState<string | null>(null);
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [undoCards, setUndoCards] = useState<Record<string, QuickCardUndoState>>({});
   const [bannerToast, setBannerToast] = useState<QuickBannerToast | null>(null);
@@ -213,8 +222,8 @@ export function QuickRecordSheet({
       listCategories(db),
       listAccounts(db),
     ]);
-    setMode(buttonData.mode);
-    setItems(buttonData.items);
+    setItems(buttonData.custom);
+    setRecommendations(buttonData.recommendations);
     setCategories(allCats);
     setAccounts(allAccs);
     setLoading(false);
@@ -224,7 +233,7 @@ export function QuickRecordSheet({
     if (!mounted) {
       return;
     }
-    // 3 秒原地撤销倒计时期间暂缓重排推荐卡片顺序，避免目标撤销卡从用户指尖跳走
+    // 3 秒原地撤销倒计时期间暂缓重排网格与推荐顺序，避免目标撤销卡从用户指尖跳走
     if (Object.keys(undoTimersRef.current).length > 0) {
       pendingReloadAfterUndoRef.current = true;
       return;
@@ -240,8 +249,8 @@ export function QuickRecordSheet({
         return;
       }
       pendingReloadAfterUndoRef.current = false;
-      setMode(buttonData.mode);
-      setItems(buttonData.items);
+      setItems(buttonData.custom);
+      setRecommendations(buttonData.recommendations);
       setCategories(allCats);
       setAccounts(allAccs);
       setLoading(false);
@@ -479,6 +488,12 @@ export function QuickRecordSheet({
     },
   });
 
+  // 「添加快捷」占位卡点按：改用 RNGH 原生 Tap 手势判定（与面板 Pan 同仲裁体系）。
+  // RN Pressable 走 JS Responder，位于横向分页/整窗 Pan 检测器内时单击会被手势体系取消（0027 同类坑）；
+  // requireToFail 挂接两个面板 Pan：静止单击在 Pan 失败后稳定触发，真实拖动则 Pan 激活并取消 Tap。
+  // 与顶栏加号共用 handleOpenAddComposer，同一全屏 composer 入口。
+  const addTilePressableRef = useRef<React.ComponentRef<typeof GesturePressable>>(null);
+
   // 快捷选项横向分页手势：与整窗竖向手势正交隔离，单卡微调时暂停
   const horizontalPagerGesture = usePanGesture({
     enabled: open && !composing && activeScrub === null && pages.length > 1,
@@ -532,6 +547,10 @@ export function QuickRecordSheet({
       }
     },
   });
+
+  // 常用推荐行主体与「常驻」按钮同理改用原生 Tap 判定，避免整窗 Pan 取消 JS 单击
+  const recMainPressableRef = useRef<React.ComponentRef<typeof GesturePressable>>(null);
+  const recPromotePressableRef = useRef<React.ComponentRef<typeof GesturePressable>>(null);
 
   const handleQuickTap = useCallback(
     async (item: QuickRecordButtonItem) => {
@@ -691,6 +710,37 @@ export function QuickRecordSheet({
     [activeAccounts, db, notifyChange, reloadData, showToast]
   );
 
+  // 常用推荐「常驻」：把高频记账模式一键固化为自定义快捷模板（名称取分类名），随后该项因被覆盖自动退出推荐区
+  const handlePromoteRecommendation = useCallback(
+    async (item: QuickRecordButtonItem) => {
+      if (recordingId || promotingId) {
+        return;
+      }
+      setPromotingId(item.id);
+      setActionError(null);
+      try {
+        await createQuickTemplate(db, {
+          name: item.name,
+          type: item.type,
+          amountCents: item.amountCents,
+          categoryId: item.categoryId,
+          accountId: item.accountId,
+          note: '',
+        });
+        hapticSuccess();
+        notifyChange();
+        await reloadData();
+        showToast({ text: `已常驻 · ${item.name}` });
+      } catch (err) {
+        hapticWarning();
+        setActionError(err instanceof Error ? err.message : '转为常驻失败');
+      } finally {
+        setPromotingId(null);
+      }
+    },
+    [db, notifyChange, promotingId, recordingId, reloadData, showToast]
+  );
+
   const handleSaveTemplate = async (input: CreateQuickTemplateInput, editingId?: string) => {
     if (editingId) {
       await updateQuickTemplate(db, editingId, input);
@@ -798,27 +848,6 @@ export function QuickRecordSheet({
               >
                 快捷记账
               </Text>
-              {items.length > 0 && mode === 'recommended' ? (
-                <View
-                  style={[
-                    styles.modeBadge,
-                    {
-                      backgroundColor: theme.colors.actionSubtle,
-                      borderRadius: theme.radius.full,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: theme.colors.actionTextOnSubtle,
-                      fontSize: 10,
-                      fontWeight: theme.fontWeight.semibold,
-                    }}
-                  >
-                    常用推荐
-                  </Text>
-                </View>
-              ) : null}
             </View>
 
             <View style={styles.headerActions}>
@@ -864,11 +893,11 @@ export function QuickRecordSheet({
           </View>
 
           {/* 快捷图标按钮横向左右分页网格（每页 3×2 = 6 格） */}
-          {loading && items.length === 0 ? (
+          {loading && items.length === 0 && recommendations.length === 0 ? (
             <View style={styles.emptyWrap}>
               <ActivityIndicator size="small" color={theme.colors.action} />
             </View>
-          ) : items.length === 0 ? (
+          ) : items.length === 0 && recommendations.length === 0 ? (
             <View style={[styles.emptyWrap, { paddingHorizontal: theme.spacing.xl }]}>
               <View
                 style={[
@@ -929,6 +958,20 @@ export function QuickRecordSheet({
               </View>
             </View>
           ) : (
+            <>
+            {items.length === 0 ? (
+              <View style={[styles.emptyWrap, { paddingHorizontal: theme.spacing.xl }]}>
+                <Text
+                  style={{
+                    color: theme.colors.textMuted,
+                    fontSize: theme.fontSize.xs,
+                    textAlign: 'center',
+                  }}
+                >
+                  还没有自定义快捷卡片，可点右上角 + 添加
+                </Text>
+              </View>
+            ) : (
             <View style={styles.pagerSection}>
               <GestureDetector gesture={horizontalPagerGesture}>
                 <View style={styles.pagerViewport}>
@@ -974,8 +1017,13 @@ export function QuickRecordSheet({
                               }
                               if (cell.kind === 'add') {
                                 return (
-                                  <View key="add_quick_tile" style={styles.gridCell}>
-                                    <Pressable
+                                  <View
+                                    key="add_quick_tile"
+                                    style={[styles.gridCell, { zIndex: 2 }]}
+                                  >
+                                    <GesturePressable
+                                      ref={addTilePressableRef}
+                                      requireToFail={[gridVerticalPanGesture, horizontalPagerGesture]}
                                       accessibilityRole="button"
                                       accessibilityLabel="添加快捷记账卡片"
                                       onPress={handleOpenAddComposer}
@@ -1026,7 +1074,7 @@ export function QuickRecordSheet({
                                           长按卡片微调
                                         </Text>
                                       </View>
-                                    </Pressable>
+                                    </GesturePressable>
                                   </View>
                                 );
                               }
@@ -1092,7 +1140,156 @@ export function QuickRecordSheet({
                 </View>
               ) : null}
             </View>
+            )}
+            </>
           )}
+          {/* 常用推荐：低于自定义模板区视觉权重的紧凑区，仅当存在未被模板覆盖的高频项时渲染 */}
+            {recommendations.length > 0 ? (
+              <View
+                style={[
+                  styles.recSection,
+                  {
+                    paddingHorizontal: theme.spacing.lg,
+                    paddingTop: theme.spacing.sm,
+                    borderTopColor: theme.colors.border,
+                    borderTopWidth: theme.borderWidth.hairline,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: theme.colors.textMuted,
+                    fontSize: theme.fontSize.xs,
+                    fontWeight: theme.fontWeight.semibold,
+                    marginBottom: 6,
+                  }}
+                >
+                  常用推荐
+                </Text>
+                {recommendations.slice(0, 2).map((rec) => {
+                  const undo = undoCards[rec.id];
+                  const sign = rec.type === 'expense' ? '-' : '+';
+                  return (
+                    <View
+                      key={rec.id}
+                      style={[
+                        styles.recRow,
+                        {
+                          backgroundColor: theme.colors.surface,
+                          borderRadius: theme.radius.md,
+                        },
+                      ]}
+                    >
+                      <GesturePressable
+                        ref={recMainPressableRef}
+                        requireToFail={gridVerticalPanGesture}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          undo
+                            ? `撤销 ${rec.name} ${sign}${formatCentsToYuan(rec.amountCents)}`
+                            : `记一笔 ${rec.name} ${sign}${formatCentsToYuan(rec.amountCents)}`
+                        }
+                        disabled={Boolean(recordingId)}
+                        onPress={() =>
+                          undo
+                            ? void handleUndoCardTap(rec, undo.txId)
+                            : void handleQuickTap(rec)
+                        }
+                        style={({ pressed }) => [
+                          styles.recMain,
+                          pressed && { opacity: theme.opacity.pressed },
+                        ]}
+                      >
+                        {undo ? (
+                          <CountdownRing
+                            key={undo.txId}
+                            size={24}
+                            strokeWidth={2}
+                            durationMs={QUICK_UNDO_DURATION_MS}
+                            activeColor={theme.colors.warningTextOnSubtle}
+                            trackColor={theme.colors.border}
+                          >
+                            <AppIcon
+                              name="arrow-undo"
+                              size={12}
+                              color={theme.colors.warningTextOnSubtle}
+                            />
+                          </CountdownRing>
+                        ) : (
+                          <AppIcon name={rec.categoryIcon} size={18} color={rec.categoryColor} />
+                        )}
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            flex: 1,
+                            color: undo ? theme.colors.textMuted : theme.colors.text,
+                            fontSize: theme.fontSize.sm,
+                            fontWeight: theme.fontWeight.semibold,
+                            marginLeft: 8,
+                          }}
+                        >
+                          {undo ? '再点一次撤销' : rec.name}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.tabular,
+                            {
+                              color: undo ? theme.colors.textMuted : theme.colors.textSecondary,
+                              fontSize: theme.fontSize.sm,
+                              fontWeight: theme.fontWeight.semibold,
+                            },
+                          ]}
+                        >
+                          {sign}
+                          {formatCentsToYuan(rec.amountCents)}
+                        </Text>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: theme.colors.textMuted,
+                            fontSize: 11,
+                            marginLeft: 6,
+                            maxWidth: 72,
+                          }}
+                        >
+                          {rec.accountName}
+                        </Text>
+                      </GesturePressable>
+                      <GesturePressable
+                        ref={recPromotePressableRef}
+                        requireToFail={gridVerticalPanGesture}
+                        accessibilityRole="button"
+                        accessibilityLabel={`把 ${rec.name} 转为常驻快捷项`}
+                        disabled={Boolean(recordingId) || promotingId !== null}
+                        onPress={() => void handlePromoteRecommendation(rec)}
+                        hitSlop={6}
+                        style={({ pressed }) => [
+                          styles.recPromoteBtn,
+                          {
+                            backgroundColor: theme.colors.actionSubtle,
+                            borderRadius: theme.radius.full,
+                          },
+                          (pressed || promotingId === rec.id) && {
+                            opacity: theme.opacity.pressed,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: theme.colors.actionTextOnSubtle,
+                            fontSize: 11,
+                            fontWeight: theme.fontWeight.semibold,
+                          }}
+                        >
+                          常驻
+                        </Text>
+                      </GesturePressable>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : null}
         </View>
     </Animated.View>
   );
@@ -1263,6 +1460,30 @@ const styles = StyleSheet.create({
   pagerSection: {
     flex: 1,
     justifyContent: 'space-between',
+  },
+  recSection: {
+    flexShrink: 0,
+    gap: 6,
+  },
+  recRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: 40,
+    paddingLeft: 12,
+    paddingRight: 6,
+  },
+  recMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    height: '100%',
+    minWidth: 0,
+  },
+  recPromoteBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    marginLeft: 8,
+    flexShrink: 0,
   },
   pagerViewport: {
     flex: 1,

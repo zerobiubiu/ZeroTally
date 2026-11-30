@@ -1,6 +1,7 @@
 import { isValidIsoDate } from '../../shared/date/date';
-import { MAX_AMOUNT_CENTS } from '../../shared/money/money';
-import type { Account } from '../accounts/types';
+import { formatCentsPlain, MAX_AMOUNT_CENTS } from '../../shared/money/money';
+import { isTransferOnlyTemplate } from '../accounts/rules';
+import type { Account, AccountTemplateType } from '../accounts/types';
 import type { Category } from '../categories/types';
 import type {
   BalanceDelta,
@@ -16,6 +17,81 @@ import type {
 } from './types';
 
 export const MAX_TRANSACTION_NOTE_LENGTH = 120;
+
+/** 还款手续费流水备注前缀（独立支出流水，与还款记录以「还款#<id>」备注关联，不加表列） */
+export const REPAYMENT_FEE_NOTE_PREFIX = '还款手续费';
+
+/** 手续费流水备注：还款手续费 ¥12.00（还款#tx_xxx） */
+export function buildRepaymentFeeNote(feeCents: number, repaymentId: string): string {
+  return `${REPAYMENT_FEE_NOTE_PREFIX} ${formatCentsPlain(feeCents, false)}（还款#${repaymentId}）`;
+}
+
+/** 按备注前缀识别某笔还款关联的手续费流水（同账户同日同前缀，含还款 ID 时精确匹配） */
+export function isRepaymentFeeNote(note: string, repaymentId?: string): boolean {
+  if (!note.startsWith(REPAYMENT_FEE_NOTE_PREFIX)) {
+    return false;
+  }
+  return repaymentId === undefined || note.includes(`还款#${repaymentId}`);
+}
+
+/** 手续费校验：>= 0 整数分且不超上限；> 0 必须有付款来源账户（无账户直接还款无处扣费） */
+export function validateRepaymentFeeCents(
+  feeCents: number | null | undefined,
+  sourceAccountId: string | null
+): number {
+  const fee = feeCents ?? 0;
+  if (!Number.isSafeInteger(fee) || fee < 0 || fee > MAX_AMOUNT_CENTS) {
+    throw new Error('还款手续费须为不小于 0 的有效金额');
+  }
+  if (fee > 0 && !sourceAccountId) {
+    throw new Error('无账户直接还款不支持手续费，请先选择付款账户');
+  }
+  return fee;
+}
+
+/**
+ * 账户模板交易限制（服务边界强制，纯函数）：
+ * - debt / lent 虚拟账户：只可转账（两端均可），禁支出 / 收入 / 退款入账 / 还款（目标与来源均禁）；
+ * - investment：禁支出（理财本金只随转账 / 平账变动），收入 / 转账 / 退款 / 还款来源允许；
+ * - 平账（settle / adjust）不受此限制——它是余额校准通道（利息入账走平账）。
+ * 返回错误文案；null 表示允许。
+ */
+export function checkAccountTransactionRestriction(params: {
+  templateType: AccountTemplateType;
+  accountName: string;
+  txType: 'expense' | 'income' | 'transfer' | 'refund' | 'repayment';
+  role: 'account' | 'transferTarget' | 'repaymentSource';
+}): string | null {
+  const { templateType, accountName, txType, role } = params;
+  if (isTransferOnlyTemplate(templateType)) {
+    if (txType !== 'transfer') {
+      const label = templateType === 'debt' ? '欠款' : '借出';
+      return `「${accountName}」为${label}虚拟账户，仅支持转账，利息等变动请使用平账`;
+    }
+    return null;
+  }
+  if (templateType === 'investment' && txType === 'expense' && role === 'account') {
+    return `「${accountName}」为投资理财账户，不支持直接支出，请使用转账或平账`;
+  }
+  return null;
+}
+
+/** 账户条过滤口径：当前记账类型下该账户是否可选（transfer 两端保留全部；其余剔除 debt / lent，expense 再剔除 investment） */
+export function isAccountSelectableForTxType(
+  account: Pick<Account, 'templateType'>,
+  txType: 'expense' | 'income' | 'transfer' | 'refund' | 'repayment'
+): boolean {
+  if (txType === 'transfer') {
+    return true;
+  }
+  if (isTransferOnlyTemplate(account.templateType)) {
+    return false;
+  }
+  if (txType === 'expense' && account.templateType === 'investment') {
+    return false;
+  }
+  return true;
+}
 
 export function normalizeRepaymentInput(input: CreateRepaymentInput): CreateRepaymentInput {
   if (
@@ -54,6 +130,7 @@ export function normalizeRepaymentInput(input: CreateRepaymentInput): CreateRepa
     amountCents: input.amountCents,
     occurredOn: input.occurredOn,
     note,
+    feeCents: validateRepaymentFeeCents(input.feeCents, sourceAccountId),
   };
 }
 
@@ -67,6 +144,7 @@ export function normalizeUpdateRepaymentInput(
     amountCents: input.amountCents,
     occurredOn: input.occurredOn,
     note: input.note,
+    feeCents: input.feeCents,
   });
 }
 

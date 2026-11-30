@@ -6,6 +6,7 @@
 import React, { useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { isBrandIconName, isBrandLineIconName } from '../../../shared/ui/brand-icons';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import { useTheme } from '../../../theme/theme-context';
 import { describeAccountBalance } from '../../accounts/rules';
@@ -51,6 +52,8 @@ export function AccountPickerSheet({
           const selected = acc.id === selectedAccountId;
           const isCounterpart = counterpartAccountId === acc.id;
           const bal = describeAccountBalance(acc);
+          // 全彩品牌图标去外层圆壳、满幅 38dp；选中态由行底色 + 勾选标记表达
+          const isFullColorBrand = isBrandIconName(acc.icon) && !isBrandLineIconName(acc.icon);
 
           return (
             <Pressable
@@ -77,15 +80,17 @@ export function AccountPickerSheet({
               <View
                 style={[
                   styles.iconWrap,
-                  {
-                    backgroundColor: selected ? theme.colors.action : theme.colors.surface,
-                    borderRadius: theme.radius.full,
-                  },
+                  isFullColorBrand
+                    ? null
+                    : {
+                        backgroundColor: selected ? theme.colors.action : theme.colors.surface,
+                        borderRadius: theme.radius.full,
+                      },
                 ]}
               >
                 <AppIcon
                   name={acc.icon}
-                  size={18}
+                  size={isFullColorBrand ? 38 : 18}
                   color={selected ? theme.colors.onAction : theme.colors.textSecondary}
                 />
               </View>

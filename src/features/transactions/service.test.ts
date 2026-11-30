@@ -2,9 +2,14 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createNodeTestDatabase } from '../../db/node-test-client';
 import { initializeSchema } from '../../db/schema';
 import { seedDefaultData } from '../../db/seed';
+import {
+  __resetDiagnosticsForTests,
+  getDiagnosticEntries,
+} from '../../shared/diagnostics/logger';
 import type { SqlExecutor } from '../../db/types';
 import {
   adjustAccountBalance,
+  createAccount,
   archiveAccount,
   getAccountById,
   getAssetOverview,
@@ -471,6 +476,146 @@ describe('transactions 事务与余额联动集成测试（真实 SQLite）', ()
     );
   });
 
+  it('平账与编辑账目各聚合为一条日志：before/after 状态、步骤链与耗时齐备，失败另发一条 error 终态', async () => {
+    __resetDiagnosticsForTests();
+
+    // 平账（生成记录）：10000 -> 10500 元，一条 info 终态
+    const settled = await settleAccountBalance(db, 'acc_bank', 1_050_000, {
+      generateRecord: true,
+    });
+    const settleEntries = getDiagnosticEntries().filter((e) => e.event === 'balance_settled');
+    expect(settleEntries).toHaveLength(1);
+    const settleData = settleEntries[0]!.data!;
+    expect(settleEntries[0]!.level).toBe('info');
+    expect(settleData.before).toEqual({ accountId: 'acc_bank', balanceCents: 1_000_000 });
+    expect(settleData.after).toEqual({ accountId: 'acc_bank', balanceCents: 1_050_000 });
+    expect(settleData.deltaCents).toBe(50_000);
+    expect(settleData.generatedRecord).toEqual({
+      id: settled.record!.id,
+      type: 'income',
+      amountCents: 50_000,
+    });
+    expect((settleData.steps as { step: string; ok: boolean }[]).map((s) => s.step)).toEqual([
+      '读取账户快照',
+      '生成平账记录',
+      '写入目标余额',
+    ]);
+    expect(typeof settleData.durationMs).toBe('number');
+
+    // 编辑账目：金额 300 -> 450 元，before/after 快照与账户余额前后成对
+    __resetDiagnosticsForTests();
+    const expense = await createTransaction(db, {
+      type: 'expense',
+      amountCents: 30_000,
+      categoryId: 'cat_exp_food',
+      accountId: 'acc_bank',
+      toAccountId: null,
+      occurredOn: '2026-11-20',
+    });
+    await updateTransaction(db, expense.id, {
+      type: 'expense',
+      amountCents: 45_000,
+      categoryId: 'cat_exp_food',
+      accountId: 'acc_bank',
+      toAccountId: null,
+      occurredOn: '2026-11-20',
+    });
+    const updateEntries = getDiagnosticEntries().filter((e) => e.event === 'transaction_updated');
+    expect(updateEntries).toHaveLength(1);
+    const updateData = updateEntries[0]!.data!;
+    expect(updateData.before).toMatchObject({ id: expense.id, amountCents: 30_000 });
+    expect(updateData.after).toMatchObject({ id: expense.id, amountCents: 45_000 });
+    expect(updateData.accountBalances).toEqual({
+      before: ['acc_bank', 1_020_000],
+      after: ['acc_bank', 1_005_000],
+    });
+    expect((updateData.steps as { step: string }[]).map((s) => s.step)).toEqual([
+      '读取账目快照',
+      '校验引用',
+      '写入流水行',
+      '回滚旧增量并应用新增量',
+    ]);
+
+    // 失败路径：归档账户平账被拒，仅一条 error 终态且带失败步骤
+    __resetDiagnosticsForTests();
+    await archiveAccount(db, 'acc_wechat');
+    __resetDiagnosticsForTests();
+    await expect(settleAccountBalance(db, 'acc_wechat', 100)).rejects.toThrow(
+      '已归档账户不可平账'
+    );
+    const failed = getDiagnosticEntries();
+    expect(failed).toHaveLength(1);
+    expect(failed[0]!.level).toBe('error');
+    expect(failed[0]!.event).toBe('balance_settled_failed');
+    expect(failed[0]!.data?.failedStep).toBe('start');
+    expect(failed[0]!.data?.steps).toEqual([
+      { step: 'start', ok: false, error: '已归档账户不可平账，请先恢复归档' },
+    ]);
+    __resetDiagnosticsForTests();
+  });
+
+  it('还款手续费同事务生成独立支出流水：编辑冲抵重建、删除还款连带清除且余额自洽', async () => {
+    // 信用卡先消费 500 元形成欠款
+    await createTransaction(db, {
+      type: 'expense',
+      amountCents: 50_000,
+      categoryId: 'cat_exp_food',
+      accountId: 'acc_credit',
+      toAccountId: null,
+      occurredOn: '2026-11-10',
+    });
+    // 银行卡还款 300 元 + 手续费 12 元：负债 -50000 -> -20000，银行卡 1000000 -> 968800
+    const repayment = await createRepaymentTransaction(db, {
+      liabilityAccountId: 'acc_credit',
+      sourceAccountId: 'acc_bank',
+      amountCents: 30_000,
+      occurredOn: '2026-11-15',
+      feeCents: 1_200,
+    });
+    expect((await getAccountById(db, 'acc_credit'))?.balanceCents).toBe(-20_000);
+    expect((await getAccountById(db, 'acc_bank'))?.balanceCents).toBe(968_800);
+    const bankTxs = await listAccountTransactions(db, 'acc_bank');
+    const feeRow = bankTxs.find((t) => t.note.startsWith('还款手续费'));
+    expect(feeRow?.amountCents).toBe(1_200);
+    expect(feeRow?.note).toContain(`还款#${repayment.id}`);
+    expect(feeRow?.categoryId).toBe('cat_exp_other');
+
+    // 编辑：手续费改为 5 元，旧手续费流水冲抵后重建，余额按净差额重算
+    await updateRepaymentTransaction(db, repayment.id, {
+      sourceAccountId: 'acc_bank',
+      amountCents: 30_000,
+      occurredOn: '2026-11-15',
+      feeCents: 500,
+    });
+    expect((await getAccountById(db, 'acc_bank'))?.balanceCents).toBe(969_500);
+    const feeRowsAfterEdit = (await listAccountTransactions(db, 'acc_bank')).filter((t) =>
+      t.note.startsWith('还款手续费')
+    );
+    expect(feeRowsAfterEdit).toHaveLength(1);
+    expect(feeRowsAfterEdit[0]?.amountCents).toBe(500);
+
+    // 删除还款：本金与手续费一并回滚，银行卡回到 1000000，信用卡回到 -50000
+    await deleteTransaction(db, repayment.id);
+    expect((await getAccountById(db, 'acc_bank'))?.balanceCents).toBe(1_000_000);
+    expect((await getAccountById(db, 'acc_credit'))?.balanceCents).toBe(-50_000);
+    expect(
+      (await listAccountTransactions(db, 'acc_bank')).filter((t) =>
+        t.note.startsWith('还款手续费')
+      )
+    ).toHaveLength(0);
+
+    // 无账户直接还款不支持手续费
+    await expect(
+      createRepaymentTransaction(db, {
+        liabilityAccountId: 'acc_credit',
+        sourceAccountId: null,
+        amountCents: 1_000,
+        occurredOn: '2026-11-16',
+        feeCents: 100,
+      })
+    ).rejects.toThrow('无账户直接还款不支持手续费');
+  });
+
   it('删除账户连带清除全部关联流水并回滚对手方余额，不可选账户拒绝新账目', async () => {
     // 银行卡 -> 微信转账 200 元；微信支出 30 元后退款 10 元到银行卡
     await createTransaction(db, {
@@ -831,5 +976,125 @@ describe('transactions 事务与余额联动集成测试（真实 SQLite）', ()
       ])
     ).rejects.toThrow('所选账户不存在');
     expect((await getAccountById(db, 'acc_bank'))!.balanceCents).toBe(snap);
+  });
+
+  it('模板交易限制在服务边界强制：debt/lent 仅转账，投资理财禁支出（含批量与还款两端）', async () => {
+    const debt = await createAccount(db, {
+      name: '张三借款',
+      category: 'loan',
+      initialBalanceCents: -100_000,
+      icon: 'receipt-outline',
+      color: '#C25A00',
+    });
+    const lent = await createAccount(db, {
+      name: '借给李四',
+      category: 'lent',
+      initialBalanceCents: 50_000,
+      icon: 'hand-left-outline',
+      color: '#0284C7',
+    });
+    const fund = await createAccount(db, {
+      name: '基金账户',
+      category: 'investment',
+      initialBalanceCents: 200_000,
+      icon: 'trending-up-outline',
+      color: '#D97706',
+    });
+
+    // debt：支出 / 收入 / 退款入账 / 还款目标与来源均被拒绝
+    await expect(
+      createTransaction(db, {
+        type: 'expense',
+        amountCents: 1_000,
+        categoryId: 'cat_exp_food',
+        accountId: debt.id,
+        toAccountId: null,
+        occurredOn: '2026-11-27',
+      })
+    ).rejects.toThrow('仅支持转账');
+    await expect(
+      createTransaction(db, {
+        type: 'income',
+        amountCents: 1_000,
+        categoryId: 'cat_inc_other',
+        accountId: debt.id,
+        toAccountId: null,
+        occurredOn: '2026-11-27',
+      })
+    ).rejects.toThrow('仅支持转账');
+    await expect(
+      createRepaymentTransaction(db, {
+        liabilityAccountId: debt.id,
+        sourceAccountId: 'acc_bank',
+        amountCents: 1_000,
+        occurredOn: '2026-11-27',
+      })
+    ).rejects.toThrow('仅支持转账');
+    await expect(
+      createRepaymentTransaction(db, {
+        liabilityAccountId: 'acc_credit',
+        sourceAccountId: lent.id,
+        amountCents: 1_000,
+        occurredOn: '2026-11-27',
+      })
+    ).rejects.toThrow('仅支持转账');
+
+    // 批量记账同样被拦截且整批回滚
+    const bankSnap = (await getAccountById(db, 'acc_bank'))!.balanceCents;
+    await expect(
+      createTransactionsBatch(db, [
+        {
+          type: 'expense',
+          amountCents: 1_000,
+          categoryId: 'cat_exp_food',
+          accountId: 'acc_bank',
+          toAccountId: null,
+          occurredOn: '2026-11-27',
+        },
+        {
+          type: 'expense',
+          amountCents: 1_000,
+          categoryId: 'cat_exp_food',
+          accountId: debt.id,
+          toAccountId: null,
+          occurredOn: '2026-11-27',
+        },
+      ])
+    ).rejects.toThrow('仅支持转账');
+    expect((await getAccountById(db, 'acc_bank'))!.balanceCents).toBe(bankSnap);
+
+    // 投资理财禁支出；转账两端放行（debt ↔ lent ↔ 资金账户）
+    await expect(
+      createTransaction(db, {
+        type: 'expense',
+        amountCents: 1_000,
+        categoryId: 'cat_exp_food',
+        accountId: fund.id,
+        toAccountId: null,
+        occurredOn: '2026-11-27',
+      })
+    ).rejects.toThrow('不支持直接支出');
+    await createTransaction(db, {
+      type: 'transfer',
+      amountCents: 10_000,
+      categoryId: null,
+      accountId: 'acc_bank',
+      toAccountId: debt.id,
+      occurredOn: '2026-11-27',
+    });
+    expect((await getAccountById(db, debt.id))!.balanceCents).toBe(-90_000);
+    await createTransaction(db, {
+      type: 'transfer',
+      amountCents: 5_000,
+      categoryId: null,
+      accountId: lent.id,
+      toAccountId: 'acc_bank',
+      occurredOn: '2026-11-27',
+    });
+    expect((await getAccountById(db, lent.id))!.balanceCents).toBe(45_000);
+
+    // 平账不受交易限制（利息入账通道）：debt 欠款增加为更负
+    await settleAccountBalance(db, debt.id, -91_000);
+    expect((await getAccountById(db, debt.id))!.balanceCents).toBe(-91_000);
   });
 });

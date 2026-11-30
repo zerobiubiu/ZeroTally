@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createNodeTestDatabase } from './node-test-client';
 import { CURRENT_SCHEMA_VERSION, initializeSchema } from './schema';
 import {
+  CATEGORIES_SEEDED_SETTING_KEY,
+  CURRENT_CATEGORY_SEED_VERSION,
   DEFAULT_WALLET_ACCOUNT_ID,
   getDatabaseStats,
   resetDatabase,
@@ -113,6 +115,52 @@ describe('db Schema 迁移与种子数据', () => {
       'SELECT COUNT(*) AS count FROM quick_templates'
     );
     expect(quickCount?.count).toBe(0);
+  });
+
+  it('回归测试：删除默认一级与二级分类后模拟冷启动重复执行 seedDefaultData，绝不恢复已删除分类', async () => {
+    // 删除一个默认二级分类与一个默认一级分类树
+    await db.run('DELETE FROM categories WHERE id = ?', ['cat_exp_food_breakfast']);
+    await db.run('DELETE FROM categories WHERE parent_id = ?', ['cat_exp_entertainment']);
+    await db.run('DELETE FROM categories WHERE id = ?', ['cat_exp_entertainment']);
+
+    const countBeforeRestart = await db.getFirst<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM categories'
+    );
+    expect(countBeforeRestart?.count).toBe(82 - 1 - 6);
+
+    // 模拟冷启动：重新跑 initializeSchema + seedDefaultData
+    await initializeSchema(db);
+    await seedDefaultData(db);
+
+    const breakfast = await db.getFirst<{ id: string }>(
+      'SELECT id FROM categories WHERE id = ?',
+      ['cat_exp_food_breakfast']
+    );
+    const entertainment = await db.getFirst<{ id: string }>(
+      'SELECT id FROM categories WHERE id = ?',
+      ['cat_exp_entertainment']
+    );
+    const countAfterRestart = await db.getFirst<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM categories'
+    );
+
+    expect(breakfast).toBeNull();
+    expect(entertainment).toBeNull();
+    expect(countAfterRestart?.count).toBe(countBeforeRestart?.count);
+
+    // 模拟老版本（v2.0.0，尚无 categories_seeded_version 键但已有分类）覆盖升级：同样绝不复活已删默认分类
+    await db.run('DELETE FROM app_settings WHERE key = ?', [CATEGORIES_SEEDED_SETTING_KEY]);
+    await seedDefaultData(db);
+
+    const afterUpgradeCount = await db.getFirst<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM categories'
+    );
+    const seededMark = await db.getFirst<{ value: string }>(
+      'SELECT value FROM app_settings WHERE key = ?',
+      [CATEGORIES_SEEDED_SETTING_KEY]
+    );
+    expect(afterUpgradeCount?.count).toBe(countBeforeRestart?.count);
+    expect(seededMark?.value).toBe(CURRENT_CATEGORY_SEED_VERSION);
   });
 });
 
@@ -311,6 +359,93 @@ describe('db 历史版本增量迁移', () => {
 
       const fkIssues = await legacy.getAll('PRAGMA foreign_key_check;');
       expect(fkIssues).toHaveLength(0);
+
+      // v7：模板类型按存量子类型回填（credit→credit、其余→funds），新字段默认 NULL
+      const templates = await legacy.getAll<{ id: string; template_type: string }>(
+        'SELECT id, template_type FROM accounts ORDER BY sort_order'
+      );
+      expect(templates).toEqual([
+        { id: 'acc_wechat', template_type: 'funds' },
+        { id: 'acc_old_credit', template_type: 'credit' },
+      ]);
+      const newCols = await legacy.getFirst<{
+        statement_day: number | null;
+        repayment_day: number | null;
+        credit_limit_cents: number | null;
+        counterparty: string | null;
+        interest_rate_bp: number | null;
+        interest_start_date: string | null;
+        deposit_term_months: number | null;
+        deposit_start_date: string | null;
+        reminder_days_before: number | null;
+      }>(
+        `SELECT statement_day, repayment_day, credit_limit_cents, counterparty,
+                interest_rate_bp, interest_start_date, deposit_term_months, deposit_start_date,
+                reminder_days_before
+         FROM accounts WHERE id = ?`,
+        ['acc_wechat']
+      );
+      expect(newCols).toEqual({
+        statement_day: null,
+        repayment_day: null,
+        credit_limit_cents: null,
+        counterparty: null,
+        interest_rate_bp: null,
+        interest_start_date: null,
+        deposit_term_months: null,
+        deposit_start_date: null,
+        reminder_days_before: null,
+      });
+      // v7：category CHECK 扩容接受 stored / lent；template_type CHECK 拒绝非法值
+      await legacy.run(
+        `INSERT INTO accounts (id, name, kind, category, template_type, balance_cents, include_in_net_worth, icon, color, note, is_archived, sort_order, created_at, updated_at)
+         VALUES ('acc_lent_new', '借出', 'asset', 'lent', 'lent', 0, 1, 'hand-left-outline', '#0284C7', '', 0, 30, ?, ?)`,
+        [now, now]
+      );
+      await expect(
+        legacy.run(
+          `INSERT INTO accounts (id, name, kind, category, template_type, balance_cents, include_in_net_worth, icon, color, note, is_archived, sort_order, created_at, updated_at)
+           VALUES ('acc_bad_tpl', '坏模板', 'asset', 'cash', 'bogus', 0, 1, 'cash-outline', '#059669', '', 0, 40, ?, ?)`,
+          [now, now]
+        )
+      ).rejects.toThrow();
+      // 重建后 transactions 外键仍指向 accounts（历史交易完整保留）
+      const oldTxAfterV7 = await legacy.getFirst<{ id: string }>(
+        'SELECT id FROM transactions WHERE id = ?',
+        ['tx_old']
+      );
+      expect(oldTxAfterV7).toEqual({ id: 'tx_old' });
+    } finally {
+      conn.close();
+    }
+  });
+
+  it('v6 → v7 升级：loan 存量回填 debt 模板，investment 回填 investment，三开关层级归一', async () => {
+    const conn = createNodeTestDatabase(':memory:');
+    const legacy = conn.db;
+    try {
+      const now = new Date().toISOString();
+      // 直接以当前 Schema 建库后模拟 v6 存量：手工造 loan / investment / stored 前身账户
+      await initializeSchema(legacy);
+      await legacy.run(
+        `INSERT INTO accounts (id, name, kind, category, template_type, balance_cents, include_in_net_worth, include_in_total_assets, icon, color, note, is_archived, sort_order, created_at, updated_at)
+         VALUES ('acc_loan_old', '旧借款', 'liability', 'loan', 'funds', -100000, 1, 0, 'receipt-outline', '#C25A00', '', 0, 10, ?, ?)`,
+        [now, now]
+      );
+      // 回退到 v6 版本标记并还原旧 template_type 语义，重跑迁移验证幂等回填
+      await legacy.run('DELETE FROM schema_migrations WHERE version = 7');
+      await legacy.run('UPDATE accounts SET template_type = ? WHERE id = ?', ['funds', 'acc_loan_old']);
+      // v7 重建按 category 回填：loan → debt
+      await initializeSchema(legacy);
+      const loan = await legacy.getFirst<{ template_type: string; include_in_net_worth: number }>(
+        'SELECT template_type, include_in_net_worth FROM accounts WHERE id = ?',
+        ['acc_loan_old']
+      );
+      expect(loan).toEqual({ template_type: 'debt', include_in_net_worth: 0 });
+      const versionRow = await legacy.getFirst<{ version: number }>(
+        'SELECT MAX(version) AS version FROM schema_migrations'
+      );
+      expect(versionRow?.version).toBe(CURRENT_SCHEMA_VERSION);
     } finally {
       conn.close();
     }

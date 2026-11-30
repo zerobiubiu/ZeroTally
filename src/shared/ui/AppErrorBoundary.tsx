@@ -1,5 +1,6 @@
 import React from 'react';
 import { Clipboard, Pressable, StyleSheet, Text, View } from 'react-native';
+import { logError } from '../diagnostics/logger';
 
 interface AppErrorBoundaryProps {
   children: React.ReactNode;
@@ -32,6 +33,10 @@ export class AppErrorBoundary extends React.Component<
 
   componentDidCatch(error: Error, info: React.ErrorInfo): void {
     // 仅记录错误名与组件栈定位线索，避免泄露业务数据
+    logError('app', 'error_boundary_caught', error.message || '界面渲染异常', {
+      name: error.name,
+      componentStack: info.componentStack?.slice(0, 280) ?? '',
+    });
     console.error('[AppErrorBoundary]', error.name, error.message, info.componentStack);
   }
 

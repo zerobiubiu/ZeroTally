@@ -1,41 +1,179 @@
+import AntDesign from '@expo/vector-icons/AntDesign';
 import Feather from '@expo/vector-icons/Feather';
+import FontAwesome5 from '@expo/vector-icons/FontAwesome5';
+import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
+import Fontisto from '@expo/vector-icons/Fontisto';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+import MaterialIcons from '@expo/vector-icons/MaterialIcons';
 import React from 'react';
+import { StyleSheet, View } from 'react-native';
+import Svg, { Circle, Ellipse, Path, Polygon, Rect } from 'react-native-svg';
+import {
+  BRAND_ICON_PREFIX,
+  BRAND_LINE_ICON_PREFIX,
+  getBrandIconSpec,
+  getBrandVectorAsset,
+  isBrandIconName,
+  isBrandLineIconName,
+  type BrandIconRenderMode,
+} from './brand-icons';
+import type { SvgIconGraphic, SvgVectorElement } from './icongo-vectors';
 
 export type IoniconName = keyof typeof Ionicons.glyphMap;
 export type MciIconName = keyof typeof MaterialCommunityIcons.glyphMap;
 export type FeatherIconName = keyof typeof Feather.glyphMap;
+export type AntDesignIconName = keyof typeof AntDesign.glyphMap;
+export type MaterialIconName = keyof typeof MaterialIcons.glyphMap;
+export type FontistoIconName = keyof typeof Fontisto.glyphMap;
 
 export const MCI_ICON_PREFIX = 'mci:';
 export const FEATHER_ICON_PREFIX = 'feather:';
+export const ANT_ICON_PREFIX = 'ant:';
+export const FA5_ICON_PREFIX = 'fa5:';
+export const FA6_ICON_PREFIX = 'fa6:';
+export const MI_ICON_PREFIX = 'mi:';
+export const FI_ICON_PREFIX = 'fi:';
 
 interface AppIconProps {
   name: string;
   size?: number;
   color: string;
+  /** 仅用于选择器预览：显式覆盖全彩/线框展示模式 */
+  styleOverride?: BrandIconRenderMode;
 }
 
-/**
- * 校验图标标识是否在 Ionicons、MaterialCommunityIcons（`mci:`）或 Feather（`feather:`）图库中有效
- */
-export function isValidAppIconName(name: string): boolean {
-  const trimmed = name.trim();
-  if (!trimmed) {
+function hasFa5Glyph(raw: string): boolean {
+  const glyphMap = FontAwesome5.glyphMap as Record<string, number> | undefined;
+  return Boolean(glyphMap && raw in glyphMap);
+}
+
+function hasFa6Glyph(raw: string): boolean {
+  const glyphMap = FontAwesome6.glyphMap as Record<string, number> | undefined;
+  return Boolean(glyphMap && raw in glyphMap);
+}
+
+/** 粗略判断给定十六进制前景色偏亮还是偏暗，用于线框挖空文字（如银联反白字）自动取反高对比色 */
+function isLightHexColor(hex: string): boolean {
+  const clean = hex.trim().replace('#', '');
+  if (clean.length !== 3 && clean.length !== 6) {
     return false;
   }
-  if (trimmed.startsWith(MCI_ICON_PREFIX)) {
-    const raw = trimmed.slice(MCI_ICON_PREFIX.length);
-    return raw in MaterialCommunityIcons.glyphMap;
+  const full =
+    clean.length === 3
+      ? `${clean[0]}${clean[0]}${clean[1]}${clean[1]}${clean[2]}${clean[2]}`
+      : clean;
+  const r = Number.parseInt(full.slice(0, 2), 16);
+  const g = Number.parseInt(full.slice(2, 4), 16);
+  const b = Number.parseInt(full.slice(4, 6), 16);
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
+    return false;
   }
-  if (trimmed.startsWith(FEATHER_ICON_PREFIX)) {
-    const raw = trimmed.slice(FEATHER_ICON_PREFIX.length);
-    return raw in Feather.glyphMap;
-  }
-  return trimmed in Ionicons.glyphMap;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 170;
 }
 
-export function AppIcon({ name, size = 20, color }: AppIconProps): React.JSX.Element {
+function resolveNativeOutlineColor(
+  rawColor: string | undefined,
+  semanticColor: string
+): { color: string | undefined; opacity?: number } {
+  if (!rawColor || rawColor === 'none') {
+    return { color: rawColor };
+  }
+  const lower = rawColor.toLowerCase();
+  if (lower === 'currentcolor' || lower === '#393939' || lower === '#000' || lower === '#000000' || lower === '#979797') {
+    return { color: semanticColor };
+  }
+  if (lower === '#7e7e7e') {
+    return { color: semanticColor, opacity: 0.55 };
+  }
+  if (lower === '#fefefe' || lower === '#fff' || lower === '#ffffff') {
+    return { color: isLightHexColor(semanticColor) ? '#0F172A' : '#FFFFFF' };
+  }
+  return { color: semanticColor };
+}
+
+function renderSvgElement(
+  el: SvgVectorElement,
+  key: number,
+  mode: BrandIconRenderMode,
+  graphic: SvgIconGraphic,
+  semanticColor: string
+): React.JSX.Element | null {
+  let fill: string | undefined = el.fill;
+  let fillOpacity: number | undefined;
+  let stroke: string | undefined = el.stroke;
+  let strokeWidth: number | undefined = el.strokeWidth;
+  let strokeLinecap = el.strokeLinecap;
+  let strokeLinejoin = el.strokeLinejoin;
+
+  if (mode === 'outline') {
+    if (graphic.outlineStrategy === 'stroke-contour') {
+      fill = 'none';
+      stroke = semanticColor;
+      strokeWidth = graphic.outlineStrokeWidth ?? 1.25;
+      strokeLinecap = 'round';
+      strokeLinejoin = 'round';
+    } else {
+      const mappedFill = resolveNativeOutlineColor(el.fill, semanticColor);
+      const mappedStroke = resolveNativeOutlineColor(el.stroke, semanticColor);
+      fill = mappedFill.color;
+      fillOpacity = mappedFill.opacity;
+      stroke = mappedStroke.color;
+    }
+  }
+
+  const commonProps = {
+    fill: fill ?? 'none',
+    fillOpacity,
+    fillRule: el.fillRule,
+    stroke,
+    strokeWidth,
+    strokeLinecap,
+    strokeLinejoin,
+  };
+
+  if (el.tag === 'path' && el.d) {
+    return <Path key={key} d={el.d} {...commonProps} />;
+  }
+  if (el.tag === 'circle' && el.cx !== undefined && el.cy !== undefined && el.r !== undefined) {
+    return <Circle key={key} cx={el.cx} cy={el.cy} r={el.r} {...commonProps} />;
+  }
+  if (
+    el.tag === 'rect' &&
+    el.x !== undefined &&
+    el.y !== undefined &&
+    el.width !== undefined &&
+    el.height !== undefined
+  ) {
+    return (
+      <Rect
+        key={key}
+        x={el.x}
+        y={el.y}
+        width={el.width}
+        height={el.height}
+        rx={el.rx}
+        ry={el.ry}
+        {...commonProps}
+      />
+    );
+  }
+  if (
+    el.tag === 'ellipse' &&
+    el.cx !== undefined &&
+    el.cy !== undefined &&
+    el.rx !== undefined &&
+    el.ry !== undefined
+  ) {
+    return <Ellipse key={key} cx={el.cx} cy={el.cy} rx={el.rx} ry={el.ry} {...commonProps} />;
+  }
+  if (el.tag === 'polygon' && el.points) {
+    return <Polygon key={key} points={el.points} {...commonProps} />;
+  }
+  return null;
+}
+
+function renderVectorIcon(name: string, size: number, color: string): React.JSX.Element {
   if (name.startsWith(MCI_ICON_PREFIX)) {
     const raw = name.slice(MCI_ICON_PREFIX.length);
     if (raw in MaterialCommunityIcons.glyphMap) {
@@ -48,8 +186,147 @@ export function AppIcon({ name, size = 20, color }: AppIconProps): React.JSX.Ele
       return <Feather name={raw as FeatherIconName} size={size} color={color} />;
     }
   }
+  if (name.startsWith(ANT_ICON_PREFIX)) {
+    const raw = name.slice(ANT_ICON_PREFIX.length);
+    if (raw in AntDesign.glyphMap) {
+      return <AntDesign name={raw as AntDesignIconName} size={size} color={color} />;
+    }
+  }
+  if (name.startsWith(FA5_ICON_PREFIX)) {
+    const raw = name.slice(FA5_ICON_PREFIX.length);
+    if (hasFa5Glyph(raw)) {
+      return <FontAwesome5 name={raw} size={Math.round(size * 0.92)} color={color} />;
+    }
+  }
+  if (name.startsWith(FA6_ICON_PREFIX)) {
+    const raw = name.slice(FA6_ICON_PREFIX.length);
+    if (hasFa6Glyph(raw)) {
+      return <FontAwesome6 name={raw} size={Math.round(size * 0.92)} color={color} />;
+    }
+  }
+  if (name.startsWith(MI_ICON_PREFIX)) {
+    const raw = name.slice(MI_ICON_PREFIX.length);
+    if (raw in MaterialIcons.glyphMap) {
+      return <MaterialIcons name={raw as MaterialIconName} size={size} color={color} />;
+    }
+  }
+  if (name.startsWith(FI_ICON_PREFIX)) {
+    const raw = name.slice(FI_ICON_PREFIX.length);
+    if (raw in Fontisto.glyphMap) {
+      return <Fontisto name={raw as FontistoIconName} size={Math.round(size * 0.9)} color={color} />;
+    }
+  }
 
   const ionName: IoniconName =
     name in Ionicons.glyphMap ? (name as IoniconName) : 'ellipse-outline';
   return <Ionicons name={ionName} size={size} color={color} />;
 }
+
+/**
+ * 校验图标标识是否在已支持的 8 大内置矢量图库或双模式矢量品牌库（`brand:` / `brand-line:`）中有效。
+ */
+export function isValidAppIconName(name: string): boolean {
+  const trimmed = name.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed.startsWith(BRAND_ICON_PREFIX) || trimmed.startsWith(BRAND_LINE_ICON_PREFIX)) {
+    return Boolean(getBrandIconSpec(trimmed) && getBrandVectorAsset(trimmed));
+  }
+  if (trimmed.startsWith(MCI_ICON_PREFIX)) {
+    return trimmed.slice(MCI_ICON_PREFIX.length) in MaterialCommunityIcons.glyphMap;
+  }
+  if (trimmed.startsWith(FEATHER_ICON_PREFIX)) {
+    return trimmed.slice(FEATHER_ICON_PREFIX.length) in Feather.glyphMap;
+  }
+  if (trimmed.startsWith(ANT_ICON_PREFIX)) {
+    return trimmed.slice(ANT_ICON_PREFIX.length) in AntDesign.glyphMap;
+  }
+  if (trimmed.startsWith(FA5_ICON_PREFIX)) {
+    return hasFa5Glyph(trimmed.slice(FA5_ICON_PREFIX.length));
+  }
+  if (trimmed.startsWith(FA6_ICON_PREFIX)) {
+    return hasFa6Glyph(trimmed.slice(FA6_ICON_PREFIX.length));
+  }
+  if (trimmed.startsWith(MI_ICON_PREFIX)) {
+    return trimmed.slice(MI_ICON_PREFIX.length) in MaterialIcons.glyphMap;
+  }
+  if (trimmed.startsWith(FI_ICON_PREFIX)) {
+    return trimmed.slice(FI_ICON_PREFIX.length) in Fontisto.glyphMap;
+  }
+  return trimmed in Ionicons.glyphMap;
+}
+
+export function AppIcon({
+  name,
+  size = 20,
+  color,
+  styleOverride,
+}: AppIconProps): React.JSX.Element {
+  if (isBrandIconName(name)) {
+    const asset = getBrandVectorAsset(name);
+    if (asset) {
+      const resolvedMode: BrandIconRenderMode =
+        styleOverride ?? (isBrandLineIconName(name) ? 'outline' : 'color');
+
+      if (resolvedMode === 'outline') {
+        const graphic = asset.outline ?? asset.color;
+        const viewBox =
+          graphic.outlineStrategy === 'stroke-contour'
+            ? (graphic.outlineViewBox ?? graphic.viewBox)
+            : graphic.viewBox;
+        const svgSize = Math.max(14, Math.round(size * 1.06));
+        return (
+          <View style={[styles.outlineWrap, { width: svgSize, height: svgSize }]}>
+            <Svg width={svgSize} height={svgSize} viewBox={viewBox}>
+              {graphic.elements.map((el, idx) =>
+                renderSvgElement(el, idx, 'outline', graphic, color)
+              )}
+            </Svg>
+          </View>
+        );
+      }
+
+      // 全彩官方矢量徽标模式：图标自带圆角底板即本体，满幅撑满展示位（size），外层不再内缩套壳
+      const boxSize = size;
+      const boxRadius = Math.round(boxSize * 0.28);
+      const graphic = asset.color;
+
+      return (
+        <View
+          style={[
+            styles.colorPlate,
+            {
+              width: boxSize,
+              height: boxSize,
+              borderRadius: boxRadius,
+              backgroundColor: asset.colorPlateBg,
+              borderWidth: asset.colorPlateBorder ? StyleSheet.hairlineWidth : 0,
+              borderColor: asset.colorPlateBorder ? 'rgba(15, 23, 42, 0.10)' : 'transparent',
+            },
+          ]}
+        >
+          <Svg width={boxSize} height={boxSize} viewBox={graphic.viewBox}>
+            {graphic.elements.map((el, idx) =>
+              renderSvgElement(el, idx, 'color', graphic, color)
+            )}
+          </Svg>
+        </View>
+      );
+    }
+  }
+
+  return renderVectorIcon(name, size, color);
+}
+
+const styles = StyleSheet.create({
+  colorPlate: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  outlineWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+});

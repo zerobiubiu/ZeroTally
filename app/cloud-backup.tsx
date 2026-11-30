@@ -244,7 +244,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
         setActiveModal({
           kind: 'notice',
           title: `${providerDisplayName(provider)} 备份成功`,
-          message: `已上传 ${result.filename ?? ''}（共 ${result.transactionCount ?? 0} 笔账目${pruneSuffix}）。`,
+          message: `已上传 ${result.filename ?? ''}（共 ${result.transactionCount ?? 0} 笔账目${pruneSuffix}）。含账户模板与账期等新字段，旧版本导入仅恢复核心账本。`,
           tone: 'primary',
           icon: 'checkmark-circle-outline',
         });
@@ -306,7 +306,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
       setActiveModal({
         kind: 'notice',
         title: '云端快照已恢复',
-        message: `已恢复 ${summary.transactionCount} 笔账目、${summary.accountCount} 个账户、${summary.categoryCount} 个分类与外观配置。`,
+        message: `已恢复 ${summary.transactionCount} 笔账目、${summary.accountCount} 个账户、${summary.categoryCount} 个分类与全部应用设置。`,
         tone: 'primary',
         icon: 'checkmark-circle-outline',
       });
@@ -380,11 +380,13 @@ export default function CloudBackupScreen(): React.JSX.Element {
   const handleToggleAutoBackup = async (enabled: boolean) => {
     hapticLight();
     await updateCloudBackupPolicy(db, { autoBackupEnabled: enabled });
+    notifyChange();
     await reloadOverview();
   };
 
   const handleChangeRetention = async (maxSnapshots: CloudRetentionLimit) => {
     await updateCloudBackupPolicy(db, { maxSnapshots });
+    notifyChange();
     await reloadOverview();
   };
 
@@ -394,6 +396,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
       db,
       provider === 'webdav' ? { webdavEnabled: enabled } : { googleDriveEnabled: enabled }
     );
+    notifyChange();
     await reloadOverview();
   };
 
@@ -825,7 +828,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
                     marginTop: 2,
                   }}
                 >
-                  记账或改账后自动静默防抖上传，不打断操作
+                  记账或改账后自动静默防抖上传，始终覆盖同一份自动备份文件，不占用历史快照名额
                 </Text>
               </View>
               <Switch
@@ -937,7 +940,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
         title="确认用云端快照覆盖恢复？"
         message={
           activeModal.kind === 'confirm-restore'
-            ? `已从 ${providerDisplayName(activeModal.provider)} 下载并校验「${activeModal.snapshot.filename}」，确认后将完整替换当前账本与外观配置。`
+            ? `已从 ${providerDisplayName(activeModal.provider)} 下载并校验「${activeModal.snapshot.filename}」，确认后将完整替换当前账本与全部应用设置。`
             : ''
         }
         icon="cloud-download-outline"

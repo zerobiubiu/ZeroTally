@@ -18,7 +18,10 @@ export async function saveBudgetConfig(
   db: SqlExecutor,
   config: BudgetConfig
 ): Promise<void> {
-  await setAppSetting(db, BUDGET_CONFIG_SETTING_KEY, JSON.stringify(config));
+  await setAppSetting(db, BUDGET_CONFIG_SETTING_KEY, JSON.stringify(config), undefined, {
+    module: 'budgets',
+    event: 'budget_config_updated',
+  });
 }
 
 /**

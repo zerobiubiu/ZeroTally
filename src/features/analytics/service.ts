@@ -1,16 +1,19 @@
 import type { SqlExecutor } from '../../db/types';
+import { findAllAccounts, findAccountById } from '../accounts/repository';
 import {
   getMonthDateRange,
   getTodayIsoDate,
   getYearDateRange,
   shiftMonthKey,
 } from '../../shared/date/date';
+import type { Account } from '../accounts/types';
 import {
   findAllTransactionsForExport,
   findTransactionsByDateRange,
   summarizeTransactionsByDateRange,
 } from '../transactions/repository';
 import { computeMonthlySummary } from '../transactions/rules';
+import type { TransactionListItem } from '../transactions/types';
 import {
   buildAccountBreakdown,
   buildAllYearsTrend,
@@ -25,6 +28,15 @@ import {
   computeSavingsRatePercent,
   computeYearDailyAvgExpenseCents,
 } from './rules';
+import {
+  buildAccountDashboardReport,
+  type AccountDashboardReport,
+} from './account-dashboard-rules';
+import {
+  computeAssetTrendSeries,
+  type AssetTrendRange,
+  type AssetTrendSeries,
+} from './asset-trend-rules';
 import type {
   AnalyticsScope,
   MonthlyAnalyticsReport,
@@ -198,4 +210,107 @@ export async function getScopedAnalytics(
     trendGranularity: 'year',
     trendPoints: buildAllYearsTrend(allItems, todayIso),
   };
+}
+
+/**
+ * 资产变化趋势报告：以当前账户余额为锚点，用全量流水按月逆推回放，
+ * 得到近 6 月 / 近 12 月 / 全部历史的月末净资产 / 总资产 / 总负债序列。
+ * 只读编排：accounts 与 transactions 均为只读查询，无任何写入。
+ */
+export async function getAssetTrendReport(
+  db: SqlExecutor,
+  range: AssetTrendRange,
+  todayIso: string = getTodayIsoDate()
+): Promise<AssetTrendSeries> {
+  const [accounts, transactions] = await Promise.all([
+    findAllAccounts(db, true),
+    findAllTransactionsForExport(db),
+  ]);
+  return computeAssetTrendSeries({
+    accounts,
+    transactions,
+    currentMonthKey: todayIso.slice(0, 7),
+    range,
+  });
+}
+
+/** 单账户看板完整数据（账户身份 + 只读流水聚合报告） */
+export interface AccountDashboardData {
+  account: Account;
+  report: AccountDashboardReport;
+}
+
+/** 看板专用流水行（聚合仅需分类归属字段，账户名等展示字段以空值补齐视图形状） */
+interface AccountDashboardRow {
+  id: string;
+  type: TransactionListItem['type'];
+  amount_cents: number;
+  category_id: string | null;
+  account_id: string;
+  to_account_id: string | null;
+  refund_of_id: string | null;
+  occurred_on: string;
+  note: string;
+  created_at: string;
+  updated_at: string;
+  category_name: string | null;
+  category_icon: string | null;
+  category_color: string | null;
+  category_parent_id: string | null;
+  category_parent_name: string | null;
+  category_parent_icon: string | null;
+  category_parent_color: string | null;
+}
+
+/**
+ * 单账户统计看板报告：账户身份 + 该账户全部关联流水（两端任一命中）的只读聚合。
+ * 单次参数化 SELECT 覆盖累计收支、近 30 天 / 近 12 月趋势与支出分类构成；
+ * 口径见 account-dashboard-rules（转账 / 还款按账户视角方向计入，平账无流水不参与）。
+ */
+export async function getAccountDashboardReport(
+  db: SqlExecutor,
+  accountId: string,
+  todayIso: string = getTodayIsoDate()
+): Promise<AccountDashboardData | null> {
+  const account = await findAccountById(db, accountId);
+  if (!account) {
+    return null;
+  }
+  const rows = await db.getAll<AccountDashboardRow>(
+    `SELECT
+       t.id, t.type, t.amount_cents, t.category_id, t.account_id, t.to_account_id,
+       t.refund_of_id, t.occurred_on, t.note, t.created_at, t.updated_at,
+       c.name AS category_name, c.icon AS category_icon, c.color AS category_color,
+       p.id AS category_parent_id, p.name AS category_parent_name,
+       p.icon AS category_parent_icon, p.color AS category_parent_color
+     FROM transactions t
+     LEFT JOIN categories c ON c.id = t.category_id
+     LEFT JOIN categories p ON p.id = c.parent_id
+     WHERE t.account_id = ? OR t.to_account_id = ?`,
+    [accountId, accountId]
+  );
+  const items: TransactionListItem[] = rows.map((row) => ({
+    id: row.id,
+    type: row.type,
+    amountCents: row.amount_cents,
+    categoryId: row.category_id,
+    accountId: row.account_id,
+    toAccountId: row.to_account_id,
+    refundOfId: row.refund_of_id,
+    occurredOn: row.occurred_on,
+    note: row.note,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    categoryName: row.category_name,
+    categoryIcon: row.category_icon,
+    categoryColor: row.category_color,
+    categoryParentId: row.category_parent_id,
+    categoryParentName: row.category_parent_name,
+    categoryParentIcon: row.category_parent_icon,
+    categoryParentColor: row.category_parent_color,
+    accountName: '',
+    toAccountName: null,
+    refundedCents: 0,
+  }));
+  return { account, report: buildAccountDashboardReport(items, accountId, todayIso) };
 }

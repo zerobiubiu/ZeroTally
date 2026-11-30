@@ -14,9 +14,9 @@ describe('onboarding 首次引导与手势技巧纯规则', () => {
     expect(shouldShowFirstLaunchGuide('1')).toBe(false);
   });
 
-  it('首次引导精选 4 项核心手势，分组目录覆盖完整技巧清单', () => {
+  it('首次引导精选 5 项核心手势，分组目录覆盖完整技巧清单', () => {
     const highlights = getFirstLaunchHighlightTips();
-    expect(highlights).toHaveLength(4);
+    expect(highlights).toHaveLength(5);
 
     const groups = getGroupedGestureTips();
     expect(groups).toHaveLength(3);

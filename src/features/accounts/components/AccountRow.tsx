@@ -2,13 +2,19 @@
  * 约束简报（Workflow B）：
  * - 信息层级：主（账户名 + 右对齐余额 16px/600）、次（账户类型 + 余额状态标签 12px/textMuted）
  * - 负债账户以「待还欠款」+ 正数金额展示，避免负号误解
+ * - 全彩品牌图标满幅去壳（40px 无底章）；线框与普通图标保留浅色底章
+ * - 长按拖拽排序：dragEnabled 时挂载 260ms 长按 Pan 手势，浮起 / 让位动画由上层驱动
  */
-import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import { hapticMedium } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { isBrandIconName, isBrandLineIconName } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
 import { useSecurity } from '../../security/security-context';
+import { ACCOUNT_DRAG_ACTIVATE_AFTER_MS } from '../drag-sort-rules';
 import { describeAccountBalance, getAccountCategoryMeta } from '../rules';
 import type { Account } from '../types';
 
@@ -16,12 +22,36 @@ interface AccountRowProps {
   account: Account;
   onPress: (account: Account) => void;
   showDivider?: boolean;
+  /** 组内序号（拖拽定位用） */
+  index?: number;
+  /** 本组可拖拽账户总数（>1 才允许拖拽） */
+  activeSiblingCount?: number;
+  /** 是否允许长按拖拽（资产页分组内开启；归档页不传） */
+  dragEnabled?: boolean;
+  /** 当前正被拖拽的是本行 */
+  isDraggingThis?: boolean;
+  /** 拖拽行的共享纵向位移动画值（由页面统一驱动） */
+  activeDragTranslateY?: Animated.Value;
+  /** 非拖拽行的让位位移目标值 */
+  shiftOffsetY?: number;
+  onDragStart?: (accountId: string, fromIndex: number, absoluteY: number) => void;
+  onDragMove?: (translationY: number, absoluteY: number) => void;
+  onDragEnd?: () => void;
 }
 
 export function AccountRow({
   account,
   onPress,
   showDivider = false,
+  index = 0,
+  activeSiblingCount = 1,
+  dragEnabled = false,
+  isDraggingThis = false,
+  activeDragTranslateY,
+  shiftOffsetY = 0,
+  onDragStart,
+  onDragMove,
+  onDragEnd,
 }: AccountRowProps): React.JSX.Element {
   const { theme } = useTheme();
   const { amountsHidden } = useSecurity();
@@ -29,12 +59,12 @@ export function AccountRow({
   const balanceInfo = describeAccountBalance(account);
 
   const metaParts = [categoryMeta.label];
-  if (!account.includeInTotalAssets && !account.includeInNetWorth) {
+  // 净资产 ⊆ 总资产不变式的读侧防御：不计入总资产时一律显示「不计入统计」，
+  // 不出现「计入净资产但不计入总资产」的非法态文案
+  if (!account.includeInTotalAssets) {
     metaParts.push('不计入统计');
   } else if (!account.includeInNetWorth) {
     metaParts.push('不计入净资产');
-  } else if (!account.includeInTotalAssets) {
-    metaParts.push('不计入总资产');
   }
   if (!account.isSelectable && !account.isArchived) {
     metaParts.push('不可选');
@@ -43,6 +73,7 @@ export function AccountRow({
     metaParts.push('已归档');
   }
 
+  const isFullColorBrand = isBrandIconName(account.icon) && !isBrandLineIconName(account.icon);
   const iconBg =
     account.kind === 'liability' ? theme.colors.warningSubtle : theme.colors.actionSubtle;
   const iconColor =
@@ -50,7 +81,75 @@ export function AccountRow({
       ? theme.colors.warningTextOnSubtle
       : theme.colors.actionTextOnSubtle;
 
-  return (
+  const canDragSort = dragEnabled && activeSiblingCount > 1 && !account.isArchived;
+  const [shiftY] = useState(() => new Animated.Value(0));
+  const [dragScale] = useState(() => new Animated.Value(1));
+  const draggingLocalRef = useRef(false);
+  const indexRef = useRef(index);
+
+  useEffect(() => {
+    indexRef.current = index;
+  }, [index]);
+
+  useEffect(() => {
+    if (!isDraggingThis) {
+      Animated.spring(dragScale, {
+        toValue: 1,
+        useNativeDriver: true,
+        stiffness: 320,
+        damping: 26,
+      }).start();
+    }
+  }, [dragScale, isDraggingThis]);
+
+  useEffect(() => {
+    Animated.spring(shiftY, {
+      toValue: shiftOffsetY,
+      useNativeDriver: true,
+      stiffness: 360,
+      damping: 32,
+      mass: 0.8,
+    }).start();
+  }, [shiftOffsetY, shiftY]);
+
+  const dragPan = usePanGesture({
+    enabled: canDragSort,
+    disableReanimated: true,
+    runOnJS: true,
+    activateAfterLongPress: ACCOUNT_DRAG_ACTIVATE_AFTER_MS,
+    onActivate: (event) => {
+      draggingLocalRef.current = true;
+      hapticMedium();
+      Animated.spring(dragScale, {
+        toValue: 1.02,
+        useNativeDriver: true,
+        stiffness: 320,
+        damping: 26,
+      }).start();
+      onDragStart?.(account.id, indexRef.current, event.absoluteY);
+    },
+    onUpdate: (event) => {
+      if (!draggingLocalRef.current) {
+        return;
+      }
+      onDragMove?.(event.translationY, event.absoluteY);
+    },
+    onDeactivate: () => {
+      if (!draggingLocalRef.current) {
+        return;
+      }
+      draggingLocalRef.current = false;
+      onDragEnd?.();
+    },
+    onFinalize: () => {
+      if (draggingLocalRef.current) {
+        draggingLocalRef.current = false;
+        onDragEnd?.();
+      }
+    },
+  });
+
+  const rowContent = (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${account.name}，${balanceInfo.caption} ${balanceInfo.amountText}`}
@@ -70,13 +169,15 @@ export function AccountRow({
       <View
         style={[
           styles.iconBadge,
-          {
-            backgroundColor: iconBg,
-            borderRadius: theme.radius.md,
-          },
+          isFullColorBrand
+            ? null
+            : {
+                backgroundColor: iconBg,
+                borderRadius: theme.radius.md,
+              },
         ]}
       >
-        <AppIcon name={account.icon} size={20} color={iconColor} />
+        <AppIcon name={account.icon} size={isFullColorBrand ? 40 : 20} color={iconColor} />
       </View>
 
       <View style={styles.content}>
@@ -128,11 +229,39 @@ export function AccountRow({
       </View>
     </Pressable>
   );
+
+  if (!dragEnabled) {
+    return rowContent;
+  }
+
+  return (
+    <GestureDetector gesture={dragPan}>
+      <Animated.View
+        style={[
+          isDraggingThis && theme.elevation.floating,
+          {
+            backgroundColor: isDraggingThis ? theme.colors.surfaceRaised : 'transparent',
+            borderRadius: isDraggingThis ? theme.radius.md : 0,
+            borderColor: isDraggingThis ? theme.colors.action : 'transparent',
+            borderWidth: isDraggingThis ? 1 : 0,
+            zIndex: isDraggingThis ? 30 : 1,
+            transform: [
+              { translateY: isDraggingThis && activeDragTranslateY ? activeDragTranslateY : shiftY },
+              { scale: dragScale },
+            ],
+          },
+        ]}
+      >
+        {rowContent}
+      </Animated.View>
+    </GestureDetector>
+  );
 }
 
 const styles = StyleSheet.create({
   row: {
-    minHeight: 64,
+    // 固定行高与 ACCOUNT_ROW_HEIGHT 严格一致，保证拖拽步距计算不漂移
+    height: 72,
     flexDirection: 'row',
     alignItems: 'center',
   },

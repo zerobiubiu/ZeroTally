@@ -3,6 +3,10 @@ import { createNodeTestDatabase } from '../../db/node-test-client';
 import { initializeSchema } from '../../db/schema';
 import { DEFAULT_WALLET_ACCOUNT_ID, resetDatabase, seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
+import {
+  __resetDiagnosticsForTests,
+  getDiagnosticEntries,
+} from '../../shared/diagnostics/logger';
 import { findAllTransactions } from '../transactions/repository';
 import { createTransaction } from '../transactions/service';
 import { createMemoryCredentialStore } from './credentials';
@@ -477,7 +481,8 @@ describe('cloud-backup service (WebDAV & Google Drive)', () => {
       { credentials, fetchFn: server.fetchFn }
     );
 
-    // 未开启自动备份时不触发
+    // 关闭自动备份时不触发（新装默认开启）
+    await updateCloudBackupPolicy(db, { autoBackupEnabled: false });
     const idleRuns = await runAutoCloudBackupIfNeeded(db, {
       credentials,
       fetchFn: server.fetchFn,
@@ -521,5 +526,66 @@ describe('cloud-backup service (WebDAV & Google Drive)', () => {
     });
     expect(overview.config.webdav.lastStatus).toBe('error');
     expect(overview.config.webdav.lastError).toContain('401');
+  });
+
+  it('云备份成功/失败各聚合一条日志：含通道前后状态与步骤链，失败为 warn 降级事件', async () => {
+    const server = createMockWebDavServer();
+    const credentials = createMemoryCredentialStore();
+    await saveWebDavSettings(
+      db,
+      {
+        serverUrl: 'https://dav.jianguoyun.com/dav',
+        username: 'demo@example.com',
+        password: 'app-secret-123',
+        remoteDirectory: '/ZeroTally',
+        allowInsecureHttp: false,
+      },
+      { credentials, fetchFn: server.fetchFn }
+    );
+
+    __resetDiagnosticsForTests();
+    const ok = await backupToCloudProvider(db, 'webdav', {
+      credentials,
+      fetchFn: server.fetchFn,
+      now: () => new Date('2026-11-27T09:15:30.000Z'),
+    });
+    expect(ok.ok).toBe(true);
+    const successEntries = getDiagnosticEntries().filter(
+      (e) => e.event === 'backup_manual_success'
+    );
+    expect(successEntries).toHaveLength(1);
+    expect(successEntries[0]!.level).toBe('info');
+    expect(successEntries[0]!.data?.provider).toBe('webdav');
+    expect(successEntries[0]!.data?.before).toMatchObject({
+      lastBackupAt: null,
+      lastStatus: 'idle',
+    });
+    expect(successEntries[0]!.data?.after).toMatchObject({
+      lastBackupAt: '2026-11-27T09:15:30.000Z',
+      lastStatus: 'success',
+    });
+    expect(
+      (successEntries[0]!.data?.steps as { step: string }[]).map((s) => s.step)
+    ).toEqual(['生成账本快照', '上传快照', '裁剪历史快照', '落库备份状态']);
+    // 状态落库走静默写入，不重复发配置事件；导出产物事件由 export 模块单独记录
+    expect(
+      getDiagnosticEntries().filter((e) => e.event === 'cloud_backup_config_updated')
+    ).toHaveLength(0);
+
+    __resetDiagnosticsForTests();
+    const failingFetch: typeof fetch = async () => new Response('Unauthorized', { status: 401 });
+    const failed = await backupToCloudProvider(db, 'webdav', {
+      credentials,
+      fetchFn: failingFetch,
+      now: () => new Date('2026-11-27T10:00:00.000Z'),
+    });
+    expect(failed.ok).toBe(false);
+    const failedEntries = getDiagnosticEntries().filter((e) => e.event === 'backup_failed');
+    expect(failedEntries).toHaveLength(1);
+    expect(failedEntries[0]!.level).toBe('warn');
+    expect(failedEntries[0]!.data?.after).toMatchObject({ lastStatus: 'error' });
+    const failedSteps = failedEntries[0]!.data?.steps as { step: string; ok: boolean }[];
+    expect(failedSteps.at(-1)).toMatchObject({ step: '备份失败', ok: false });
+    __resetDiagnosticsForTests();
   });
 });

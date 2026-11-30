@@ -218,6 +218,10 @@ export function getWebDavDirectorySegments(normalizedDir: string): string[] {
  * 校验云端快照文件名（严格单级安全文件名，匹配 ZeroTally-*.json）。
  */
 const CLOUD_SNAPSHOT_FILENAME_RE = /^ZeroTally-[A-Za-z0-9._-]{4,80}\.json$/;
+const MANUAL_SNAPSHOT_FILENAME_RE = /^ZeroTally-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}Z\.json$/;
+
+/** 自动云备份固定使用的单文件滚动文件名（每次覆盖，不产生历史快照） */
+export const AUTO_CLOUD_SNAPSHOT_FILENAME = 'ZeroTally-auto.json';
 
 export function isCloudSnapshotFilename(filename: string): boolean {
   if (
@@ -228,6 +232,16 @@ export function isCloudSnapshotFilename(filename: string): boolean {
     return false;
   }
   return CLOUD_SNAPSHOT_FILENAME_RE.test(filename);
+}
+
+/** 是否为自动备份固定文件（区别于带 UTC 时间戳的手动快照） */
+export function isAutoCloudSnapshotFilename(filename: string): boolean {
+  return filename === AUTO_CLOUD_SNAPSHOT_FILENAME;
+}
+
+/** 是否为手动备份生成的时间戳快照（参与保留份数裁剪） */
+export function isManualCloudSnapshotFilename(filename: string): boolean {
+  return MANUAL_SNAPSHOT_FILENAME_RE.test(filename);
 }
 
 /**
@@ -499,10 +513,11 @@ export function selectSnapshotsToPrune(
   items: readonly CloudSnapshotItem[],
   maxSnapshots: CloudRetentionLimit
 ): CloudSnapshotItem[] {
-  if (maxSnapshots <= 0 || items.length <= maxSnapshots) {
+  const manualSnapshots = items.filter((item) => isManualCloudSnapshotFilename(item.filename));
+  if (maxSnapshots <= 0 || manualSnapshots.length <= maxSnapshots) {
     return [];
   }
-  const sorted = sortCloudSnapshotsDesc(items);
+  const sorted = sortCloudSnapshotsDesc(manualSnapshots);
   return sorted.slice(maxSnapshots);
 }
 

@@ -5,10 +5,12 @@
  */
 import Constants from 'expo-constants';
 import { Stack, useRouter } from 'expo-router';
-import React from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { hapticLight } from '../src/shared/haptics/haptics';
+import { useDatabase } from '../src/db/database-context';
+import { getDiagnosticConfig, setDiagnosticConfig } from '../src/features/settings/repository';
+import { hapticLight, hapticSuccess } from '../src/shared/haptics/haptics';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { InsetDivider } from '../src/shared/ui/InsetDivider';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
@@ -17,12 +19,47 @@ import { SurfaceCard } from '../src/shared/ui/SurfaceCard';
 import { useTheme } from '../src/theme/theme-context';
 
 const REPO_URL = 'https://github.com/zerobiubiu/ZeroTally';
+const DIAGNOSTICS_UNLOCK_TAPS = 5;
+const DIAGNOSTICS_TAP_WINDOW_MS = 2500;
 
 export default function AboutScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const appVersion = Constants.expoConfig?.version ?? '2.0.0';
+  const { db, notifyChange } = useDatabase();
+  const appVersion = Constants.expoConfig?.version ?? '2.2.0';
+  const tapCountRef = useRef(0);
+  const lastTapMsRef = useRef(0);
+  const [tapHint, setTapHint] = useState<string | null>(null);
+
+  const handlePressVersion = () => {
+    const now = Date.now();
+    if (now - lastTapMsRef.current > DIAGNOSTICS_TAP_WINDOW_MS) {
+      tapCountRef.current = 0;
+    }
+    lastTapMsRef.current = now;
+    tapCountRef.current += 1;
+
+    if (tapCountRef.current >= DIAGNOSTICS_UNLOCK_TAPS) {
+      tapCountRef.current = 0;
+      setTapHint(null);
+      hapticSuccess();
+      void (async () => {
+        const cfg = await getDiagnosticConfig(db);
+        if (!cfg.unlocked) {
+          await setDiagnosticConfig(db, { ...cfg, unlocked: true });
+          notifyChange();
+        }
+        router.push('/diagnostics');
+      })();
+      return;
+    }
+
+    if (tapCountRef.current >= 3) {
+      hapticLight();
+      setTapHint(`再点击 ${DIAGNOSTICS_UNLOCK_TAPS - tapCountRef.current} 次打开诊断日志`);
+    }
+  };
 
   const highlights: readonly { icon: string; title: string; subtitle: string }[] = [
     {
@@ -87,15 +124,30 @@ export default function AboutScreen(): React.JSX.Element {
           >
             ZeroTally
           </Text>
-          <Text
-            style={{
-              color: theme.colors.heroSubtext,
-              fontSize: theme.fontSize.sm,
-              marginTop: theme.spacing.xs,
-            }}
-          >
-            版本 v{appVersion} · 本地离线个人记账与资产管理
-          </Text>
+          <Pressable onPress={handlePressVersion} hitSlop={10}>
+            <Text
+              style={{
+                color: theme.colors.heroSubtext,
+                fontSize: theme.fontSize.sm,
+                marginTop: theme.spacing.xs,
+                textAlign: 'center',
+              }}
+            >
+              版本 v{appVersion} · 本地离线个人记账与资产管理
+            </Text>
+          </Pressable>
+          {tapHint ? (
+            <Text
+              style={{
+                color: theme.colors.heroSubtext,
+                fontSize: theme.fontSize.xs,
+                marginTop: 4,
+                opacity: 0.85,
+              }}
+            >
+              {tapHint}
+            </Text>
+          ) : null}
         </View>
 
         <SurfaceCard>

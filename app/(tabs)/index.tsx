@@ -1,12 +1,12 @@
 /**
  * 约束简报（Workflow B / C）：
  * - 容器归属：顶部安全区与全局共享顶栏由 app/(tabs)/_layout.tsx 统一固定承接，本页专注深玉青总览卡与按日分组账单流水滚动区
- * - 信息层级：主（按月/按年/全部总览卡，按月/按年点击标题弹出周期选择器，点击数据区直达账务分析）、次（按日分组账单明细）、弱（日小计与笔数）
+ * - 信息层级：主（按月/按年/全部总览卡，按月/按年点击标题弹出周期选择器，点击数据区直达账务分析）、次（按日分组账单明细）、弱（日小计与笔数）；日小计支持点按在「收支 / 结余」间来回切换（逐日独立、仅内存态，默认收支模式）
  * - 懒加载分页：总览数据由 SQLite 实时聚合，明细列表按 40 条/页增量读取，滑动抵达内容高度 90% 时自动向下拉取下一页，兼顾超长账本性能与跟手横滑体验
  */
 import { useIsFocused, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../src/db/database-context';
@@ -30,6 +30,7 @@ import type {
   MonthlySummary,
   TransactionListItem,
 } from '../../src/features/transactions/types';
+import { hapticLight } from '../../src/shared/haptics/haptics';
 import {
   formatDaySectionTitle,
   formatMonthTitle,
@@ -37,7 +38,7 @@ import {
   getCurrentYear,
   shiftMonthKey,
 } from '../../src/shared/date/date';
-import { formatCentsToYuan } from '../../src/shared/money/money';
+import { formatCentsPlain, formatCentsToYuan } from '../../src/shared/money/money';
 import { EmptyState } from '../../src/shared/ui/EmptyState';
 import { useTheme } from '../../src/theme/theme-context';
 
@@ -83,6 +84,21 @@ export default function LedgerScreen(): React.JSX.Element {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+
+  // 日头「收支 / 结余」点按切换：仅内存态，逐日独立，默认收支模式，不持久化
+  const [balanceDays, setBalanceDays] = useState<ReadonlySet<string>>(() => new Set());
+  const toggleDayBalance = useCallback((day: string) => {
+    hapticLight();
+    setBalanceDays((prev) => {
+      const next = new Set(prev);
+      if (next.has(day)) {
+        next.delete(day);
+      } else {
+        next.add(day);
+      }
+      return next;
+    });
+  }, []);
 
   const requestSeqRef = useRef(0);
   const lastPeriodSignatureRef = useRef('');
@@ -329,74 +345,115 @@ export default function LedgerScreen(): React.JSX.Element {
           </View>
         ) : (
           <View style={{ marginTop: theme.spacing.xl, gap: theme.spacing.lg }}>
-            {sections.map((section) => (
-              <View key={section.occurredOn}>
-                <View style={[styles.sectionHeader, { marginBottom: theme.spacing.sm }]}>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      flexShrink: 1,
-                      color: theme.colors.textSecondary,
-                      fontSize: theme.fontSize.xs,
-                      fontWeight: theme.fontWeight.semibold,
-                    }}
-                  >
-                    {formatDaySectionTitle(section.occurredOn, undefined, {
-                      showYear: periodMode === 'all',
-                    })}
-                  </Text>
+            {sections.map((section) => {
+              const showBalance = balanceDays.has(section.occurredOn);
+              // 当日结余 = 当日收（含退款）− 当日支，单位分，可为负
+              const dayBalanceCents = section.incomeCents - section.expenseCents;
+              return (
+                <View key={section.occurredOn}>
+                  <View style={[styles.sectionHeader, { marginBottom: theme.spacing.sm }]}>
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        flexShrink: 1,
+                        color: theme.colors.textSecondary,
+                        fontSize: theme.fontSize.xs,
+                        fontWeight: theme.fontWeight.semibold,
+                      }}
+                    >
+                      {formatDaySectionTitle(section.occurredOn, undefined, {
+                        showYear: periodMode === 'all',
+                      })}
+                    </Text>
 
-                  <View style={styles.sectionTotals}>
-                    {section.expenseCents > 0 ? (
-                      <Text
-                        style={[
-                          styles.tabular,
-                          { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
-                        ]}
-                      >
-                        支 {formatCentsToYuan(section.expenseCents)}
-                      </Text>
-                    ) : null}
-                    {section.incomeCents > 0 ? (
-                      <Text
-                        style={[
-                          styles.tabular,
-                          { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
-                        ]}
-                      >
-                        收 {formatCentsToYuan(section.incomeCents)}
-                      </Text>
-                    ) : null}
+                    <Pressable
+                      style={styles.sectionTotals}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        showBalance
+                          ? `当日结余 ${formatCentsToYuan(dayBalanceCents)}，点按切换为收支显示`
+                          : '当日收支小计，点按切换为结余显示'
+                      }
+                      hitSlop={8}
+                      onPress={() => toggleDayBalance(section.occurredOn)}
+                    >
+                      {showBalance ? (
+                        <Text
+                          style={[
+                            styles.tabular,
+                            {
+                              color:
+                                dayBalanceCents > 0
+                                  ? theme.colors.income
+                                  : dayBalanceCents < 0
+                                    ? theme.colors.expense
+                                    : theme.colors.textMuted,
+                              fontSize: theme.fontSize.xs,
+                            },
+                          ]}
+                        >
+                          结余{' '}
+                          {dayBalanceCents > 0
+                            ? `+${formatCentsPlain(dayBalanceCents)}`
+                            : formatCentsPlain(dayBalanceCents)}
+                        </Text>
+                      ) : (
+                        <>
+                          {section.expenseCents > 0 ? (
+                            <Text
+                              style={[
+                                styles.tabular,
+                                { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
+                              ]}
+                            >
+                              支 {formatCentsToYuan(section.expenseCents)}
+                            </Text>
+                          ) : null}
+                          {section.incomeCents > 0 ? (
+                            <Text
+                              style={[
+                                styles.tabular,
+                                { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
+                              ]}
+                            >
+                              收 {formatCentsToYuan(section.incomeCents)}
+                            </Text>
+                          ) : null}
+                        </>
+                      )}
+                    </Pressable>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.sectionCard,
+                      theme.elevation.card,
+                      {
+                        backgroundColor: theme.colors.surfaceRaised,
+                        borderRadius: theme.radius.lg,
+                      },
+                    ]}
+                  >
+                    {section.items.map((item, idx) => (
+                      <TransactionRow
+                        key={item.id}
+                        item={item}
+                        onPress={interactions.handleInspect}
+                        onEdit={interactions.handleEdit}
+                        onCopy={interactions.handleCopy}
+                        onRefund={interactions.handleRefund}
+                        onDelete={interactions.handleDelete}
+                        isSwipeOpen={isFocused && !isDrawerOpen && interactions.openSwipeId === item.id}
+                        onSwipeOpen={interactions.handleSwipeOpen}
+                        onSwipeClose={interactions.handleSwipeClose}
+                        pressMenuControls={interactions.pressMenuControls}
+                        showDivider={idx < section.items.length - 1}
+                      />
+                    ))}
                   </View>
                 </View>
-
-                <View
-                  style={[
-                    styles.sectionCard,
-                    theme.elevation.card,
-                    {
-                      backgroundColor: theme.colors.surfaceRaised,
-                      borderRadius: theme.radius.lg,
-                    },
-                  ]}
-                >
-                  {section.items.map((item, idx) => (
-                    <TransactionRow
-                      key={item.id}
-                      item={item}
-                      onPress={interactions.handleInspect}
-                      onEdit={interactions.handleEdit}
-                      onRefund={interactions.handleRefund}
-                      onDelete={interactions.handleDelete}
-                      isSwipeOpen={isFocused && !isDrawerOpen && interactions.openSwipeId === item.id}
-                      onSwipeOpen={interactions.handleSwipeOpen}
-                      onSwipeClose={interactions.handleSwipeClose}
-                      showDivider={idx < section.items.length - 1}
-                    />
-                  ))}
-                </View>
-              </View>
-            ))}
+              );
+            })}
 
             {loadingMore ? (
               <View style={styles.lazyFooter}>

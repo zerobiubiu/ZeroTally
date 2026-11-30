@@ -1,6 +1,6 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 信息层级：主（顶部交易金额 30px/600 + 底部唯一实色主按钮「修改」）、次（分类与类型标识、结构化详情字段卡、关联退款/原支出跳转、次级操作「退款 / 复制」）、弱（拖拽指示条、记录时间与破坏性操作「删除」）
+ * - 信息层级：主（顶部交易金额 30px/600 + 底部唯一实色主按钮「修改」）、次（分类与类型标识、结构化详情字段卡、关联退款/原支出跳转）、弱（拖拽指示条、记录时间与次级操作）；底部按钮排与左滑/长按菜单共用固定全序「修改 → 复制 → 删除 → 退款」，按类型过滤（复制排除退款/还款，退款仅支出）
  * - 交互形态：基于两段式 BottomSheet，默认半屏浮出，支持抓手/标题/金额上半区上拉（或点按抓手）展开至近全屏，下拉回半屏或直接关闭；底部操作栏在半屏与全屏间始终贴底稳定
  */
 import React, { useEffect, useRef, useState } from 'react';
@@ -19,6 +19,7 @@ import { hapticLight } from '../../../shared/haptics/haptics';
 import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { getTransactionById, listTransactionRefunds } from '../service';
 import type { TransactionListItem, TransactionType } from '../types';
@@ -164,7 +165,8 @@ export function TransactionDetailSheet({
   let amountColor = theme.colors.expense;
   let badgeBg = theme.colors.expenseSubtle;
   let badgeFg = theme.colors.expenseTextOnSubtle;
-  let iconName = activeItem.categoryIcon ?? 'pricetag-outline';
+  // 分类图标恒线框：存量全彩 brand: 仅在渲染时映射，不改数据
+  let iconName = toCategoryLineIcon(activeItem.categoryIcon ?? 'pricetag-outline');
 
   if (activeItem.type === 'income') {
     amountColor = theme.colors.income;
@@ -388,38 +390,6 @@ export function TransactionDetailSheet({
             </Text>
           </Pressable>
 
-          {canRefund ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="记录退款"
-              onPress={() => sheetRef.current?.dismiss(() => onRefund(activeItem))}
-              style={({ pressed }) => [
-                styles.footerAction,
-                {
-                  backgroundColor: theme.colors.warningSubtle,
-                  borderRadius: theme.radius.md,
-                },
-                pressed && { opacity: theme.opacity.pressed },
-              ]}
-            >
-              <AppIcon
-                name="return-down-back-outline"
-                size={18}
-                color={theme.colors.warningTextOnSubtle}
-              />
-              <Text
-                style={{
-                  color: theme.colors.warningTextOnSubtle,
-                  fontSize: theme.fontSize.sm,
-                  fontWeight: theme.fontWeight.semibold,
-                  marginLeft: theme.spacing.xs,
-                }}
-              >
-                退款
-              </Text>
-            </Pressable>
-          ) : null}
-
           {canCopy ? (
             <Pressable
               accessibilityRole="button"
@@ -475,6 +445,38 @@ export function TransactionDetailSheet({
               删除
             </Text>
           </Pressable>
+
+          {canRefund ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="记录退款"
+              onPress={() => sheetRef.current?.dismiss(() => onRefund(activeItem))}
+              style={({ pressed }) => [
+                styles.footerAction,
+                {
+                  backgroundColor: theme.colors.warningSubtle,
+                  borderRadius: theme.radius.md,
+                },
+                pressed && { opacity: theme.opacity.pressed },
+              ]}
+            >
+              <AppIcon
+                name="return-down-back-outline"
+                size={18}
+                color={theme.colors.warningTextOnSubtle}
+              />
+              <Text
+                style={{
+                  color: theme.colors.warningTextOnSubtle,
+                  fontSize: theme.fontSize.sm,
+                  fontWeight: theme.fontWeight.semibold,
+                  marginLeft: theme.spacing.xs,
+                }}
+              >
+                退款
+              </Text>
+            </Pressable>
+          ) : null}
         </View>
       }
     >

@@ -7,7 +7,7 @@ const CLOUD_BACKUP_CONFIG_KEY = 'cloud_backup_config';
 
 export function createDefaultCloudBackupConfig(): CloudBackupConfig {
   return {
-    autoBackupEnabled: false,
+    autoBackupEnabled: true,
     maxSnapshots: 10,
     webdav: {
       enabled: false,
@@ -69,7 +69,10 @@ export async function getCloudBackupConfig(db: SqlExecutor): Promise<CloudBackup
     const defaults = createDefaultCloudBackupConfig();
 
     return {
-      autoBackupEnabled: Boolean(parsed.autoBackupEnabled),
+      autoBackupEnabled:
+        parsed.autoBackupEnabled === undefined
+          ? defaults.autoBackupEnabled
+          : Boolean(parsed.autoBackupEnabled),
       maxSnapshots: isValidRetentionLimit(parsed.maxSnapshots)
         ? parsed.maxSnapshots
         : defaults.maxSnapshots,
@@ -105,7 +108,12 @@ export async function getCloudBackupConfig(db: SqlExecutor): Promise<CloudBackup
 export async function saveCloudBackupConfig(
   db: SqlExecutor,
   config: CloudBackupConfig,
-  updatedAt?: string
+  updatedAt?: string,
+  options?: { silent?: boolean }
 ): Promise<void> {
-  await setAppSetting(db, CLOUD_BACKUP_CONFIG_KEY, JSON.stringify(config), updatedAt);
+  await setAppSetting(db, CLOUD_BACKUP_CONFIG_KEY, JSON.stringify(config), updatedAt, {
+    module: 'cloud-backup',
+    event: 'cloud_backup_config_updated',
+    ...options,
+  });
 }

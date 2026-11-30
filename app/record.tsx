@@ -1,8 +1,8 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 信息层级：主（顶部支出/收入/转账切换 + 底部大号金额与唯一实色「保存 / =」主按钮）、次（上方二级分类网格或转账路由卡 + 账户/日期快捷胶囊）、弱（顶部下滑抓手、关闭、分类管理入口、编辑态删除）
- * - 动效与手势：配合透明模态从下向上滑入与返回向下滑出；支持顶部栏随时向下拖拽以及分类区位于顶部时跟手向下滑动退出
- * - 键盘策略：金额与日期/账户选择均不唤起系统键盘，仅点击备注输入框时唤起系统键盘并收起自制数字键盘
+ * - 信息层级：主（顶部支出/收入/转账切换 + 底部大号金额与唯一实色「保存 / =」主按钮）、次（上方二级分类网格或上下占满整页的转账双卡 + 键盘上方统一横向直选账户条与日期触发块）、弱（顶部下滑抓手、关闭、分类管理入口、编辑态删除）
+ * - 统一体验：支出、收入与转账完全复用键盘上方同一横向直选账户条；转账页聚焦上方「转出账户」或下方「转入账户」卡后直接在下方账户条点选切换，点选对端账户自动互换
+ * - 动效与手势：配合透明模态从下向上滑入与返回向下滑出；采集首帧位移基准消除 RNGH v3 激活跳动，支持顶栏、转账双卡区及分类顶部顺滑跟手下滑退出
  */
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -30,6 +30,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import { listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
+import {
+  ACCOUNT_USAGE_WINDOW_DAYS,
+  orderAccountsForRecording,
+} from '../src/features/accounts/account-order-rules';
+import { countAccountUsage } from '../src/features/accounts/usage-query';
 import { CategoryHierarchyPicker } from '../src/features/categories/components/CategoryHierarchyPicker';
 import { buildCategoryTree } from '../src/features/categories/rules';
 import { listCategories } from '../src/features/categories/service';
@@ -43,9 +48,13 @@ import {
 import { DatePickerSheet } from '../src/features/transactions/components/DatePickerSheet';
 import { DeleteTransactionDialog } from '../src/features/transactions/components/DeleteTransactionDialog';
 import { RecordKeypad } from '../src/features/transactions/components/RecordKeypad';
-import { TransferRoutePanel } from '../src/features/transactions/components/TransferRoutePanel';
+import {
+  TransferRoutePanel,
+  type TransferSlot,
+} from '../src/features/transactions/components/TransferRoutePanel';
 import {
   EMPTY_CATEGORY_ACCOUNT_MEMORY,
+  isAccountSelectableForTxType,
   recordCategoryAccountMemory,
   resolveRememberedAccountId,
 } from '../src/features/transactions/rules';
@@ -61,7 +70,7 @@ import type {
   TransactionListItem,
   TransactionType,
 } from '../src/features/transactions/types';
-import { getTodayIsoDate, isValidIsoDate } from '../src/shared/date/date';
+import { getTodayIsoDate, isValidIsoDate, shiftIsoDate } from '../src/shared/date/date';
 import {
   hapticLight,
   hapticMedium,
@@ -98,68 +107,87 @@ export default function RecordScreen(): React.JSX.Element {
   const scrollOffsetYRef = useRef(0);
   const dismissingRef = useRef(false);
   const headerDraggingRef = useRef(false);
+  const headerOriginYRef = useRef<number | null>(null);
+  const transferDraggingRef = useRef(false);
+  const transferOriginYRef = useRef<number | null>(null);
   const bodyDraggingRef = useRef(false);
+  const bodyOriginYRef = useRef<number | null>(null);
 
   useEffect(() => {
     windowHeightRef.current = windowHeight;
   }, [windowHeight]);
 
-  const finishSwipeDismiss = useCallback(() => {
-    if (dismissingRef.current) {
-      return;
-    }
-    dismissingRef.current = true;
-    Keyboard.dismiss();
-    hapticLight();
-    Animated.timing(sheetTranslateY, {
-      toValue: Math.max(windowHeightRef.current, 600),
-      duration: 185,
-      easing: Easing.in(Easing.cubic),
-      useNativeDriver: true,
-    }).start(() => {
-      router.back();
-    });
-  }, [router, sheetTranslateY]);
+  const finishSwipeDismiss = useCallback(
+    (currentOffsetY = 0, velocityY = 0) => {
+      if (dismissingRef.current) {
+        return;
+      }
+      dismissingRef.current = true;
+      Keyboard.dismiss();
+      hapticLight();
+      const targetY = Math.max(windowHeightRef.current, 600);
+      const remaining = Math.max(80, targetY - currentOffsetY);
+      const speed = Math.max(1200, Math.abs(velocityY));
+      const duration = Math.max(115, Math.min(195, Math.round((remaining / speed) * 1000)));
+      Animated.timing(sheetTranslateY, {
+        toValue: targetY,
+        duration,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        router.back();
+      });
+    },
+    [router, sheetTranslateY]
+  );
 
   const springSheetBack = useCallback(() => {
     Animated.spring(sheetTranslateY, {
       toValue: 0,
       useNativeDriver: true,
-      stiffness: 300,
-      damping: 30,
-      mass: 0.9,
+      stiffness: 340,
+      damping: 32,
+      mass: 0.85,
     }).start();
   }, [sheetTranslateY]);
 
-  // 顶部栏与抓手区域随时支持向下跟手滑出关闭
+  // 顶部栏、抓手与转账双卡非滚动区：随时 1:1 零跳动顺滑跟手下滑退出
   const headerDismissPan = usePanGesture({
     enabled: true,
     disableReanimated: true,
     runOnJS: true,
-    activeOffsetY: 10,
-    failOffsetX: [-20, 20],
+    activeOffsetY: 8,
+    failOffsetY: -10,
+    failOffsetX: [-36, 36],
     onActivate: () => {
       if (dismissingRef.current) {
         return;
       }
       Keyboard.dismiss();
       headerDraggingRef.current = true;
+      headerOriginYRef.current = null;
     },
     onUpdate: (event) => {
       if (!headerDraggingRef.current || dismissingRef.current) {
         return;
       }
-      sheetTranslateY.setValue(Math.max(0, event.translationY));
+      if (headerOriginYRef.current === null) {
+        headerOriginYRef.current = event.translationY;
+      }
+      const deltaY = Math.max(0, event.translationY - headerOriginYRef.current);
+      sheetTranslateY.setValue(deltaY);
     },
     onDeactivate: (event) => {
       if (!headerDraggingRef.current || dismissingRef.current) {
         return;
       }
+      const deltaY = Math.max(0, event.translationY - (headerOriginYRef.current ?? 0));
       headerDraggingRef.current = false;
-      const threshold = Math.min(windowHeightRef.current * 0.24, 170);
-      const projected = event.translationY + event.velocityY * 0.14;
-      if (projected > threshold || (event.velocityY > 750 && event.translationY > 36)) {
-        finishSwipeDismiss();
+      headerOriginYRef.current = null;
+      const threshold = Math.min(windowHeightRef.current * 0.18, 130);
+      const projected = deltaY + Math.max(0, event.velocityY) * 0.14;
+      if (projected > threshold || (event.velocityY > 520 && deltaY > 24)) {
+        finishSwipeDismiss(deltaY, event.velocityY);
       } else {
         springSheetBack();
       }
@@ -167,12 +195,63 @@ export default function RecordScreen(): React.JSX.Element {
     onFinalize: () => {
       if (headerDraggingRef.current && !dismissingRef.current) {
         headerDraggingRef.current = false;
+        headerOriginYRef.current = null;
         springSheetBack();
       }
     },
   });
 
-  // 主体分类/转账滚动区：仅当已处于列表顶部（scrollOffsetY <= 2）时向下拉跟手滑出，不与正常滚动冲突
+  // 转账双卡非滚动主舞台：独立手势实例避免与顶栏 GestureDetector 共享同一 handler tag
+  const transferDismissPan = usePanGesture({
+    enabled: true,
+    disableReanimated: true,
+    runOnJS: true,
+    activeOffsetY: 8,
+    failOffsetY: -10,
+    failOffsetX: [-36, 36],
+    onActivate: () => {
+      if (dismissingRef.current) {
+        return;
+      }
+      Keyboard.dismiss();
+      transferDraggingRef.current = true;
+      transferOriginYRef.current = null;
+    },
+    onUpdate: (event) => {
+      if (!transferDraggingRef.current || dismissingRef.current) {
+        return;
+      }
+      if (transferOriginYRef.current === null) {
+        transferOriginYRef.current = event.translationY;
+      }
+      const deltaY = Math.max(0, event.translationY - transferOriginYRef.current);
+      sheetTranslateY.setValue(deltaY);
+    },
+    onDeactivate: (event) => {
+      if (!transferDraggingRef.current || dismissingRef.current) {
+        return;
+      }
+      const deltaY = Math.max(0, event.translationY - (transferOriginYRef.current ?? 0));
+      transferDraggingRef.current = false;
+      transferOriginYRef.current = null;
+      const threshold = Math.min(windowHeightRef.current * 0.18, 130);
+      const projected = deltaY + Math.max(0, event.velocityY) * 0.14;
+      if (projected > threshold || (event.velocityY > 520 && deltaY > 24)) {
+        finishSwipeDismiss(deltaY, event.velocityY);
+      } else {
+        springSheetBack();
+      }
+    },
+    onFinalize: () => {
+      if (transferDraggingRef.current && !dismissingRef.current) {
+        transferDraggingRef.current = false;
+        transferOriginYRef.current = null;
+        springSheetBack();
+      }
+    },
+  });
+
+  // 分类滚动区：仅当已处于列表顶部（scrollOffsetY <= 2）时向下拉跟手滑出，不与正常滚动冲突
   const nativeScrollGesture = useNativeGesture({
     disableReanimated: true,
   });
@@ -181,35 +260,39 @@ export default function RecordScreen(): React.JSX.Element {
     enabled: true,
     disableReanimated: true,
     runOnJS: true,
-    activeOffsetY: 14,
-    failOffsetX: [-20, 20],
-    onActivate: (event) => {
-      if (dismissingRef.current || scrollOffsetYRef.current > 2 || event.translationY < 0) {
+    activeOffsetY: 12,
+    failOffsetY: -12,
+    failOffsetX: [-32, 32],
+    onActivate: () => {
+      if (dismissingRef.current || scrollOffsetYRef.current > 2) {
         bodyDraggingRef.current = false;
         return;
       }
       Keyboard.dismiss();
       bodyDraggingRef.current = true;
+      bodyOriginYRef.current = null;
     },
     onUpdate: (event) => {
       if (!bodyDraggingRef.current || dismissingRef.current) {
         return;
       }
-      if (event.translationY < 0) {
-        sheetTranslateY.setValue(0);
-        return;
+      if (bodyOriginYRef.current === null) {
+        bodyOriginYRef.current = event.translationY;
       }
-      sheetTranslateY.setValue(event.translationY);
+      const deltaY = Math.max(0, event.translationY - bodyOriginYRef.current);
+      sheetTranslateY.setValue(deltaY);
     },
     onDeactivate: (event) => {
       if (!bodyDraggingRef.current || dismissingRef.current) {
         return;
       }
+      const deltaY = Math.max(0, event.translationY - (bodyOriginYRef.current ?? 0));
       bodyDraggingRef.current = false;
-      const threshold = Math.min(windowHeightRef.current * 0.24, 170);
-      const projected = event.translationY + event.velocityY * 0.14;
-      if (projected > threshold || (event.velocityY > 750 && event.translationY > 36)) {
-        finishSwipeDismiss();
+      bodyOriginYRef.current = null;
+      const threshold = Math.min(windowHeightRef.current * 0.18, 130);
+      const projected = deltaY + Math.max(0, event.velocityY) * 0.14;
+      if (projected > threshold || (event.velocityY > 520 && deltaY > 24)) {
+        finishSwipeDismiss(deltaY, event.velocityY);
       } else {
         springSheetBack();
       }
@@ -217,6 +300,7 @@ export default function RecordScreen(): React.JSX.Element {
     onFinalize: () => {
       if (bodyDraggingRef.current && !dismissingRef.current) {
         bodyDraggingRef.current = false;
+        bodyOriginYRef.current = null;
         springSheetBack();
       }
     },
@@ -244,6 +328,7 @@ export default function RecordScreen(): React.JSX.Element {
   const [txType, setTxType] = useState<RecordableTransactionType>(() =>
     prefilledType === 'income' || prefilledType === 'transfer' ? prefilledType : 'expense'
   );
+  const [activeTransferSlot, setActiveTransferSlot] = useState<TransferSlot>('source');
   const [amountExpr, setAmountExpr] = useState('');
   const [categoryId, setCategoryId] = useState<string | null>(null);
   /** undefined = 自动展开当前选中分类所属一级；null = 用户手动收起 */
@@ -268,6 +353,7 @@ export default function RecordScreen(): React.JSX.Element {
   const [accountMemory, setAccountMemory] = useState<CategoryAccountMemory>(
     EMPTY_CATEGORY_ACCOUNT_MEMORY
   );
+  const [accountUsage, setAccountUsage] = useState<Record<string, number>>({});
   /**
    * 账户手动锁定状态：
    * - true：编辑旧账、复制再记、从特定账户详情进入，或本次手动点选过账户 → 切换分类不再自动改账户；
@@ -293,11 +379,12 @@ export default function RecordScreen(): React.JSX.Element {
 
     void (async () => {
       const sourceTxId = editId ?? copyFromId;
-      const [allAccounts, allCategories, loadedTx, memory] = await Promise.all([
+      const [allAccounts, allCategories, loadedTx, memory, usage] = await Promise.all([
         listAccounts(db, { includeArchived: true }),
         listCategories(db, { includeArchived: true }),
         sourceTxId ? getTransactionById(db, sourceTxId) : Promise.resolve(null),
         getCategoryAccountMemory(db),
+        countAccountUsage(db, shiftIsoDate(getTodayIsoDate(), -ACCOUNT_USAGE_WINDOW_DAYS)),
       ]);
       if (!active) {
         return;
@@ -311,6 +398,7 @@ export default function RecordScreen(): React.JSX.Element {
           (!acc.isArchived && acc.isSelectable) ||
           (existingTx && (acc.id === existingTx.accountId || acc.id === existingTx.toAccountId))
       );
+      setAccountUsage(usage);
 
       const existingCategory = existingTx?.categoryId
         ? allCategories.find((c) => c.id === existingTx.categoryId)
@@ -374,7 +462,15 @@ export default function RecordScreen(): React.JSX.Element {
             ? visibleAccounts.find((a) => a.id === prefilledAccountId)?.id
             : undefined;
 
-          let initialSource = prefilledAcc ?? '';
+          // 预填账户须满足当前类型的模板交易限制（debt/lent 仅转账、投资理财禁支出），不满足则回退记忆规则
+          const prefilledUsable =
+            prefilledAcc && isAccountSelectableForTxType(
+              visibleAccounts.find((a) => a.id === prefilledAcc)!,
+              initialType
+            )
+              ? prefilledAcc
+              : undefined;
+          let initialSource = prefilledUsable ?? '';
           if (!initialSource && initialType !== 'transfer') {
             const firstCategoryId =
               buildCategoryTree(visibleCategories.filter((c) => c.type === initialType))[0]
@@ -487,8 +583,6 @@ export default function RecordScreen(): React.JSX.Element {
     return accounts.find((a) => a.id !== accountId)?.id ?? '';
   }, [txType, toAccountId, accountId, accounts]);
 
-  const sourceAccount = accounts.find((a) => a.id === accountId) ?? null;
-  const targetAccount = accounts.find((a) => a.id === effectiveToAccountId) ?? null;
   const evaluatedAmountCents = useMemo(
     () => evaluateAmountExpression(amountExpr),
     [amountExpr]
@@ -514,7 +608,9 @@ export default function RecordScreen(): React.JSX.Element {
     setExpandedRootId(undefined);
     setFormError(null);
 
-    if (nextType !== 'transfer') {
+    if (nextType === 'transfer') {
+      setActiveTransferSlot('source');
+    } else {
       const nextDefaultCategoryId =
         buildCategoryTree(categories.filter((c) => c.type === nextType))[0]?.category.id ?? null;
       setCategoryId(nextDefaultCategoryId);
@@ -533,6 +629,14 @@ export default function RecordScreen(): React.JSX.Element {
           setAccountId(rememberedAccountId);
         }
       }
+      // 已选账户在新类型下不可用（debt/lent 仅转账、投资理财禁支出）时回退到新类型首个可选账户
+      setAccountId((prev) => {
+        const current = accounts.find((a) => a.id === prev);
+        if (current && isAccountSelectableForTxType(current, nextType)) {
+          return prev;
+        }
+        return accounts.find((a) => isAccountSelectableForTxType(a, nextType))?.id ?? prev;
+      });
     }
   };
 
@@ -557,7 +661,24 @@ export default function RecordScreen(): React.JSX.Element {
     }
   };
 
-  const handleManualSelectAccount = (pickedId: string) => {
+  const handleSelectKeypadAccount = (pickedId: string) => {
+    if (txType === 'transfer') {
+      if (activeTransferSlot === 'source') {
+        if (pickedId === effectiveToAccountId) {
+          handleSwapTransferAccounts();
+        } else {
+          setAccountId(pickedId);
+          setFormError(null);
+        }
+      } else if (pickedId === accountId) {
+        handleSwapTransferAccounts();
+      } else {
+        setToAccountId(pickedId);
+        setFormError(null);
+      }
+      return;
+    }
+
     setAccountId(pickedId);
     setAccountLocked(true);
     setFormError(null);
@@ -642,7 +763,6 @@ export default function RecordScreen(): React.JSX.Element {
       }
 
       hapticSuccess();
-
       notifyChange();
 
       if (continueRecording && !editId) {
@@ -714,6 +834,32 @@ export default function RecordScreen(): React.JSX.Element {
     outputRange: [0, 0.34, 0],
     extrapolate: 'clamp',
   });
+
+  const keypadSelectedAccountId =
+    txType === 'transfer'
+      ? activeTransferSlot === 'source'
+        ? accountId
+        : effectiveToAccountId
+      : accountId;
+
+  const keypadSubtitle =
+    txType === 'transfer'
+      ? activeTransferSlot === 'source'
+        ? '选择转出账户'
+        : '选择转入账户'
+      : (selectedCategoryInfo?.label ?? null);
+
+  // 记账账户条呈现顺序 = 近 90 天常用度 + 手动 sortOrder（只改列表顺序，不改任何默认选中推导）；
+  // 按当前类型过滤模板交易限制（expense 剔除投资理财，debt/lent 仅转账），编辑回填账户始终保留
+  const keypadAccounts = useMemo(() => {
+    const filtered = accounts.filter(
+      (acc) =>
+        isAccountSelectableForTxType(acc, txType) ||
+        acc.id === accountId ||
+        (txType === 'transfer' && acc.id === effectiveToAccountId)
+    );
+    return orderAccountsForRecording(filtered, accountUsage);
+  }, [accounts, txType, accountId, effectiveToAccountId, accountUsage]);
 
   return (
     <View style={styles.dismissContainer}>
@@ -865,22 +1011,22 @@ export default function RecordScreen(): React.JSX.Element {
             behavior="padding"
             keyboardVerticalOffset={topInset}
           >
-            {/* 上方主区域：二级分类网格 或 转账账户路由（顶部可跟手下拉退出） */}
-            <GestureDetector gesture={bodyScrollGesture}>
-              <ScrollView
-                style={styles.flex}
-                keyboardShouldPersistTaps="handled"
-                scrollEventThrottle={16}
-                onScroll={(e) => {
-                  scrollOffsetYRef.current = e.nativeEvent.contentOffset.y;
-                }}
-                contentContainerStyle={{
-                  paddingHorizontal: theme.spacing.sm,
-                  paddingTop: theme.spacing.sm,
-                  paddingBottom: theme.spacing.lg,
-                }}
-              >
-                {txType !== 'transfer' ? (
+            {/* 上方主区域：支出/收入显示可滚二级分类网格；转账显示上下占满整页的转出/转入双卡 */}
+            {txType !== 'transfer' ? (
+              <GestureDetector gesture={bodyScrollGesture}>
+                <ScrollView
+                  style={styles.flex}
+                  keyboardShouldPersistTaps="handled"
+                  scrollEventThrottle={16}
+                  onScroll={(e) => {
+                    scrollOffsetYRef.current = e.nativeEvent.contentOffset.y;
+                  }}
+                  contentContainerStyle={{
+                    paddingHorizontal: theme.spacing.sm,
+                    paddingTop: theme.spacing.sm,
+                    paddingBottom: theme.spacing.lg,
+                  }}
+                >
                   <CategoryHierarchyPicker
                     nodes={categoryTree}
                     selectedCategoryId={effectiveCategoryId}
@@ -888,25 +1034,23 @@ export default function RecordScreen(): React.JSX.Element {
                     onSelectCategory={handleSelectCategory}
                     onToggleExpand={(rootId) => setExpandedRootId(rootId)}
                   />
-                ) : (
+                </ScrollView>
+              </GestureDetector>
+            ) : (
+              <GestureDetector gesture={transferDismissPan}>
+                <View style={styles.flex}>
                   <TransferRoutePanel
                     accounts={accounts}
                     sourceAccountId={accountId}
                     targetAccountId={effectiveToAccountId}
+                    activeSlot={activeTransferSlot}
+                    onChangeActiveSlot={setActiveTransferSlot}
                     amountCents={evaluatedAmountCents}
-                    onSelectSource={(pickedId) => {
-                      setAccountId(pickedId);
-                      setFormError(null);
-                    }}
-                    onSelectTarget={(pickedId) => {
-                      setToAccountId(pickedId);
-                      setFormError(null);
-                    }}
                     onSwap={handleSwapTransferAccounts}
                   />
-                )}
-              </ScrollView>
-            </GestureDetector>
+                </View>
+              </GestureDetector>
+            )}
 
             {/* 「再记」轻量保存反馈 */}
             {savedNotice ? (
@@ -935,7 +1079,7 @@ export default function RecordScreen(): React.JSX.Element {
               </View>
             ) : null}
 
-            {/* 下方输入栏 + 自制数字计算键盘 */}
+            {/* 下方输入栏 + 统一横向账户条 + 自制数字计算键盘 */}
             <RecordKeypad
               txType={txType}
               amountExpr={amountExpr}
@@ -955,16 +1099,24 @@ export default function RecordScreen(): React.JSX.Element {
               isEditing={isEditing}
               saving={saving}
               disabled={loading || (txType === 'transfer' && accounts.length < 2)}
-              accounts={accounts}
-              selectedAccountId={accountId}
-              onSelectAccount={handleManualSelectAccount}
-              transferRouteSummary={
-                txType === 'transfer' && sourceAccount && targetAccount
-                  ? {
-                      sourceName: sourceAccount.name,
-                      targetName: targetAccount.name,
-                      onSwap: handleSwapTransferAccounts,
-                    }
+              accounts={keypadAccounts}
+              selectedAccountId={keypadSelectedAccountId}
+              onSelectAccount={handleSelectKeypadAccount}
+              accountHighlightTone={
+                txType === 'transfer' && activeTransferSlot === 'target' ? 'transfer' : 'action'
+              }
+              counterpartAccountId={
+                txType === 'transfer'
+                  ? activeTransferSlot === 'source'
+                    ? effectiveToAccountId
+                    : accountId
+                  : null
+              }
+              counterpartBadge={
+                txType === 'transfer'
+                  ? activeTransferSlot === 'source'
+                    ? '转入'
+                    : '转出'
                   : null
               }
               occurredOn={occurredOn}
@@ -972,7 +1124,7 @@ export default function RecordScreen(): React.JSX.Element {
                 hapticLight();
                 setDateSheetOpen(true);
               }}
-              selectedCategoryLabel={selectedCategoryInfo?.label ?? null}
+              selectedCategoryLabel={keypadSubtitle}
               formError={formError}
             />
           </KeyboardAvoidingView>

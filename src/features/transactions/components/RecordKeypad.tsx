@@ -1,7 +1,7 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 信息层级：主（右侧大号等宽金额 + 键盘唯一实色主按钮「保存 / =」）、次（备注输入、横向直选账户卡片与固定日期选择按钮 + 数字键）、弱（当前分类标注、运算预览与功能键）
- * - 融合设计：收支账户采用左侧横向直接点选卡片（含实时余额、选中态 2px 主色边框），右侧并列固定日期触发块打开三层日历菜单；不增加额外行高
+ * - 信息层级：主（右侧大号等宽金额 + 键盘唯一实色主按钮「保存 / =」）、次（备注输入、全场景统一横向直选账户卡片与固定日期选择按钮 + 数字键）、弱（当前分类/槽位标注、运算预览与功能键）
+ * - 统一体验：支出、收入、转账与负债还款全量复用键盘上方同一横向直选账户条（含边缘柔和渐变遮罩与自动滚入视野），零模式跳跃；支持可选首位特殊选项（如还款「无账户支出」）与转账对端角标
  * - 键盘隔离：金额、账户与日期均不唤起系统键盘，仅备注聚焦时唤起系统键盘并收起自制数字键盘
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -29,9 +29,16 @@ import {
   hasPendingOperation,
   type AmountKey,
 } from '../amount-expression';
+import { isAccountSelectableForTxType } from '../rules';
 import type { TransactionType } from '../types';
 
 type KeypadTransactionType = Exclude<TransactionType, 'refund'>;
+
+export interface LeadingAccountOption {
+  id: string;
+  label: string;
+  caption?: string;
+}
 
 interface RecordKeypadProps {
   txType: KeypadTransactionType;
@@ -50,19 +57,20 @@ interface RecordKeypadProps {
   isEditing: boolean;
   saving: boolean;
   disabled?: boolean;
-  /** 横向直选账户列表（仅支出/收入展示） */
+  /** 全场景统一横向直选账户列表（支出/收入/转账/还款共用） */
   accounts: readonly Account[];
   selectedAccountId: string;
   onSelectAccount: (accountId: string) => void;
-  /** 转账或还款模式底部融合条摘要（onSwap 为空时仅作静态路线摘要，不展示互换图标） */
-  transferRouteSummary?: {
-    sourceName: string;
-    targetName: string;
-    onSwap?: () => void;
-  } | null;
+  /** 可选：插在横向账户条首位的特殊选项（如还款模式「无账户支出」） */
+  leadingAccountOption?: LeadingAccountOption | null;
+  /** 横向账户条选中高亮色调（默认主色 action；转账选转入账户时切为 transfer） */
+  accountHighlightTone?: 'action' | 'transfer';
+  /** 转账场景标记对端账户 ID 与短角标（如「转出」/「转入」） */
+  counterpartAccountId?: string | null;
+  counterpartBadge?: string | null;
   occurredOn: string;
   onPressDate: () => void;
-  /** 当前选中分类的简短展示名（如「餐饮美食 · 午餐」），转账时为 null */
+  /** 当前选中分类或当前操作槽位的简短标注（如「餐饮美食 · 午餐」或「选择转入账户」） */
   selectedCategoryLabel: string | null;
   formError: string | null;
   /** 可选：覆写左侧文本输入框占位文案（默认「点此输入备注...」） */
@@ -133,7 +141,10 @@ export function RecordKeypad({
   accounts,
   selectedAccountId,
   onSelectAccount,
-  transferRouteSummary,
+  leadingAccountOption = null,
+  accountHighlightTone = 'action',
+  counterpartAccountId = null,
+  counterpartBadge = null,
   occurredOn,
   onPressDate,
   selectedCategoryLabel,
@@ -184,51 +195,47 @@ export function RecordKeypad({
     setShowRightFade((prev) => (prev === nextRight ? prev : nextRight));
   }, []);
 
-  const ensureSelectedAccountVisible = useCallback((targetId: string, animated: boolean) => {
-    const layout = accountLayoutsRef.current[targetId];
-    const viewport = scrollViewportWidthRef.current;
-    const contentWidth = scrollContentWidthRef.current;
-    if (!targetId || !layout || viewport <= 0 || contentWidth <= 0) {
-      return;
-    }
+  const ensureSelectedAccountVisible = useCallback(
+    (targetId: string, animated: boolean) => {
+      const layout = accountLayoutsRef.current[targetId];
+      const viewport = scrollViewportWidthRef.current;
+      const contentWidth = scrollContentWidthRef.current;
+      if (!targetId || !layout || viewport <= 0 || contentWidth <= 0) {
+        return;
+      }
 
-    hasAutoAlignedRef.current = true;
-    if (contentWidth <= viewport) {
-      return;
-    }
+      hasAutoAlignedRef.current = true;
+      if (contentWidth <= viewport) {
+        return;
+      }
 
-    const leftClearance = 28;
-    const rightClearance = 42;
-    const visibleLeft = scrollOffsetXRef.current + leftClearance;
-    const visibleRight = scrollOffsetXRef.current + viewport - rightClearance;
-    if (layout.x >= visibleLeft && layout.x + layout.width <= visibleRight) {
-      return;
-    }
+      const leftClearance = 28;
+      const rightClearance = 42;
+      const visibleLeft = scrollOffsetXRef.current + leftClearance;
+      const visibleRight = scrollOffsetXRef.current + viewport - rightClearance;
+      if (layout.x >= visibleLeft && layout.x + layout.width <= visibleRight) {
+        return;
+      }
 
-    const maxOffset = Math.max(0, contentWidth - viewport);
-    const targetOffset = Math.max(
-      0,
-      Math.min(maxOffset, layout.x - (viewport - layout.width) / 2)
-    );
-    accountsScrollRef.current?.scrollTo({ x: targetOffset, animated });
-    if (!animated) {
-      scrollOffsetXRef.current = targetOffset;
-      syncEdgeFades();
-    }
-  }, [syncEdgeFades]);
-
-  const usesRouteSummaryStrip = txType === 'transfer' || txType === 'repayment';
+      const maxOffset = Math.max(0, contentWidth - viewport);
+      const targetOffset = Math.max(
+        0,
+        Math.min(maxOffset, layout.x - (viewport - layout.width) / 2)
+      );
+      accountsScrollRef.current?.scrollTo({ x: targetOffset, animated });
+      if (!animated) {
+        scrollOffsetXRef.current = targetOffset;
+        syncEdgeFades();
+      }
+    },
+    [syncEdgeFades]
+  );
 
   useEffect(() => {
-    if (usesRouteSummaryStrip) {
-      hasAutoAlignedRef.current = false;
-      scrollOffsetXRef.current = 0;
-      return;
-    }
     if (selectedAccountId) {
       ensureSelectedAccountVisible(selectedAccountId, hasAutoAlignedRef.current);
     }
-  }, [usesRouteSummaryStrip, selectedAccountId, ensureSelectedAccountVisible]);
+  }, [selectedAccountId, ensureSelectedAccountVisible]);
 
   useEffect(() => {
     const sub = Keyboard.addListener('keyboardDidHide', () => {
@@ -260,6 +267,17 @@ export function RecordKeypad({
         : txType === 'repayment'
           ? theme.colors.action
           : theme.colors.transfer;
+
+  const activeChipBorder =
+    accountHighlightTone === 'transfer' ? theme.colors.transfer : theme.colors.action;
+  const activeChipBg =
+    accountHighlightTone === 'transfer'
+      ? theme.colors.transferSubtle
+      : theme.colors.actionSubtle;
+  const activeChipText =
+    accountHighlightTone === 'transfer'
+      ? theme.colors.transferTextOnSubtle
+      : theme.colors.actionTextOnSubtle;
 
   const handleDigitKey = (key: AmountKey) => {
     hapticSelection();
@@ -524,7 +542,7 @@ export function RecordKeypad({
             >
               {emptyAmountHint}
             </Text>
-          ) : !usesRouteSummaryStrip && selectedCategoryLabel ? (
+          ) : selectedCategoryLabel ? (
             <Text
               numberOfLines={1}
               style={{
@@ -538,7 +556,7 @@ export function RecordKeypad({
         </Pressable>
       </View>
 
-      {/* 融合条：左侧横向直选账户卡片（支出/收入）+ 可选右侧固定日期选择按钮 */}
+      {/* 全场景统一融合条：左侧横向直选账户卡片（支出/收入/转账/还款统一）+ 可选右侧固定日期按钮 */}
       <View
         style={[
           styles.selectorStrip,
@@ -552,193 +570,219 @@ export function RecordKeypad({
           },
         ]}
       >
-        {!usesRouteSummaryStrip ? (
-          <View style={styles.accountsScrollWrap}>
-            <ScrollView
-              ref={accountsScrollRef}
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              keyboardShouldPersistTaps="always"
-              scrollEventThrottle={16}
-              onScroll={(e) => {
-                scrollOffsetXRef.current = e.nativeEvent.contentOffset.x;
-                syncEdgeFades();
-              }}
-              onLayout={(e) => {
-                scrollViewportWidthRef.current = e.nativeEvent.layout.width;
-                syncEdgeFades();
-                if (!hasAutoAlignedRef.current && selectedAccountId) {
-                  ensureSelectedAccountVisible(selectedAccountId, false);
+        <View style={styles.accountsScrollWrap}>
+          <ScrollView
+            ref={accountsScrollRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="always"
+            scrollEventThrottle={16}
+            onScroll={(e) => {
+              scrollOffsetXRef.current = e.nativeEvent.contentOffset.x;
+              syncEdgeFades();
+            }}
+            onLayout={(e) => {
+              scrollViewportWidthRef.current = e.nativeEvent.layout.width;
+              syncEdgeFades();
+              if (!hasAutoAlignedRef.current && selectedAccountId) {
+                ensureSelectedAccountVisible(selectedAccountId, false);
+              }
+            }}
+            onContentSizeChange={(contentWidth) => {
+              scrollContentWidthRef.current = contentWidth;
+              syncEdgeFades();
+              if (!hasAutoAlignedRef.current && selectedAccountId) {
+                ensureSelectedAccountVisible(selectedAccountId, false);
+              }
+            }}
+            style={styles.accountsScroll}
+            contentContainerStyle={[
+              styles.accountsRow,
+              {
+                paddingLeft: theme.spacing.md,
+                paddingRight: theme.spacing.md,
+                gap: theme.spacing.sm,
+              },
+            ]}
+          >
+            {leadingAccountOption ? (
+              <Pressable
+                key={leadingAccountOption.id}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  leadingAccountOption.caption
+                    ? `${leadingAccountOption.label}，${leadingAccountOption.caption}`
+                    : leadingAccountOption.label
                 }
-              }}
-              onContentSizeChange={(contentWidth) => {
-                scrollContentWidthRef.current = contentWidth;
-                syncEdgeFades();
-                if (!hasAutoAlignedRef.current && selectedAccountId) {
-                  ensureSelectedAccountVisible(selectedAccountId, false);
-                }
-              }}
-              style={styles.accountsScroll}
-              contentContainerStyle={[
-                styles.accountsRow,
-                {
-                  paddingLeft: theme.spacing.md,
-                  paddingRight: theme.spacing.md,
-                  gap: theme.spacing.sm,
-                },
-              ]}
-            >
-              {accounts.map((acc) => {
-                const selected = acc.id === selectedAccountId;
-                const bal = describeAccountBalance(acc);
-                return (
-                  <Pressable
-                    key={acc.id}
-                    accessibilityRole="button"
-                    accessibilityLabel={`${acc.name}，${bal.caption} ${bal.amountText}`}
-                    accessibilityState={{ selected }}
-                    onLayout={(e) => {
-                      accountLayoutsRef.current[acc.id] = {
-                        x: e.nativeEvent.layout.x,
-                        width: e.nativeEvent.layout.width,
-                      };
-                      if (acc.id === selectedAccountId && !hasAutoAlignedRef.current) {
-                        ensureSelectedAccountVisible(selectedAccountId, false);
-                      }
+                accessibilityState={{ selected: selectedAccountId === leadingAccountOption.id }}
+                onLayout={(e) => {
+                  accountLayoutsRef.current[leadingAccountOption.id] = {
+                    x: e.nativeEvent.layout.x,
+                    width: e.nativeEvent.layout.width,
+                  };
+                  if (
+                    leadingAccountOption.id === selectedAccountId &&
+                    !hasAutoAlignedRef.current
+                  ) {
+                    ensureSelectedAccountVisible(selectedAccountId, false);
+                  }
+                }}
+                onPress={() => {
+                  dismissSystemKeyboard();
+                  hapticSelection();
+                  onSelectAccount(leadingAccountOption.id);
+                }}
+                style={({ pressed }) => {
+                  const selected = selectedAccountId === leadingAccountOption.id;
+                  return [
+                    styles.accountCard,
+                    {
+                      backgroundColor: selected ? activeChipBg : theme.colors.surface,
+                      borderColor: selected ? activeChipBorder : theme.colors.border,
+                      borderWidth: selected
+                        ? theme.borderWidth.focus
+                        : theme.borderWidth.hairline,
+                      paddingHorizontal: selected ? 10 : 11,
+                      paddingVertical: selected ? 4 : 5,
+                      borderRadius: theme.radius.md,
+                    },
+                    pressed && { opacity: theme.opacity.pressed },
+                  ];
+                }}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    color:
+                      selectedAccountId === leadingAccountOption.id
+                        ? activeChipText
+                        : theme.colors.text,
+                    fontSize: theme.fontSize.xs,
+                    fontWeight: theme.fontWeight.semibold,
+                  }}
+                >
+                  {leadingAccountOption.label}
+                </Text>
+                {leadingAccountOption.caption ? (
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color:
+                        selectedAccountId === leadingAccountOption.id
+                          ? activeChipText
+                          : theme.colors.textMuted,
+                      fontSize: 11,
+                      marginTop: 1,
                     }}
-                    onPress={() => {
-                      dismissSystemKeyboard();
-                      hapticSelection();
-                      onSelectAccount(acc.id);
-                    }}
-                    style={({ pressed }) => [
-                      styles.accountCard,
-                      {
-                        backgroundColor: selected
-                          ? theme.colors.actionSubtle
-                          : theme.colors.surface,
-                        borderColor: selected ? theme.colors.action : theme.colors.border,
-                        borderWidth: selected
-                          ? theme.borderWidth.focus
-                          : theme.borderWidth.hairline,
-                        paddingHorizontal: selected ? 10 : 11,
-                        paddingVertical: selected ? 4 : 5,
-                        borderRadius: theme.radius.md,
-                      },
-                      pressed && { opacity: theme.opacity.pressed },
-                    ]}
                   >
+                    {leadingAccountOption.caption}
+                  </Text>
+                ) : null}
+              </Pressable>
+            ) : null}
+
+            {accounts
+              .filter((acc) => isAccountSelectableForTxType(acc, txType))
+              .map((acc) => {
+              const selected = acc.id === selectedAccountId;
+              const isCounterpart = Boolean(counterpartAccountId && acc.id === counterpartAccountId);
+              const bal = describeAccountBalance(acc);
+              return (
+                <Pressable
+                  key={acc.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${acc.name}，${bal.caption} ${bal.amountText}${isCounterpart && counterpartBadge ? `，${counterpartBadge}` : ''}`}
+                  accessibilityState={{ selected }}
+                  onLayout={(e) => {
+                    accountLayoutsRef.current[acc.id] = {
+                      x: e.nativeEvent.layout.x,
+                      width: e.nativeEvent.layout.width,
+                    };
+                    if (acc.id === selectedAccountId && !hasAutoAlignedRef.current) {
+                      ensureSelectedAccountVisible(selectedAccountId, false);
+                    }
+                  }}
+                  onPress={() => {
+                    dismissSystemKeyboard();
+                    hapticSelection();
+                    onSelectAccount(acc.id);
+                  }}
+                  style={({ pressed }) => [
+                    styles.accountCard,
+                    {
+                      backgroundColor: selected ? activeChipBg : theme.colors.surface,
+                      borderColor: selected
+                        ? activeChipBorder
+                        : isCounterpart
+                          ? theme.colors.borderStrong
+                          : theme.colors.border,
+                      borderWidth: selected
+                        ? theme.borderWidth.focus
+                        : theme.borderWidth.hairline,
+                      paddingHorizontal: selected ? 10 : 11,
+                      paddingVertical: selected ? 4 : 5,
+                      borderRadius: theme.radius.md,
+                    },
+                    pressed && { opacity: theme.opacity.pressed },
+                  ]}
+                >
+                  <View style={styles.accountNameRow}>
                     <Text
                       numberOfLines={1}
                       style={{
-                        color: selected ? theme.colors.actionTextOnSubtle : theme.colors.text,
+                        flexShrink: 1,
+                        color: selected ? activeChipText : theme.colors.text,
                         fontSize: theme.fontSize.xs,
                         fontWeight: theme.fontWeight.semibold,
                       }}
                     >
                       {acc.name}
                     </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.tabular,
-                        {
-                          color: selected
-                            ? theme.colors.actionTextOnSubtle
-                            : theme.colors.textMuted,
-                          fontSize: 11,
-                          marginTop: 1,
-                        },
-                      ]}
-                    >
-                      {bal.amountText}
-                    </Text>
-                  </Pressable>
-                );
-              })}
-            </ScrollView>
+                    {isCounterpart && counterpartBadge ? (
+                      <Text
+                        style={{
+                          color: theme.colors.textMuted,
+                          fontSize: 10,
+                          fontWeight: theme.fontWeight.semibold,
+                          marginLeft: 4,
+                        }}
+                      >
+                        {counterpartBadge}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.tabular,
+                      {
+                        color: selected ? activeChipText : theme.colors.textMuted,
+                        fontSize: 11,
+                        marginTop: 1,
+                      },
+                    ]}
+                  >
+                    {bal.amountText}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
 
-            {showLeftFade ? (
-              <View
-                pointerEvents="none"
-                style={[styles.edgeFadeLeft, { backgroundImage: leftEdgeFadeBg }]}
-              />
-            ) : null}
-
-            {showRightFade ? (
-              <View
-                pointerEvents="none"
-                style={[styles.edgeFadeRight, { backgroundImage: rightEdgeFadeBg }]}
-              />
-            ) : null}
-          </View>
-        ) : transferRouteSummary ? (
-          <Pressable
-            accessibilityRole="button"
-            disabled={!transferRouteSummary.onSwap}
-            accessibilityLabel={
-              transferRouteSummary.onSwap
-                ? `转账路线：${transferRouteSummary.sourceName} 到 ${transferRouteSummary.targetName}，点击互换`
-                : `还款路径：${transferRouteSummary.sourceName} 到 ${transferRouteSummary.targetName}`
-            }
-            onPress={() => {
-              if (!transferRouteSummary.onSwap) {
-                return;
-              }
-              dismissSystemKeyboard();
-              hapticSelection();
-              transferRouteSummary.onSwap();
-            }}
-            style={({ pressed }) => [
-              styles.transferRoutePill,
-              {
-                marginLeft: theme.spacing.md,
-                marginRight: theme.spacing.sm,
-                backgroundColor: theme.colors.surface,
-                borderColor: theme.colors.border,
-                borderWidth: theme.borderWidth.hairline,
-                borderRadius: theme.radius.md,
-                paddingHorizontal: theme.spacing.md,
-              },
-              pressed && transferRouteSummary.onSwap && { opacity: theme.opacity.pressed },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
-              style={{
-                flexShrink: 1,
-                color: theme.colors.text,
-                fontSize: theme.fontSize.xs,
-                fontWeight: theme.fontWeight.semibold,
-              }}
-            >
-              {transferRouteSummary.sourceName}
-            </Text>
-            <AppIcon
-              name="arrow-forward"
-              size={14}
-              color={txType === 'repayment' ? theme.colors.action : theme.colors.transfer}
+          {showLeftFade ? (
+            <View
+              pointerEvents="none"
+              style={[styles.edgeFadeLeft, { backgroundImage: leftEdgeFadeBg }]}
             />
-            <Text
-              numberOfLines={1}
-              style={{
-                flexShrink: 1,
-                color: theme.colors.text,
-                fontSize: theme.fontSize.xs,
-                fontWeight: theme.fontWeight.semibold,
-              }}
-            >
-              {transferRouteSummary.targetName}
-            </Text>
-            {transferRouteSummary.onSwap ? (
-              <View style={styles.transferSwapCue}>
-                <AppIcon name="swap-horizontal" size={15} color={theme.colors.transfer} />
-              </View>
-            ) : null}
-          </Pressable>
-        ) : (
-          <View style={styles.transferFallbackSpacer} />
-        )}
+          ) : null}
+
+          {showRightFade ? (
+            <View
+              pointerEvents="none"
+              style={[styles.edgeFadeRight, { backgroundImage: rightEdgeFadeBg }]}
+            />
+          ) : null}
+        </View>
 
         {!hideDateButton ? (
           <Pressable
@@ -751,7 +795,7 @@ export function RecordKeypad({
             style={({ pressed }) => [
               styles.dateCard,
               {
-                marginLeft: !usesRouteSummaryStrip ? theme.spacing.xs : 0,
+                marginLeft: theme.spacing.xs,
                 backgroundColor: theme.colors.surface,
                 borderColor: theme.colors.border,
                 borderRadius: theme.radius.md,
@@ -781,7 +825,9 @@ export function RecordKeypad({
           style={{
             paddingHorizontal: theme.spacing.sm,
             paddingTop: theme.spacing.sm,
-            paddingBottom: includeBottomInset ? Math.max(insets.bottom, theme.spacing.sm) : theme.spacing.sm,
+            paddingBottom: includeBottomInset
+              ? Math.max(insets.bottom, theme.spacing.sm)
+              : theme.spacing.sm,
             gap: theme.spacing.sm,
           }}
         >
@@ -952,9 +998,6 @@ const styles = StyleSheet.create({
     width: '100%',
     flexGrow: 0,
   },
-  transferFallbackSpacer: {
-    flex: 1,
-  },
   edgeFadeLeft: {
     position: 'absolute',
     left: 0,
@@ -969,17 +1012,6 @@ const styles = StyleSheet.create({
     bottom: 0,
     width: 38,
   },
-  transferRoutePill: {
-    flex: 1,
-    minHeight: 46,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  transferSwapCue: {
-    marginLeft: 'auto',
-    paddingLeft: 4,
-  },
   accountsRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -987,8 +1019,12 @@ const styles = StyleSheet.create({
   accountCard: {
     minHeight: 46,
     minWidth: 88,
-    maxWidth: 140,
+    maxWidth: 152,
     justifyContent: 'center',
+  },
+  accountNameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   keyRow: {
     flexDirection: 'row',

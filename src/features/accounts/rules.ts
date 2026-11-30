@@ -1,11 +1,20 @@
+/**
+ * 账户模板类型、分类锁定、账户信息扩展字段与三开关层级的权威规则。
+ */
 import { isValidIsoDate } from '../../shared/date/date';
 import { formatCentsToYuan, MAX_AMOUNT_CENTS } from '../../shared/money/money';
 import {
   ACCOUNT_CATEGORY_METAS,
+  ACCOUNT_GROUP_METAS,
+  ACCOUNT_TEMPLATE_METAS,
   type Account,
   type AccountCategory,
   type AccountCategoryMeta,
+  type AccountGroupKey,
+  type AccountGroupMeta,
   type AccountKind,
+  type AccountTemplateMeta,
+  type AccountTemplateType,
   type CreateAccountInput,
   type NetWorthSummary,
   type UpdateAccountInput,
@@ -15,15 +24,93 @@ export const MAX_ACCOUNT_NAME_LENGTH = 24;
 export const MAX_ACCOUNT_NOTE_LENGTH = 80;
 export const MAX_CARD_NUMBER_LENGTH = 32;
 export const MAX_BANK_TEXT_LENGTH = 40;
+export const MAX_COUNTERPARTY_LENGTH = 40;
+/** 年利率上限 100%（10000 基点） */
+export const MAX_INTEREST_RATE_BP = 10_000;
+/** 固定存款存期上限 600 个月（50 年） */
+export const MAX_DEPOSIT_TERM_MONTHS = 600;
+/** 到期提醒提前天数上限 */
+export const MAX_REMINDER_DAYS_BEFORE = 7;
 
-/** 账户性质由类型唯一决定：信用卡 / 信用付与借款 / 负债为负债，其余均为资产 */
-export function kindForCategory(category: AccountCategory): AccountKind {
-  return getAccountCategoryMeta(category).defaultKind;
+/** 账户信息扩展字段（各模板按需开放，未开放一律归 null） */
+export interface AccountExtraInfo {
+  statementDay: number | null;
+  repaymentDay: number | null;
+  creditLimitCents: number | null;
+  counterparty: string | null;
+  interestRateBp: number | null;
+  interestStartDate: string | null;
+  depositTermMonths: number | null;
+  depositStartDate: string | null;
+  reminderDaysBefore: number | null;
 }
 
-/** 仅储蓄卡与信用卡两类银行卡账户支持卡号 / 银行 / 开户行 / 开户日期信息 */
-export function supportsCardInfo(category: AccountCategory): boolean {
-  return category === 'bank' || category === 'credit';
+export interface AccountExtraInfoInput {
+  statementDay?: number | null;
+  repaymentDay?: number | null;
+  creditLimitCents?: number | null;
+  counterparty?: string | null;
+  interestRateBp?: number | null;
+  interestStartDate?: string | null;
+  depositTermMonths?: number | null;
+  depositStartDate?: string | null;
+  reminderDaysBefore?: number | null;
+}
+
+/** 由细分子类型唯一推导模板类型（新建缺省与存量迁移共用口径） */
+export function templateForCategory(category: AccountCategory): AccountTemplateType {
+  switch (category) {
+    case 'credit':
+      return 'credit';
+    case 'loan':
+      return 'debt';
+    case 'investment':
+      return 'investment';
+    case 'stored':
+      return 'stored';
+    case 'lent':
+      return 'lent';
+    default:
+      return 'funds';
+  }
+}
+
+export function getAccountTemplateMeta(templateType: AccountTemplateType): AccountTemplateMeta {
+  return (
+    ACCOUNT_TEMPLATE_METAS.find((item) => item.value === templateType) ??
+    ACCOUNT_TEMPLATE_METAS[1]!
+  );
+}
+
+/** 账户性质由模板类型唯一决定：credit / debt 为负债，其余为资产 */
+export function kindForTemplate(templateType: AccountTemplateType): AccountKind {
+  return getAccountTemplateMeta(templateType).kind;
+}
+
+/** 账户性质由类型唯一决定（经模板映射，与 kindForTemplate 恒一致） */
+export function kindForCategory(category: AccountCategory): AccountKind {
+  return kindForTemplate(templateForCategory(category));
+}
+
+/** 资产页展示分组归属：debt→信用账户，lent→投资理财 */
+export function groupForTemplate(templateType: AccountTemplateType): AccountGroupKey {
+  return getAccountTemplateMeta(templateType).groupKey;
+}
+
+export function getAccountGroupMeta(groupKey: AccountGroupKey): AccountGroupMeta {
+  return (
+    ACCOUNT_GROUP_METAS.find((item) => item.value === groupKey) ?? ACCOUNT_GROUP_METAS[1]!
+  );
+}
+
+/** 账户信息（原卡面信息）所有模板均可填写 */
+export function supportsAccountInfo(_category: AccountCategory): boolean {
+  return true;
+}
+
+/** 欠款 / 借出为虚拟账户：只可转账，禁支出 / 收入 / 退款入账 / 还款（两端均禁） */
+export function isTransferOnlyTemplate(templateType: AccountTemplateType): boolean {
+  return templateType === 'debt' || templateType === 'lent';
 }
 
 export function getAccountCategoryMeta(category: AccountCategory): AccountCategoryMeta {
@@ -54,14 +141,24 @@ export function validateAccountBalanceCents(balanceCents: number): number {
   return balanceCents;
 }
 
-/** 银行卡信息字段统一裁剪；非银行卡类型一律清空，开户日期须为合法 ISO 日期或空串 */
-export function normalizeAccountCardInfo(
-  category: AccountCategory,
-  input: { cardNumber?: string; bankName?: string; bankBranch?: string; openedOn?: string }
-): { cardNumber: string; bankName: string; bankBranch: string; openedOn: string } {
-  if (!supportsCardInfo(category)) {
-    return { cardNumber: '', bankName: '', bankBranch: '', openedOn: '' };
+/** 校验模板类型与子类型匹配（新建时强制；不匹配直接拒绝） */
+export function validateTemplateCategoryMatch(
+  templateType: AccountTemplateType,
+  category: AccountCategory
+): void {
+  const meta = getAccountTemplateMeta(templateType);
+  if (!meta.categories.includes(category)) {
+    throw new Error(`账户类型「${getAccountCategoryMeta(category).label}」不属于「${meta.label}」模板`);
   }
+}
+
+/** 账户信息字段统一裁剪（所有模板可填）；开户日期须为合法 ISO 日期或空串 */
+export function normalizeAccountCardInfo(input: {
+  cardNumber?: string;
+  bankName?: string;
+  bankBranch?: string;
+  openedOn?: string;
+}): { cardNumber: string; bankName: string; bankBranch: string; openedOn: string } {
   const cardNumber = (input.cardNumber ?? '').trim();
   const bankName = (input.bankName ?? '').trim();
   const bankBranch = (input.bankBranch ?? '').trim();
@@ -78,11 +175,137 @@ export function normalizeAccountCardInfo(
   return { cardNumber, bankName, bankBranch, openedOn };
 }
 
-/** 汇总可一键复制的账户基础信息文本（用于银行卡详情快捷整段复制，空项自动省略） */
+function normalizeDayOfMonth(value: number | null | undefined, label: string): number | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  if (!Number.isInteger(value) || value < 1 || value > 31) {
+    throw new Error(`${label}须为 1-31 的整数`);
+  }
+  return value;
+}
+
+function normalizeOptionalIsoDate(value: string | null | undefined, label: string): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (!isValidIsoDate(trimmed)) {
+    throw new Error(`${label}格式无效`);
+  }
+  return trimmed;
+}
+
+/**
+ * 模板专属扩展字段规整：
+ * - statementDay / creditLimitCents 仅 credit；repaymentDay 与到期提醒 credit / debt / lent 开放；
+ * - interestRateBp debt / lent / investment 开放；interestStartDate 仅 debt / lent；
+ * - depositTermMonths / depositStartDate 仅 investment；counterparty 全模板开放；
+ * - 未开放模板一律清空为 null，避免脏数据落库。
+ */
+export function normalizeAccountExtraInfo(
+  templateType: AccountTemplateType,
+  input: AccountExtraInfoInput
+): AccountExtraInfo {
+  const isCredit = templateType === 'credit';
+  const hasDueDay = isCredit || templateType === 'debt' || templateType === 'lent';
+  const hasDailyInterest = templateType === 'debt' || templateType === 'lent';
+  const hasInterestRate = hasDailyInterest || templateType === 'investment';
+  const isInvestment = templateType === 'investment';
+
+  const counterpartyRaw = (input.counterparty ?? '').trim();
+  if (counterpartyRaw.length > MAX_COUNTERPARTY_LENGTH) {
+    throw new Error(`对方 / 归属人不能超过 ${MAX_COUNTERPARTY_LENGTH} 个字符`);
+  }
+
+  let creditLimitCents: number | null = null;
+  if (isCredit && input.creditLimitCents !== null && input.creditLimitCents !== undefined) {
+    if (
+      !Number.isSafeInteger(input.creditLimitCents) ||
+      input.creditLimitCents < 0 ||
+      input.creditLimitCents > MAX_AMOUNT_CENTS
+    ) {
+      throw new Error('信用额度须为非负整数（分）且在有效范围内');
+    }
+    creditLimitCents = input.creditLimitCents;
+  }
+
+  let interestRateBp: number | null = null;
+  if (hasInterestRate && input.interestRateBp !== null && input.interestRateBp !== undefined) {
+    if (
+      !Number.isInteger(input.interestRateBp) ||
+      input.interestRateBp < 0 ||
+      input.interestRateBp > MAX_INTEREST_RATE_BP
+    ) {
+      throw new Error(`年利率须为 0-${MAX_INTEREST_RATE_BP} 的基点整数（1bp=0.01%）`);
+    }
+    interestRateBp = input.interestRateBp;
+  }
+
+  let depositTermMonths: number | null = null;
+  if (isInvestment && input.depositTermMonths !== null && input.depositTermMonths !== undefined) {
+    if (
+      !Number.isInteger(input.depositTermMonths) ||
+      input.depositTermMonths < 1 ||
+      input.depositTermMonths > MAX_DEPOSIT_TERM_MONTHS
+    ) {
+      throw new Error(`存期须为 1-${MAX_DEPOSIT_TERM_MONTHS} 的整数月`);
+    }
+    depositTermMonths = input.depositTermMonths;
+  }
+
+  let reminderDaysBefore: number | null = null;
+  if (hasDueDay && input.reminderDaysBefore !== null && input.reminderDaysBefore !== undefined) {
+    if (
+      !Number.isInteger(input.reminderDaysBefore) ||
+      input.reminderDaysBefore < 0 ||
+      input.reminderDaysBefore > MAX_REMINDER_DAYS_BEFORE
+    ) {
+      throw new Error(`提前提醒天数须为 0-${MAX_REMINDER_DAYS_BEFORE} 的整数（0=不提醒）`);
+    }
+    reminderDaysBefore = input.reminderDaysBefore;
+  }
+
+  return {
+    statementDay: isCredit ? normalizeDayOfMonth(input.statementDay, '出账日') : null,
+    repaymentDay: hasDueDay ? normalizeDayOfMonth(input.repaymentDay, '还款 / 收款日') : null,
+    creditLimitCents,
+    counterparty: counterpartyRaw || null,
+    interestRateBp,
+    interestStartDate: hasDailyInterest
+      ? normalizeOptionalIsoDate(input.interestStartDate, '起息日')
+      : null,
+    depositTermMonths,
+    depositStartDate: isInvestment
+      ? normalizeOptionalIsoDate(input.depositStartDate, '起存日')
+      : null,
+    reminderDaysBefore,
+  };
+}
+
+/** 汇总可一键复制的账户信息文本（空项自动省略） */
 export function formatAccountCardCopyText(
-  account: Pick<Account, 'name' | 'cardNumber' | 'bankName' | 'bankBranch' | 'openedOn'>
+  account: Pick<
+    Account,
+    | 'name'
+    | 'cardNumber'
+    | 'bankName'
+    | 'bankBranch'
+    | 'openedOn'
+    | 'counterparty'
+    | 'statementDay'
+    | 'repaymentDay'
+    | 'creditLimitCents'
+    | 'templateType'
+  >
 ): string {
   const lines: string[] = [`名称：${account.name}`];
+  if (account.counterparty) {
+    lines.push(`对方：${account.counterparty}`);
+  }
   if (account.bankName) {
     lines.push(`银行：${account.bankName}`);
   }
@@ -95,7 +318,31 @@ export function formatAccountCardCopyText(
   if (account.openedOn) {
     lines.push(`开户日期：${account.openedOn}`);
   }
+  if (account.statementDay !== null) {
+    lines.push(`出账日：每月 ${account.statementDay} 日`);
+  }
+  if (account.repaymentDay !== null) {
+    const label = account.templateType === 'lent' ? '收款日' : '还款日';
+    lines.push(`${label}：每月 ${account.repaymentDay} 日`);
+  }
+  if (account.creditLimitCents !== null) {
+    lines.push(`额度：${formatCentsToYuan(account.creditLimitCents)}`);
+  }
   return lines.join('\n');
+}
+
+/**
+ * 三开关层级不变式（净资产 ⊆ 总资产）：
+ * 关闭「计入总资产」时强制关闭「计入净资产」；开启净资产必须同时计入总资产。
+ */
+export function enforceSwitchHierarchy(flags: {
+  includeInTotalAssets: boolean;
+  includeInNetWorth: boolean;
+}): { includeInTotalAssets: boolean; includeInNetWorth: boolean } {
+  if (!flags.includeInTotalAssets) {
+    return { includeInTotalAssets: false, includeInNetWorth: false };
+  }
+  return { includeInTotalAssets: true, includeInNetWorth: flags.includeInNetWorth };
 }
 
 export function normalizeCreateAccountInput(input: CreateAccountInput): CreateAccountInput {
@@ -105,38 +352,54 @@ export function normalizeCreateAccountInput(input: CreateAccountInput): CreateAc
   if (note.length > MAX_ACCOUNT_NOTE_LENGTH) {
     throw new Error(`账户备注不能超过 ${MAX_ACCOUNT_NOTE_LENGTH} 个字符`);
   }
+  const templateType = input.templateType ?? templateForCategory(input.category);
+  validateTemplateCategoryMatch(templateType, input.category);
   const includeInNetWorth = input.includeInNetWorth ?? true;
+  const switches = enforceSwitchHierarchy({
+    includeInTotalAssets: input.includeInTotalAssets ?? includeInNetWorth,
+    includeInNetWorth,
+  });
   return {
     ...input,
     name,
+    templateType,
     initialBalanceCents,
-    includeInNetWorth,
-    includeInTotalAssets: input.includeInTotalAssets ?? includeInNetWorth,
+    ...switches,
     isSelectable: input.isSelectable ?? true,
     note,
-    ...normalizeAccountCardInfo(input.category, input),
+    ...normalizeAccountCardInfo(input),
+    ...normalizeAccountExtraInfo(templateType, input),
   };
 }
 
-export function normalizeUpdateAccountInput(input: UpdateAccountInput): UpdateAccountInput {
+/** 编辑规整：模板类型与子类型创建后锁定（沿用原值），其余字段可改 */
+export function normalizeUpdateAccountInput(
+  existing: Pick<Account, 'templateType' | 'category'>,
+  input: UpdateAccountInput
+): UpdateAccountInput {
   const name = validateAccountName(input.name);
   const note = input.note.trim();
   if (note.length > MAX_ACCOUNT_NOTE_LENGTH) {
     throw new Error(`账户备注不能超过 ${MAX_ACCOUNT_NOTE_LENGTH} 个字符`);
   }
+  const switches = enforceSwitchHierarchy({
+    includeInTotalAssets: input.includeInTotalAssets,
+    includeInNetWorth: input.includeInNetWorth,
+  });
   return {
     ...input,
     name,
+    ...switches,
     note,
-    ...normalizeAccountCardInfo(input.category, input),
+    ...normalizeAccountCardInfo(input),
+    ...normalizeAccountExtraInfo(existing.templateType, input),
   };
 }
 
 /**
- * 权威汇总规则：计算总资产、总负债与净资产（三开关相互独立）。
- * - 已归档账户一律不参与任何统计。
+ * 权威汇总规则：计算总资产、总负债与净资产（净资产 ⊆ 总资产，归档一律排除）。
  * - 总资产 = 未归档且 includeInTotalAssets 的账户中 balanceCents >= 0 之和。
- * - 总负债 = 未归档且 includeInNetWorth 的账户中 balanceCents < 0 的绝对值之和。
+ * - 总负债 = 未归档且计入统计（总资产或净资产开关）的账户中 balanceCents < 0 的绝对值之和。
  * - 净资产 = 未归档且 includeInNetWorth 的账户 balanceCents 之和（正余额自然计入净资产）。
  */
 export function computeNetWorthSummary(accounts: readonly Account[]): NetWorthSummary {
@@ -150,16 +413,17 @@ export function computeNetWorthSummary(accounts: readonly Account[]): NetWorthSu
     if (account.isArchived) {
       continue;
     }
+    const counted = account.includeInTotalAssets || account.includeInNetWorth;
     if (account.includeInTotalAssets && account.balanceCents >= 0) {
       totalAssetsCents += account.balanceCents;
     }
     if (account.includeInNetWorth) {
       netWorthCents += account.balanceCents;
-      if (account.balanceCents < 0) {
-        totalLiabilitiesCents += Math.abs(account.balanceCents);
-      }
     }
-    if (account.includeInNetWorth || account.includeInTotalAssets) {
+    if (counted && account.balanceCents < 0) {
+      totalLiabilitiesCents += Math.abs(account.balanceCents);
+    }
+    if (counted) {
       includedCount += 1;
     } else {
       excludedCount += 1;

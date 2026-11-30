@@ -1,8 +1,9 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 参考「记一笔」页面（app/record.tsx）采用 transparentModal 全屏滑动卡片 + 底部复用自制 4×4 计算键盘（RecordKeypad），输入还款金额绝不唤起系统键盘
- * - 信息层级：主（顶部还款方式切换「资产转入 / 无账户支出」+ 底部大号金额与唯一实色「保存 / =」主按钮）、次（还款路径双卡与还款后余额/欠款实时预览 + 2 列资产账户直选网格 + 日期触发块）、弱（抓手、关闭、编辑态删除与备注输入）
- * - 默认金额占位：新建且存在欠款时，将待还全额以浅色占位提示展示在金额区，直接点「保存」即全额还清，按任意数字直接输入部分金额免手删
+ * - 与「记一笔 · 转账」保持完全一致的上下双卡占满布局 + 键盘上方统一横向直选账户条：
+ *   上方「付款来源」卡（展示所选资产账户或「无账户支出」）、居中向下流向徽标、下方「还款负债」卡（实时预演还款后剩余欠款或全额还清）
+ * - 彻底移除模式切换分段条与 2 列账户网格，在键盘上方横向账户条首位提供「无账户支出」卡片，与全部资产账户一步平滑切换，零布局跳动
+ * - 手势全面优化：取消主内容区冗余 ScrollView 争抢，顶栏与双卡主舞台共享单一零跳动跟手下滑退出手势（采集首帧基准位移、支持自然斜向手势与惯性轻甩关闭）
  */
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -13,21 +14,24 @@ import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
-  ScrollView,
   StatusBar as RNStatusBar,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
-import {
-  GestureDetector,
-  useNativeGesture,
-  usePanGesture,
-  useSimultaneousGestures,
-} from 'react-native-gesture-handler';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import { orderAccountsForRecording } from '../src/features/accounts/account-order-rules';
+import { countAccountUsage } from '../src/features/accounts/usage-query';
+import {
+  addMonthsClamped,
+  allocateRepaymentToCycles,
+  enumerateBillingCycles,
+  formatBillingCycleLabel,
+} from '../src/features/accounts/billing-cycle-rules';
 import { describeAccountBalance } from '../src/features/accounts/rules';
 import { getAccountById, listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
@@ -41,46 +45,39 @@ import { DatePickerSheet } from '../src/features/transactions/components/DatePic
 import { DeleteTransactionDialog } from '../src/features/transactions/components/DeleteTransactionDialog';
 import { RecordKeypad } from '../src/features/transactions/components/RecordKeypad';
 import {
+  findEarliestExpenseDate,
+  findRepaymentFeeRows,
+  summarizeAccountTransactionsByDateRange,
+} from '../src/features/transactions/repository';
+import {
   createRepaymentTransaction,
   deleteTransaction,
   getTransactionById,
   updateRepaymentTransaction,
 } from '../src/features/transactions/service';
 import type { TransactionListItem } from '../src/features/transactions/types';
-import { getTodayIsoDate, isValidIsoDate } from '../src/shared/date/date';
+import { getTodayIsoDate, isValidIsoDate, shiftIsoDate } from '../src/shared/date/date';
 import {
   hapticLight,
   hapticMedium,
-  hapticSelection,
   hapticSuccess,
   hapticWarning,
 } from '../src/shared/haptics/haptics';
 import {
   formatCentsPlain,
   MAX_AMOUNT_CENTS,
+  parseYuanToCents,
+  truncateExcessDecimalsInput,
 } from '../src/shared/money/money';
+import { isBrandIconName, isBrandLineIconName } from '../src/shared/ui/brand-icons';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
-import { SlidingSegmentedControl } from '../src/shared/ui/SlidingSegmentedControl';
 import { useTheme } from '../src/theme/theme-context';
 
-type RepaymentSourceMode = 'asset' | 'direct';
-
-const SOURCE_MODE_OPTIONS: readonly { value: RepaymentSourceMode; label: string }[] = [
-  { value: 'asset', label: '资产转入' },
-  { value: 'direct', label: '无账户支出' },
-];
+const DIRECT_REPAYMENT_OPTION_ID = '__direct_repayment__';
 
 function firstParam(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
-}
-
-function chunkIntoPairs<T>(items: readonly T[]): (readonly [T, T | null])[] {
-  const rows: [T, T | null][] = [];
-  for (let i = 0; i < items.length; i += 2) {
-    rows.push([items[i]!, items[i + 1] ?? null]);
-  }
-  return rows;
 }
 
 export default function RepaymentScreen(): React.JSX.Element {
@@ -92,128 +89,97 @@ export default function RepaymentScreen(): React.JSX.Element {
 
   const [sheetTranslateY] = useState(() => new Animated.Value(0));
   const windowHeightRef = useRef(windowHeight);
-  const scrollOffsetYRef = useRef(0);
   const dismissingRef = useRef(false);
-  const headerDraggingRef = useRef(false);
-  const bodyDraggingRef = useRef(false);
+  const draggingRef = useRef(false);
+  const dragOriginYRef = useRef<number | null>(null);
 
   useEffect(() => {
     windowHeightRef.current = windowHeight;
   }, [windowHeight]);
 
-  const finishSwipeDismiss = useCallback(() => {
-    if (dismissingRef.current) {
-      return;
-    }
-    dismissingRef.current = true;
-    Keyboard.dismiss();
-    hapticLight();
-    Animated.timing(sheetTranslateY, {
-      toValue: Math.max(windowHeightRef.current, 600),
-      duration: 185,
-      easing: Easing.in(Easing.cubic),
-      useNativeDriver: true,
-    }).start(() => {
-      router.back();
-    });
-  }, [router, sheetTranslateY]);
+  const finishSwipeDismiss = useCallback(
+    (currentOffsetY = 0, velocityY = 0) => {
+      if (dismissingRef.current) {
+        return;
+      }
+      dismissingRef.current = true;
+      Keyboard.dismiss();
+      hapticLight();
+      const targetY = Math.max(windowHeightRef.current, 600);
+      const remaining = Math.max(80, targetY - currentOffsetY);
+      const speed = Math.max(1200, Math.abs(velocityY));
+      const duration = Math.max(115, Math.min(195, Math.round((remaining / speed) * 1000)));
+      Animated.timing(sheetTranslateY, {
+        toValue: targetY,
+        duration,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }).start(() => {
+        router.back();
+      });
+    },
+    [router, sheetTranslateY]
+  );
 
   const springSheetBack = useCallback(() => {
     Animated.spring(sheetTranslateY, {
       toValue: 0,
       useNativeDriver: true,
-      stiffness: 300,
-      damping: 30,
-      mass: 0.9,
+      stiffness: 340,
+      damping: 32,
+      mass: 0.85,
     }).start();
   }, [sheetTranslateY]);
 
-  const headerDismissPan = usePanGesture({
+  // 顶栏与上下双卡全区共用单一零冲突下滑退出手势（采集首帧偏移彻底消除 RNGH v3 激活跳动）
+  const sheetDismissPan = usePanGesture({
     enabled: true,
     disableReanimated: true,
     runOnJS: true,
-    activeOffsetY: 10,
-    failOffsetX: [-20, 20],
+    activeOffsetY: 8,
+    failOffsetY: -10,
+    failOffsetX: [-36, 36],
     onActivate: () => {
       if (dismissingRef.current) {
         return;
       }
       Keyboard.dismiss();
-      headerDraggingRef.current = true;
+      draggingRef.current = true;
+      dragOriginYRef.current = null;
     },
     onUpdate: (event) => {
-      if (!headerDraggingRef.current || dismissingRef.current) {
+      if (!draggingRef.current || dismissingRef.current) {
         return;
       }
-      sheetTranslateY.setValue(Math.max(0, event.translationY));
+      if (dragOriginYRef.current === null) {
+        dragOriginYRef.current = event.translationY;
+      }
+      const deltaY = Math.max(0, event.translationY - dragOriginYRef.current);
+      sheetTranslateY.setValue(deltaY);
     },
     onDeactivate: (event) => {
-      if (!headerDraggingRef.current || dismissingRef.current) {
+      if (!draggingRef.current || dismissingRef.current) {
         return;
       }
-      headerDraggingRef.current = false;
-      const threshold = Math.min(windowHeightRef.current * 0.24, 170);
-      const projected = event.translationY + event.velocityY * 0.14;
-      if (projected > threshold || (event.velocityY > 750 && event.translationY > 36)) {
-        finishSwipeDismiss();
+      const deltaY = Math.max(0, event.translationY - (dragOriginYRef.current ?? 0));
+      draggingRef.current = false;
+      dragOriginYRef.current = null;
+      const threshold = Math.min(windowHeightRef.current * 0.18, 130);
+      const projected = deltaY + Math.max(0, event.velocityY) * 0.14;
+      if (projected > threshold || (event.velocityY > 520 && deltaY > 24)) {
+        finishSwipeDismiss(deltaY, event.velocityY);
       } else {
         springSheetBack();
       }
     },
     onFinalize: () => {
-      if (headerDraggingRef.current && !dismissingRef.current) {
-        headerDraggingRef.current = false;
+      if (draggingRef.current && !dismissingRef.current) {
+        draggingRef.current = false;
+        dragOriginYRef.current = null;
         springSheetBack();
       }
     },
   });
-
-  const nativeScrollGesture = useNativeGesture({
-    disableReanimated: true,
-  });
-
-  const bodyDismissPan = usePanGesture({
-    enabled: true,
-    disableReanimated: true,
-    runOnJS: true,
-    activeOffsetY: 14,
-    failOffsetX: [-20, 20],
-    onActivate: (event) => {
-      if (dismissingRef.current || scrollOffsetYRef.current > 2 || event.translationY < 0) {
-        bodyDraggingRef.current = false;
-        return;
-      }
-      Keyboard.dismiss();
-      bodyDraggingRef.current = true;
-    },
-    onUpdate: (event) => {
-      if (!bodyDraggingRef.current || dismissingRef.current) {
-        return;
-      }
-      sheetTranslateY.setValue(Math.max(0, event.translationY));
-    },
-    onDeactivate: (event) => {
-      if (!bodyDraggingRef.current || dismissingRef.current) {
-        return;
-      }
-      bodyDraggingRef.current = false;
-      const threshold = Math.min(windowHeightRef.current * 0.24, 170);
-      const projected = event.translationY + event.velocityY * 0.14;
-      if (projected > threshold || (event.velocityY > 750 && event.translationY > 36)) {
-        finishSwipeDismiss();
-      } else {
-        springSheetBack();
-      }
-    },
-    onFinalize: () => {
-      if (bodyDraggingRef.current && !dismissingRef.current) {
-        bodyDraggingRef.current = false;
-        springSheetBack();
-      }
-    },
-  });
-
-  const bodyScrollGesture = useSimultaneousGestures(bodyDismissPan, nativeScrollGesture);
 
   const topInset =
     Platform.OS === 'android'
@@ -223,9 +189,12 @@ export default function RepaymentScreen(): React.JSX.Element {
   const params = useLocalSearchParams<{
     id?: string | string[];
     liabilityAccountId?: string | string[];
+    /** 从详情页「去还这一期」带入的账期出账日（YYYY-MM-DD） */
+    statementDate?: string | string[];
   }>();
   const editId = firstParam(params.id);
   const paramLiabilityId = firstParam(params.liabilityAccountId);
+  const paramStatementDate = firstParam(params.statementDate);
   const isEditing = Boolean(editId);
 
   const [liabilityAccount, setLiabilityAccount] = useState<Account | null>(null);
@@ -233,14 +202,23 @@ export default function RepaymentScreen(): React.JSX.Element {
   const [editingItem, setEditingItem] = useState<TransactionListItem | null>(null);
   const [defaultAmountCents, setDefaultAmountCents] = useState(0);
   const [amountExpr, setAmountExpr] = useState('');
-  const [sourceMode, setSourceMode] = useState<RepaymentSourceMode>('asset');
-  const [sourceAccountId, setSourceAccountId] = useState('');
+  /** 选中来源账户 ID；为 DIRECT_REPAYMENT_OPTION_ID 时表示无账户直接还款 */
+  const [selectedSourceId, setSelectedSourceId] = useState<string>(DIRECT_REPAYMENT_OPTION_ID);
   const [occurredOn, setOccurredOn] = useState(() => getTodayIsoDate());
   const [note, setNote] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
+  /** 还款手续费（元文本，默认空=0）；无账户直接还款时禁用 */
+  const [feeInput, setFeeInput] = useState('');
+  /** 还款方式：全额 / 按账期 / 提前还款（仅 credit 且已设出账日时展示选择） */
+  const [repayMode, setRepayMode] = useState<'full' | 'cycle' | 'advance'>('full');
+  const [cycleOptions, setCycleOptions] = useState<
+    { statementDate: string; netCents: number; remainingCents: number; issued: boolean }[]
+  >([]);
+  const [selectedCycleDate, setSelectedCycleDate] = useState<string | null>(null);
+  const [usageCounts, setUsageCounts] = useState<Record<string, number>>({});
 
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -249,13 +227,14 @@ export default function RepaymentScreen(): React.JSX.Element {
 
   useEffect(() => {
     let active = true;
-    const initKey = `${editId ?? ''}|${paramLiabilityId ?? ''}`;
+    const initKey = `${editId ?? ''}|${paramLiabilityId ?? ''}|${paramStatementDate ?? ''}`;
     const isFirstInit = initializedKeyRef.current !== initKey;
 
     void (async () => {
-      const [allAccounts, loadedTx] = await Promise.all([
+      const [allAccounts, loadedTx, usage] = await Promise.all([
         listAccounts(db, { includeArchived: true }),
         editId ? getTransactionById(db, editId) : Promise.resolve(null),
+        countAccountUsage(db, shiftIsoDate(getTodayIsoDate(), -90)),
       ]);
       if (!active) {
         return;
@@ -274,15 +253,66 @@ export default function RepaymentScreen(): React.JSX.Element {
 
       const currentSourceId =
         loadedTx && loadedTx.type === 'repayment' ? loadedTx.toAccountId : null;
+      // 付款来源仅真实资金类资产账户（debt / lent 虚拟账户禁还款两端）
       const selectableAssets = allAccounts.filter(
         (acc) =>
           acc.kind === 'asset' &&
+          acc.templateType !== 'debt' &&
+          acc.templateType !== 'lent' &&
           ((!acc.isArchived && acc.isSelectable) || acc.id === currentSourceId)
       );
 
       setLiabilityAccount(resolvedLiability);
       setAssetAccounts(selectableAssets);
       setEditingItem(loadedTx && loadedTx.type === 'repayment' ? loadedTx : null);
+      setUsageCounts(usage);
+
+      // 信用账期选项：各期消费净额 + 按当前欠款就近抵扣后的剩余待还（最早账期优先）
+      if (
+        resolvedLiability &&
+        resolvedLiability.templateType === 'credit' &&
+        resolvedLiability.statementDay !== null
+      ) {
+        const day = resolvedLiability.statementDay;
+        const today = getTodayIsoDate();
+        const earliest = await findEarliestExpenseDate(db, resolvedLiability.id);
+        const cycles = enumerateBillingCycles(day, today, earliest);
+        const nets = await Promise.all(
+          cycles.map((c) =>
+            summarizeAccountTransactionsByDateRange(db, resolvedLiability.id, c.startDate, c.endDate)
+          )
+        );
+        const allocated = allocateRepaymentToCycles(
+          cycles.map((c, i) => ({ statementDate: c.statementDate, netCents: nets[i]!.netExpenseCents })),
+          resolvedLiability.balanceCents < 0 ? Math.abs(resolvedLiability.balanceCents) : 0
+        );
+        if (!active) {
+          return;
+        }
+        const options = cycles.map((c, i) => ({
+          statementDate: c.statementDate,
+          netCents: nets[i]!.netExpenseCents,
+          remainingCents: allocated[i]!.remainingCents,
+          issued: c.issued,
+        }));
+        setCycleOptions(options);
+        if (isFirstInit) {
+          const paramCycle = paramStatementDate
+            ? options.find((o) => o.statementDate === paramStatementDate)
+            : undefined;
+          if (paramCycle) {
+            setRepayMode('cycle');
+            setSelectedCycleDate(paramCycle.statementDate);
+            setDefaultAmountCents(Math.max(0, paramCycle.netCents));
+          } else {
+            // 默认选中最近一期已出账账期（供「按账期还款」即点即用）
+            const latestIssued = [...options].reverse().find((o) => o.issued);
+            setSelectedCycleDate(latestIssued?.statementDate ?? options.at(-1)?.statementDate ?? null);
+          }
+        }
+      } else {
+        setCycleOptions([]);
+      }
 
       if (isFirstInit) {
         initializedKeyRef.current = initKey;
@@ -291,26 +321,30 @@ export default function RepaymentScreen(): React.JSX.Element {
 
         if (loadedTx && loadedTx.type === 'repayment') {
           setDefaultAmountCents(loadedTx.amountCents);
-          if (loadedTx.toAccountId) {
-            setSourceMode('asset');
-            setSourceAccountId(loadedTx.toAccountId);
-          } else {
-            setSourceMode('direct');
-            setSourceAccountId(selectableAssets[0]?.id ?? '');
-          }
+          setSelectedSourceId(loadedTx.toAccountId ?? DIRECT_REPAYMENT_OPTION_ID);
           setOccurredOn(loadedTx.occurredOn);
           setNote(loadedTx.note);
         } else {
-          const debtCents =
-            resolvedLiability && resolvedLiability.balanceCents < 0
-              ? Math.abs(resolvedLiability.balanceCents)
-              : 0;
-          setDefaultAmountCents(debtCents);
-          const firstAssetId = selectableAssets[0]?.id ?? '';
-          setSourceMode(firstAssetId ? 'asset' : 'direct');
-          setSourceAccountId(firstAssetId);
+          // 带账期参数进入时默认金额已在账期选项处预填，这里只补齐来源 / 日期 / 备注
+          if (!paramStatementDate) {
+            const debtCents =
+              resolvedLiability && resolvedLiability.balanceCents < 0
+                ? Math.abs(resolvedLiability.balanceCents)
+                : 0;
+            setDefaultAmountCents(debtCents);
+          }
+          setSelectedSourceId(selectableAssets[0]?.id ?? DIRECT_REPAYMENT_OPTION_ID);
           setOccurredOn(getTodayIsoDate());
           setNote('');
+          setFeeInput('');
+        }
+        // 编辑态回显关联手续费流水金额
+        if (loadedTx && loadedTx.type === 'repayment' && loadedTx.toAccountId) {
+          const feeRows = await findRepaymentFeeRows(db, loadedTx.id, loadedTx.toAccountId);
+          if (active) {
+            const feeTotal = feeRows.reduce((sum, row) => sum + row.amountCents, 0);
+            setFeeInput(feeTotal > 0 ? (feeTotal / 100).toFixed(2) : '');
+          }
         }
       }
 
@@ -320,13 +354,68 @@ export default function RepaymentScreen(): React.JSX.Element {
     return () => {
       active = false;
     };
-  }, [db, editId, paramLiabilityId, revision]);
+  }, [db, editId, paramLiabilityId, paramStatementDate, revision]);
 
-  const assetRows = useMemo(() => chunkIntoPairs(assetAccounts), [assetAccounts]);
+  const isDirectRepayment = selectedSourceId === DIRECT_REPAYMENT_OPTION_ID;
   const selectedSourceAccount = useMemo(
-    () => assetAccounts.find((acc) => acc.id === sourceAccountId) ?? null,
-    [assetAccounts, sourceAccountId]
+    () =>
+      isDirectRepayment
+        ? null
+        : (assetAccounts.find((acc) => acc.id === selectedSourceId) ?? null),
+    [assetAccounts, isDirectRepayment, selectedSourceId]
   );
+
+  /** 账户条按近 90 天常用度排序（不改选择推导） */
+  const orderedAssetAccounts = useMemo(
+    () => orderAccountsForRecording(assetAccounts, usageCounts),
+    [assetAccounts, usageCounts]
+  );
+
+  const hasBillingCycles =
+    liabilityAccount?.templateType === 'credit' &&
+    liabilityAccount.statementDay !== null &&
+    cycleOptions.length > 0;
+  const totalDebtCents =
+    liabilityAccount && liabilityAccount.balanceCents < 0
+      ? Math.abs(liabilityAccount.balanceCents)
+      : 0;
+  const selectedCycle = cycleOptions.find((o) => o.statementDate === selectedCycleDate) ?? null;
+
+  const handleSelectRepayMode = (mode: 'full' | 'cycle' | 'advance') => {
+    hapticLight();
+    setRepayMode(mode);
+    setAmountExpr('');
+    setFormError(null);
+    if (mode === 'full') {
+      setDefaultAmountCents(totalDebtCents);
+    } else if (mode === 'cycle') {
+      setDefaultAmountCents(Math.max(0, selectedCycle?.netCents ?? 0));
+    } else {
+      // 提前还款：尚未出账的本期消费净额预填，允许任意金额（不超过当前总欠款）
+      const unissued = cycleOptions.find((o) => !o.issued);
+      setDefaultAmountCents(Math.max(0, unissued?.netCents ?? 0));
+    }
+  };
+
+  const handleSelectCycle = (statementDate: string) => {
+    hapticLight();
+    setSelectedCycleDate(statementDate);
+    setAmountExpr('');
+    const option = cycleOptions.find((o) => o.statementDate === statementDate);
+    if (repayMode === 'cycle') {
+      setDefaultAmountCents(Math.max(0, option?.netCents ?? 0));
+    }
+  };
+
+  const handleShiftSelectedCycle = (deltaMonths: number) => {
+    if (!selectedCycleDate || cycleOptions.length === 0) {
+      return;
+    }
+    const next = addMonthsClamped(selectedCycleDate, deltaMonths);
+    if (cycleOptions.some((o) => o.statementDate === next)) {
+      handleSelectCycle(next);
+    }
+  };
 
   const evaluatedTypedCents = useMemo(() => evaluateAmountExpression(amountExpr), [amountExpr]);
   const effectivePreviewCents =
@@ -342,7 +431,11 @@ export default function RepaymentScreen(): React.JSX.Element {
     defaultAmountCents > 0
       ? isEditing
         ? '留空保持原金额'
-        : '留空默认全额还清'
+        : repayMode === 'cycle'
+          ? '留空默认该期消费净额'
+          : repayMode === 'advance'
+            ? '留空默认未出账消费净额'
+            : '留空默认全额还清'
       : null;
 
   const handlePressKey = (key: AmountKey) => {
@@ -394,16 +487,40 @@ export default function RepaymentScreen(): React.JSX.Element {
       amountCents = evaluated;
     }
 
+    // 新建还款不允许超过当前总欠款（编辑态按原逻辑允许任意正金额）
+    if (!isEditing && liabilityAccount && amountCents > totalDebtCents) {
+      hapticWarning();
+      setFormError('还款金额不能超过当前总欠款');
+      return;
+    }
+
+    // 手续费：>= 0 整数分；无账户直接还款无处扣费，禁用
+    let feeCents = 0;
+    if (feeInput.trim()) {
+      const parsedFee = parseYuanToCents(feeInput.trim());
+      if (parsedFee === null) {
+        hapticWarning();
+        setFormError('手续费格式无效（最多两位小数）');
+        return;
+      }
+      feeCents = parsedFee;
+    }
+    if (feeCents > 0 && isDirectRepayment) {
+      hapticWarning();
+      setFormError('无账户直接还款不支持手续费，请先选择付款账户');
+      return;
+    }
+
     if (!isValidIsoDate(occurredOn)) {
       hapticWarning();
       setFormError('还款日期格式无效');
       return;
     }
 
-    const finalSourceId = sourceMode === 'asset' ? sourceAccountId : null;
-    if (sourceMode === 'asset' && !finalSourceId) {
+    const finalSourceId = isDirectRepayment ? null : selectedSourceAccount?.id ?? null;
+    if (!isDirectRepayment && !finalSourceId) {
       hapticWarning();
-      setFormError('请选择转出资产账户，或切换为「无账户支出」');
+      setFormError('请选择转出资产账户，或选择「无账户支出」');
       return;
     }
 
@@ -421,6 +538,7 @@ export default function RepaymentScreen(): React.JSX.Element {
           amountCents,
           occurredOn,
           note,
+          feeCents,
         });
       } else if (liabilityAccount) {
         await createRepaymentTransaction(db, {
@@ -429,6 +547,7 @@ export default function RepaymentScreen(): React.JSX.Element {
           amountCents,
           occurredOn,
           note,
+          feeCents,
         });
       }
 
@@ -483,37 +602,42 @@ export default function RepaymentScreen(): React.JSX.Element {
   const liabilityCurrentBal = liabilityAccount
     ? describeAccountBalance(liabilityAccount)
     : null;
-  const liabilityProjectedBal =
+  const projectedLiabilityNetCents =
     liabilityAccount && effectivePreviewCents > 0 && !isEditing
+      ? liabilityAccount.balanceCents + effectivePreviewCents
+      : null;
+  const liabilityProjectedBal =
+    liabilityAccount && projectedLiabilityNetCents !== null
       ? describeAccountBalance({
           ...liabilityAccount,
-          balanceCents: liabilityAccount.balanceCents + effectivePreviewCents,
+          balanceCents: projectedLiabilityNetCents,
         })
       : null;
+  const willFullyClearDebt =
+    liabilityAccount !== null &&
+    liabilityAccount.balanceCents < 0 &&
+    projectedLiabilityNetCents === 0;
 
   const sourceCurrentBal = selectedSourceAccount
     ? describeAccountBalance(selectedSourceAccount)
     : null;
+  const feePreviewCents = parseYuanToCents(feeInput.trim()) ?? 0;
   const sourceProjectedBal =
     selectedSourceAccount && effectivePreviewCents > 0 && !isEditing
       ? describeAccountBalance({
           ...selectedSourceAccount,
-          balanceCents: selectedSourceAccount.balanceCents - effectivePreviewCents,
+          balanceCents:
+            selectedSourceAccount.balanceCents - effectivePreviewCents - feePreviewCents,
         })
       : null;
-
-  const routeSummary = {
-    sourceName:
-      sourceMode === 'asset'
-        ? (selectedSourceAccount?.name ?? '请选择资产')
-        : '无账户支出',
-    targetName: liabilityName,
-  };
+  const liabilityIconName = liabilityAccount?.icon ?? 'card-outline';
+  const isLiabilityFullColorBrand =
+    isBrandIconName(liabilityIconName) && !isBrandLineIconName(liabilityIconName);
 
   const keypadDisabled =
     loading ||
     (!liabilityAccount && !editingItem) ||
-    (sourceMode === 'asset' && !sourceAccountId);
+    (!isDirectRepayment && !selectedSourceAccount);
 
   return (
     <View style={styles.dismissContainer}>
@@ -540,193 +664,371 @@ export default function RepaymentScreen(): React.JSX.Element {
           edges={['top', 'left', 'right']}
           topBackgroundColor={theme.colors.surfaceRaised}
         >
-          {/* 顶部下拉退出热区 */}
-          <GestureDetector gesture={headerDismissPan}>
-            <View
-              style={{
-                backgroundColor: theme.colors.surfaceRaised,
-                borderBottomColor: theme.colors.border,
-                borderBottomWidth: theme.borderWidth.hairline,
-              }}
-            >
-              <View style={styles.dragIndicatorRow}>
-                <View
-                  style={[
-                    styles.dragIndicatorBar,
-                    {
-                      backgroundColor: theme.colors.borderStrong,
-                      borderRadius: theme.radius.full,
-                    },
-                  ]}
-                />
-              </View>
-
-              <View style={[styles.topBar, { paddingHorizontal: theme.spacing.sm }]}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="关闭"
-                  onPress={() => {
-                    hapticLight();
-                    router.back();
-                  }}
-                  hitSlop={8}
-                  style={({ pressed }) => [
-                    styles.topIconBtn,
-                    pressed && { opacity: theme.opacity.pressed },
-                  ]}
-                >
-                  <AppIcon name="close" size={24} color={theme.colors.text} />
-                </Pressable>
-
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color: theme.colors.text,
-                    fontSize: theme.fontSize.lg,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  {isEditing ? '编辑还款' : '负债还款'}
-                </Text>
-
-                {isEditing ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="删除还款记录"
-                    onPress={handleDelete}
-                    hitSlop={8}
-                    style={({ pressed }) => [
-                      styles.topIconBtn,
-                      pressed && { opacity: theme.opacity.pressed },
-                    ]}
-                  >
-                    <AppIcon name="trash-outline" size={21} color={theme.colors.expense} />
-                  </Pressable>
-                ) : (
-                  <View style={styles.topIconBtn} />
-                )}
-              </View>
-            </View>
-          </GestureDetector>
-
           <KeyboardAvoidingView
             style={styles.flex}
             behavior="padding"
             keyboardVerticalOffset={topInset}
           >
-            {/* 上方主内容区：还款方式切换 + 还款路径卡片 + 2 列资产账户直选网格 */}
-            <GestureDetector gesture={bodyScrollGesture}>
-              <ScrollView
-                style={styles.flex}
-                keyboardShouldPersistTaps="handled"
-                scrollEventThrottle={16}
-                onScroll={(e) => {
-                  scrollOffsetYRef.current = e.nativeEvent.contentOffset.y;
-                }}
-                contentContainerStyle={{
-                  paddingHorizontal: theme.spacing.md,
-                  paddingTop: theme.spacing.md,
-                  paddingBottom: theme.spacing.lg,
-                  gap: theme.spacing.md,
-                }}
-              >
-                <SlidingSegmentedControl
-                  options={SOURCE_MODE_OPTIONS}
-                  value={sourceMode}
-                  onChange={(next) => {
-                    Keyboard.dismiss();
-                    setSourceMode(next);
-                    if (next === 'asset' && !sourceAccountId && assetAccounts[0]) {
-                      setSourceAccountId(assetAccounts[0].id);
-                    }
-                    setFormError(null);
+            {/* 顶栏 + 上下双卡全区由单一无冲突下滑手势承接，任何位置下滑皆丝滑跟手退出 */}
+            <GestureDetector gesture={sheetDismissPan}>
+              <View style={styles.upperInteractiveArea}>
+                {/* 顶栏 */}
+                <View
+                  style={{
+                    backgroundColor: theme.colors.surfaceRaised,
+                    borderBottomColor: theme.colors.border,
+                    borderBottomWidth: theme.borderWidth.hairline,
                   }}
-                  fullWidth
-                  height={40}
-                  shape="pill"
-                  trackTone="surfaceRaised"
-                  textSize="sm"
-                />
+                >
+                  <View style={styles.dragIndicatorRow}>
+                    <View
+                      style={[
+                        styles.dragIndicatorBar,
+                        {
+                          backgroundColor: theme.colors.borderStrong,
+                          borderRadius: theme.radius.full,
+                        },
+                      ]}
+                    />
+                  </View>
 
-                {/* 还款路径可视化双卡（参考 TransferRoutePanel） */}
-                {sourceMode === 'asset' ? (
-                  <View style={styles.routeDualRow}>
-                    {/* 左卡：付款资产账户 */}
+                  <View style={[styles.topBar, { paddingHorizontal: theme.spacing.sm }]}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="关闭"
+                      onPress={() => finishSwipeDismiss(0, 1400)}
+                      hitSlop={8}
+                      style={({ pressed }) => [
+                        styles.topIconBtn,
+                        pressed && { opacity: theme.opacity.pressed },
+                      ]}
+                    >
+                      <AppIcon name="close" size={24} color={theme.colors.text} />
+                    </Pressable>
+
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color: theme.colors.text,
+                        fontSize: theme.fontSize.lg,
+                        fontWeight: theme.fontWeight.semibold,
+                      }}
+                    >
+                      {isEditing ? '编辑还款' : '负债还款'}
+                    </Text>
+
+                    {isEditing ? (
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="删除还款记录"
+                        onPress={handleDelete}
+                        hitSlop={8}
+                        style={({ pressed }) => [
+                          styles.topIconBtn,
+                          pressed && { opacity: theme.opacity.pressed },
+                        ]}
+                      >
+                        <AppIcon name="trash-outline" size={21} color={theme.colors.expense} />
+                      </Pressable>
+                    ) : (
+                      <View style={styles.topIconBtn} />
+                    )}
+                  </View>
+                </View>
+
+                {/* 还款方式与手续费（仅新建；账期选择仅 credit 且已设出账日） */}
+                {!isEditing ? (
+                  <View style={styles.optionsBlock}>
+                    {hasBillingCycles ? (
+                      <View style={styles.modeRow}>
+                        {(
+                          [
+                            { key: 'full', label: '全额还款' },
+                            { key: 'cycle', label: '按账期还款' },
+                            { key: 'advance', label: '提前还款' },
+                          ] as const
+                        ).map((mode) => {
+                          const selected = repayMode === mode.key;
+                          return (
+                            <Pressable
+                              key={mode.key}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected }}
+                              onPress={() => handleSelectRepayMode(mode.key)}
+                              style={({ pressed }) => [
+                                styles.modePill,
+                                {
+                                  backgroundColor: selected
+                                    ? theme.colors.actionSubtle
+                                    : theme.colors.surfaceRaised,
+                                  borderColor: selected ? theme.colors.action : theme.colors.border,
+                                  borderWidth: theme.borderWidth.hairline,
+                                  borderRadius: theme.radius.full,
+                                },
+                                pressed && { opacity: theme.opacity.pressed },
+                              ]}
+                            >
+                              <Text
+                                style={{
+                                  color: selected
+                                    ? theme.colors.actionTextOnSubtle
+                                    : theme.colors.textSecondary,
+                                  fontSize: theme.fontSize.xs,
+                                  fontWeight: selected
+                                    ? theme.fontWeight.semibold
+                                    : theme.fontWeight.regular,
+                                }}
+                              >
+                                {mode.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    ) : null}
+
+                    {hasBillingCycles && repayMode === 'cycle' && selectedCycle ? (
+                      <View style={styles.cycleRow}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="上一期"
+                          hitSlop={8}
+                          onPress={() => handleShiftSelectedCycle(-1)}
+                          style={({ pressed }) => [
+                            styles.cycleNavBtn,
+                            pressed && { opacity: theme.opacity.pressed },
+                          ]}
+                        >
+                          <AppIcon name="chevron-back" size={16} color={theme.colors.textSecondary} />
+                        </Pressable>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            flex: 1,
+                            textAlign: 'center',
+                            color: theme.colors.textSecondary,
+                            fontSize: theme.fontSize.xs,
+                          }}
+                        >
+                          {`${formatBillingCycleLabel({ statementDate: selectedCycle.statementDate, startDate: '', endDate: selectedCycle.statementDate, issued: selectedCycle.issued })} · ${selectedCycle.issued ? '已出账' : '未出账'} · 剩余待还 ${formatCentsPlain(selectedCycle.remainingCents, false)}`}
+                        </Text>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="下一期"
+                          hitSlop={8}
+                          onPress={() => handleShiftSelectedCycle(1)}
+                          style={({ pressed }) => [
+                            styles.cycleNavBtn,
+                            pressed && { opacity: theme.opacity.pressed },
+                          ]}
+                        >
+                          <AppIcon name="chevron-forward" size={16} color={theme.colors.textSecondary} />
+                        </Pressable>
+                      </View>
+                    ) : null}
+
+                    <View
+                      style={[
+                        styles.feeRow,
+                        {
+                          backgroundColor: theme.colors.surfaceRaised,
+                          borderColor: theme.colors.border,
+                          borderWidth: theme.borderWidth.hairline,
+                          borderRadius: theme.radius.md,
+                          opacity: isDirectRepayment ? theme.opacity.disabled : 1,
+                        },
+                      ]}
+                    >
+                      <Text
+                        style={{
+                          color: theme.colors.textSecondary,
+                          fontSize: theme.fontSize.xs,
+                        }}
+                      >
+                        手续费
+                      </Text>
+                      <TextInput
+                        accessibilityLabel="还款手续费"
+                        value={isDirectRepayment ? '' : feeInput}
+                        onChangeText={(text) => {
+                          setFeeInput(truncateExcessDecimalsInput(text));
+                          if (formError) {
+                            setFormError(null);
+                          }
+                        }}
+                        editable={!isDirectRepayment}
+                        keyboardType="decimal-pad"
+                        placeholder={isDirectRepayment ? '无账户还款不可用' : '选填，元'}
+                        placeholderTextColor={theme.colors.placeholder}
+                        style={[
+                          styles.feeInput,
+                          styles.tabular,
+                          { color: theme.colors.text },
+                        ]}
+                      />
+                    </View>
+                  </View>
+                ) : null}
+
+                {/* 上下双卡占满主舞台（与转账界面视觉和结构完全一致，切换来源零跳动） */}
+                <View style={styles.routeStage}>
+                  <View style={styles.cardsColumn}>
+                    {/* 上卡：付款来源（资产账户 或 无账户支出，由键盘上方横向账户条统一选择） */}
                     <View
                       style={[
                         styles.routeCard,
                         theme.elevation.card,
                         {
-                          backgroundColor: theme.colors.surfaceRaised,
+                          backgroundColor: theme.colors.actionSubtle,
                           borderColor: theme.colors.action,
                           borderWidth: theme.borderWidth.focus,
-                          padding: 11,
+                          paddingHorizontal: 15,
+                          paddingVertical: 13,
                           borderRadius: theme.radius.lg,
                         },
                       ]}
                     >
-                      <View style={styles.roleRow}>
-                        <View
-                          style={[styles.roleDot, { backgroundColor: theme.colors.action }]}
-                        />
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            color: theme.colors.actionTextOnSubtle,
-                            fontSize: theme.fontSize.xs,
-                            fontWeight: theme.fontWeight.semibold,
-                          }}
-                        >
-                          转出资产
-                        </Text>
-                      </View>
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          color: theme.colors.text,
-                          fontSize: theme.fontSize.base,
-                          fontWeight: theme.fontWeight.semibold,
-                          marginTop: theme.spacing.xs,
-                        }}
-                      >
-                        {selectedSourceAccount?.name ?? '请选择资产'}
-                      </Text>
-                      {sourceCurrentBal ? (
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.tabular,
-                            {
-                              color: theme.colors.textMuted,
+                      <View style={styles.cardHeaderRow}>
+                        <View style={styles.roleWrap}>
+                          <View
+                            style={[styles.roleDot, { backgroundColor: theme.colors.action }]}
+                          />
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: theme.colors.actionTextOnSubtle,
                               fontSize: theme.fontSize.xs,
-                              marginTop: 4,
+                              fontWeight: theme.fontWeight.semibold,
+                            }}
+                          >
+                            {isDirectRepayment ? '直接还款' : '付款账户'}
+                          </Text>
+                        </View>
+
+                        <View
+                          style={[
+                            styles.activePill,
+                            {
+                              backgroundColor: theme.colors.surfaceRaised,
+                              borderRadius: theme.radius.full,
                             },
                           ]}
                         >
-                          {sourceProjectedBal
-                            ? `${sourceCurrentBal.amountText} → ${sourceProjectedBal.amountText}`
-                            : `${sourceCurrentBal.caption} ${sourceCurrentBal.amountText}`}
-                        </Text>
+                          <Text
+                            style={{
+                              color: theme.colors.actionTextOnSubtle,
+                              fontSize: 11,
+                              fontWeight: theme.fontWeight.semibold,
+                            }}
+                          >
+                            下方切换
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.cardMainRow}>
+                        <View
+                          style={[
+                            styles.cardIconWrap,
+                            // 全彩品牌图标满幅去壳；线框 / 普通图标保留底壳
+                            !isDirectRepayment &&
+                            selectedSourceAccount &&
+                            isBrandIconName(selectedSourceAccount.icon) &&
+                            !isBrandLineIconName(selectedSourceAccount.icon)
+                              ? null
+                              : {
+                                  backgroundColor: theme.colors.surfaceRaised,
+                                  borderRadius: theme.radius.md,
+                                },
+                          ]}
+                        >
+                          <AppIcon
+                            name={
+                              isDirectRepayment
+                                ? 'cash-outline'
+                                : (selectedSourceAccount?.icon ?? 'wallet-outline')
+                            }
+                            size={
+                              !isDirectRepayment &&
+                              selectedSourceAccount &&
+                              isBrandIconName(selectedSourceAccount.icon) &&
+                              !isBrandLineIconName(selectedSourceAccount.icon)
+                                ? 44
+                                : 22
+                            }
+                            color={theme.colors.action}
+                          />
+                        </View>
+
+                        <View style={styles.cardNameCol}>
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: theme.colors.actionTextOnSubtle,
+                              fontSize: theme.fontSize.lg,
+                              fontWeight: theme.fontWeight.semibold,
+                            }}
+                          >
+                            {isDirectRepayment
+                              ? '无账户支出'
+                              : (selectedSourceAccount?.name ?? '请选择付款账户')}
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.tabular,
+                              {
+                                color: theme.colors.actionTextOnSubtle,
+                                fontSize: theme.fontSize.xs,
+                                marginTop: 2,
+                                opacity: 0.85,
+                              },
+                            ]}
+                          >
+                            {isDirectRepayment
+                              ? '仅减少负债欠款，不扣本地资产'
+                              : sourceCurrentBal
+                                ? `${sourceCurrentBal.caption} ${sourceCurrentBal.amountText}`
+                                : '在下方横向列表点选账户'}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {sourceProjectedBal ? (
+                        <View
+                          style={[
+                            styles.previewStrip,
+                            {
+                              backgroundColor: theme.colors.surfaceRaised,
+                              borderRadius: theme.radius.sm,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}
+                          >
+                            还款后
+                          </Text>
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.tabular,
+                              {
+                                color: sourceProjectedBal.isDebt
+                                  ? theme.colors.expense
+                                  : theme.colors.textSecondary,
+                                fontSize: theme.fontSize.xs,
+                                fontWeight: theme.fontWeight.semibold,
+                              },
+                            ]}
+                          >
+                            {sourceProjectedBal.caption} {sourceProjectedBal.amountText}
+                          </Text>
+                        </View>
                       ) : null}
                     </View>
 
-                    <View
-                      style={[
-                        styles.arrowBadge,
-                        {
-                          backgroundColor: theme.colors.actionSubtle,
-                          borderRadius: theme.radius.full,
-                        },
-                      ]}
-                    >
-                      <AppIcon
-                        name="arrow-forward"
-                        size={16}
-                        color={theme.colors.actionTextOnSubtle}
-                      />
-                    </View>
-
-                    {/* 右卡：还款负债账户 */}
+                    {/* 下卡：目标还款负债账户 */}
                     <View
                       style={[
                         styles.routeCard,
@@ -735,281 +1037,148 @@ export default function RepaymentScreen(): React.JSX.Element {
                           backgroundColor: theme.colors.surfaceRaised,
                           borderColor: theme.colors.border,
                           borderWidth: theme.borderWidth.hairline,
-                          padding: 12,
+                          paddingHorizontal: 16,
+                          paddingVertical: 14,
                           borderRadius: theme.radius.lg,
                         },
                       ]}
                     >
-                      <View style={styles.roleRow}>
-                        <View
-                          style={[styles.roleDot, { backgroundColor: theme.colors.warning }]}
-                        />
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            color: theme.colors.textMuted,
-                            fontSize: theme.fontSize.xs,
-                            fontWeight: theme.fontWeight.semibold,
-                          }}
-                        >
-                          还款负债
-                        </Text>
-                      </View>
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          color: theme.colors.text,
-                          fontSize: theme.fontSize.base,
-                          fontWeight: theme.fontWeight.semibold,
-                          marginTop: theme.spacing.xs,
-                        }}
-                      >
-                        {liabilityName}
-                      </Text>
-                      {liabilityCurrentBal ? (
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.tabular,
-                            {
-                              color: liabilityCurrentBal.isDebt
-                                ? theme.colors.expense
-                                : theme.colors.textMuted,
+                      <View style={styles.cardHeaderRow}>
+                        <View style={styles.roleWrap}>
+                          <View
+                            style={[styles.roleDot, { backgroundColor: theme.colors.warning }]}
+                          />
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: theme.colors.textMuted,
                               fontSize: theme.fontSize.xs,
-                              marginTop: 4,
+                              fontWeight: theme.fontWeight.semibold,
+                            }}
+                          >
+                            还款负债
+                          </Text>
+                        </View>
+                      </View>
+
+                      <View style={styles.cardMainRow}>
+                        <View
+                          style={[
+                            styles.cardIconWrap,
+                            isLiabilityFullColorBrand
+                              ? null
+                              : {
+                                  backgroundColor: theme.colors.warningSubtle,
+                                  borderRadius: theme.radius.md,
+                                },
+                          ]}
+                        >
+                          <AppIcon
+                            name={liabilityIconName}
+                            size={isLiabilityFullColorBrand ? 44 : 22}
+                            color={theme.colors.warningTextOnSubtle}
+                          />
+                        </View>
+
+                        <View style={styles.cardNameCol}>
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              color: theme.colors.text,
+                              fontSize: theme.fontSize.lg,
+                              fontWeight: theme.fontWeight.semibold,
+                            }}
+                          >
+                            {liabilityName}
+                          </Text>
+                          {liabilityCurrentBal ? (
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                styles.tabular,
+                                {
+                                  color: liabilityCurrentBal.isDebt
+                                    ? theme.colors.expense
+                                    : theme.colors.textMuted,
+                                  fontSize: theme.fontSize.xs,
+                                  marginTop: 2,
+                                },
+                              ]}
+                            >
+                              {liabilityCurrentBal.caption} {liabilityCurrentBal.amountText}
+                            </Text>
+                          ) : null}
+                        </View>
+                      </View>
+
+                      {liabilityProjectedBal ? (
+                        <View
+                          style={[
+                            styles.previewStrip,
+                            {
+                              backgroundColor: willFullyClearDebt
+                                ? theme.colors.incomeSubtle
+                                : theme.colors.surface,
+                              borderRadius: theme.radius.sm,
                             },
                           ]}
                         >
-                          {liabilityProjectedBal
-                            ? `${liabilityCurrentBal.amountText} → ${liabilityProjectedBal.amountText}`
-                            : `${liabilityCurrentBal.caption} ${liabilityCurrentBal.amountText}`}
-                        </Text>
-                      ) : null}
-                    </View>
-                  </View>
-                ) : (
-                  /* 无账户支出模式单卡 */
-                  <View
-                    style={[
-                      styles.directCard,
-                      theme.elevation.card,
-                      {
-                        backgroundColor: theme.colors.surfaceRaised,
-                        borderColor: theme.colors.border,
-                        borderWidth: theme.borderWidth.hairline,
-                        borderRadius: theme.radius.lg,
-                        padding: theme.spacing.md,
-                      },
-                    ]}
-                  >
-                    <View style={styles.directCardTop}>
-                      <View
-                        style={[
-                          styles.directIconWrap,
-                          {
-                            backgroundColor: theme.colors.warningSubtle,
-                            borderRadius: theme.radius.md,
-                          },
-                        ]}
-                      >
-                        <AppIcon
-                          name={liabilityAccount?.icon ?? 'card-outline'}
-                          size={20}
-                          color={theme.colors.warningTextOnSubtle}
-                        />
-                      </View>
-                      <View style={styles.flex}>
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            color: theme.colors.text,
-                            fontSize: theme.fontSize.base,
-                            fontWeight: theme.fontWeight.semibold,
-                          }}
-                        >
-                          直接还款 · {liabilityName}
-                        </Text>
-                        {liabilityCurrentBal ? (
+                          <Text
+                            style={{
+                              color: willFullyClearDebt
+                                ? theme.colors.incomeTextOnSubtle
+                                : theme.colors.textMuted,
+                              fontSize: theme.fontSize.xs,
+                            }}
+                          >
+                            还款后
+                          </Text>
                           <Text
                             numberOfLines={1}
                             style={[
                               styles.tabular,
                               {
-                                color: liabilityCurrentBal.isDebt
-                                  ? theme.colors.expense
-                                  : theme.colors.textMuted,
+                                color: willFullyClearDebt
+                                  ? theme.colors.incomeTextOnSubtle
+                                  : liabilityProjectedBal.isDebt
+                                    ? theme.colors.expense
+                                    : theme.colors.textSecondary,
                                 fontSize: theme.fontSize.xs,
-                                marginTop: 2,
+                                fontWeight: theme.fontWeight.semibold,
                               },
                             ]}
                           >
-                            {liabilityProjectedBal
-                              ? `${liabilityCurrentBal.caption} ${liabilityCurrentBal.amountText} → ${liabilityProjectedBal.caption} ${liabilityProjectedBal.amountText}`
-                              : `${liabilityCurrentBal.caption} ${liabilityCurrentBal.amountText}`}
+                            {willFullyClearDebt
+                              ? '全额还清'
+                              : `${liabilityProjectedBal.caption} ${liabilityProjectedBal.amountText}`}
                           </Text>
-                        ) : null}
-                      </View>
-                    </View>
-
-                    <View
-                      style={[
-                        styles.directHintStrip,
-                        {
-                          backgroundColor: theme.colors.surface,
-                          borderLeftColor: theme.colors.action,
-                          borderRadius: theme.radius.sm,
-                          marginTop: theme.spacing.sm,
-                        },
-                      ]}
-                    >
-                      <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                        仅减少该负债欠款，不从本地资产账户扣款，不计入收支统计
-                      </Text>
+                        </View>
+                      ) : null}
                     </View>
                   </View>
-                )}
 
-                {/* 资产转入模式：2 列内联资产账户直选网格 */}
-                {sourceMode === 'asset' ? (
-                  assetAccounts.length === 0 ? (
+                  {/* 居中向下流向徽标 */}
+                  <View pointerEvents="none" style={styles.flowAnchor}>
                     <View
                       style={[
-                        styles.warnBanner,
+                        styles.flowCircle,
+                        theme.elevation.card,
                         {
-                          backgroundColor: theme.colors.warningSubtle,
-                          borderLeftColor: theme.colors.warning,
-                          borderRadius: theme.radius.md,
-                          padding: theme.spacing.md,
+                          backgroundColor: theme.colors.surfaceRaised,
+                          borderColor: theme.colors.borderStrong,
+                          borderWidth: theme.borderWidth.hairline,
+                          borderRadius: theme.radius.full,
                         },
                       ]}
                     >
-                      <AppIcon
-                        name="alert-circle-outline"
-                        size={18}
-                        color={theme.colors.warningTextOnSubtle}
-                      />
-                      <Text
-                        style={{
-                          color: theme.colors.warningTextOnSubtle,
-                          fontSize: theme.fontSize.sm,
-                          marginLeft: theme.spacing.sm,
-                          flex: 1,
-                        }}
-                      >
-                        暂无可用资产账户，请切换至「无账户支出」直接还款
-                      </Text>
+                      <AppIcon name="arrow-down" size={18} color={theme.colors.action} />
                     </View>
-                  ) : (
-                    <View style={{ gap: theme.spacing.sm }}>
-                      <Text
-                        style={{
-                          color: theme.colors.textSecondary,
-                          fontSize: theme.fontSize.xs,
-                          fontWeight: theme.fontWeight.semibold,
-                          paddingHorizontal: 2,
-                        }}
-                      >
-                        选择转出资产账户
-                      </Text>
-                      {assetRows.map(([left, right]) => (
-                        <View key={left.id} style={styles.gridRow}>
-                          {[left, right].map((acc, colIdx) => {
-                            if (!acc) {
-                              return <View key={`empty-${colIdx}`} style={styles.gridCell} />;
-                            }
-                            const selected = acc.id === sourceAccountId;
-                            const bal = describeAccountBalance(acc);
-                            return (
-                              <Pressable
-                                key={acc.id}
-                                accessibilityRole="button"
-                                accessibilityLabel={`${acc.name}，${bal.caption} ${bal.amountText}`}
-                                accessibilityState={{ selected }}
-                                onPress={() => {
-                                  Keyboard.dismiss();
-                                  hapticSelection();
-                                  setSourceAccountId(acc.id);
-                                  setFormError(null);
-                                }}
-                                style={({ pressed }) => [
-                                  styles.gridCell,
-                                  styles.accountGridCard,
-                                  theme.elevation.card,
-                                  {
-                                    backgroundColor: selected
-                                      ? theme.colors.actionSubtle
-                                      : theme.colors.surfaceRaised,
-                                    borderColor: selected
-                                      ? theme.colors.action
-                                      : theme.colors.border,
-                                    borderWidth: selected
-                                      ? theme.borderWidth.focus
-                                      : theme.borderWidth.hairline,
-                                    paddingHorizontal: selected ? 11 : 12,
-                                    paddingVertical: selected ? 9 : 10,
-                                    borderRadius: theme.radius.md,
-                                  },
-                                  pressed && { opacity: theme.opacity.pressed },
-                                ]}
-                              >
-                                <View
-                                  style={[
-                                    styles.gridIconWrap,
-                                    {
-                                      backgroundColor: selected
-                                        ? theme.colors.surfaceRaised
-                                        : theme.colors.actionSubtle,
-                                      borderRadius: theme.radius.sm,
-                                    },
-                                  ]}
-                                >
-                                  <AppIcon
-                                    name={acc.icon}
-                                    size={16}
-                                    color={theme.colors.actionTextOnSubtle}
-                                  />
-                                </View>
-                                <View style={styles.flex}>
-                                  <Text
-                                    numberOfLines={1}
-                                    style={{
-                                      color: selected
-                                        ? theme.colors.actionTextOnSubtle
-                                        : theme.colors.text,
-                                      fontSize: theme.fontSize.sm,
-                                      fontWeight: theme.fontWeight.semibold,
-                                    }}
-                                  >
-                                    {acc.name}
-                                  </Text>
-                                  <Text
-                                    numberOfLines={1}
-                                    style={[
-                                      styles.tabular,
-                                      {
-                                        color: selected
-                                          ? theme.colors.actionTextOnSubtle
-                                          : theme.colors.textMuted,
-                                        fontSize: theme.fontSize.xs,
-                                        marginTop: 1,
-                                      },
-                                    ]}
-                                  >
-                                    {bal.amountText}
-                                  </Text>
-                                </View>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      ))}
-                    </View>
-                  )
-                ) : null}
-              </ScrollView>
+                  </View>
+                </View>
+              </View>
             </GestureDetector>
 
-            {/* 底部复用自制 4×4 计算键盘：输入金额不唤起系统键盘 */}
+            {/* 底部复用统一横向账户条（含「无账户支出」+ 全部资产账户）与 4×4 自制计算键盘 */}
             <RecordKeypad
               txType="repayment"
               amountExpr={amountExpr}
@@ -1031,16 +1200,23 @@ export default function RepaymentScreen(): React.JSX.Element {
               isEditing={isEditing}
               saving={saving}
               disabled={keypadDisabled}
-              accounts={assetAccounts}
-              selectedAccountId={sourceAccountId}
-              onSelectAccount={(pickedId) => setSourceAccountId(pickedId)}
-              transferRouteSummary={routeSummary}
+              accounts={orderedAssetAccounts}
+              leadingAccountOption={{
+                id: DIRECT_REPAYMENT_OPTION_ID,
+                label: '无账户支出',
+                caption: '仅减欠款',
+              }}
+              selectedAccountId={selectedSourceId}
+              onSelectAccount={(pickedId) => {
+                setSelectedSourceId(pickedId);
+                setFormError(null);
+              }}
               occurredOn={occurredOn}
               onPressDate={() => {
                 hapticLight();
                 setDateSheetOpen(true);
               }}
-              selectedCategoryLabel={null}
+              selectedCategoryLabel={isDirectRepayment ? '直接还款' : '资产账户还款'}
               formError={formError}
               notePlaceholder="账单还款、提前结清等..."
               noteAccessibilityLabel="还款备注"
@@ -1077,6 +1253,7 @@ export default function RepaymentScreen(): React.JSX.Element {
 const styles = StyleSheet.create({
   dismissContainer: {
     flex: 1,
+    backgroundColor: 'transparent',
   },
   sheetPage: {
     flex: 1,
@@ -1085,37 +1262,93 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
   },
+  upperInteractiveArea: {
+    flex: 1,
+    minHeight: 0,
+  },
   dragIndicatorRow: {
     alignItems: 'center',
+    justifyContent: 'center',
     paddingTop: 6,
     paddingBottom: 2,
   },
   dragIndicatorBar: {
-    width: 36,
+    width: 34,
     height: 4,
   },
   topBar: {
-    height: 44,
+    height: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   topIconBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  routeDualRow: {
+  optionsBlock: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    gap: 8,
+  },
+  modeRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  modePill: {
+    flex: 1,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cycleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  cycleNavBtn: {
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  feeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    minHeight: 38,
     gap: 8,
+  },
+  feeInput: {
+    flex: 1,
+    minHeight: 36,
+    paddingVertical: 4,
+    fontSize: 14,
+    textAlign: 'right',
+    includeFontPadding: false,
+  },
+  routeStage: {
+    flex: 1,
+    position: 'relative',
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+  },
+  cardsColumn: {
+    flex: 1,
+    gap: 14,
   },
   routeCard: {
     flex: 1,
-    minWidth: 0,
+    minHeight: 108,
+    justifyContent: 'space-between',
   },
-  roleRow: {
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  roleWrap: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -1125,50 +1358,45 @@ const styles = StyleSheet.create({
     height: 7,
     borderRadius: 999,
   },
-  arrowBadge: {
-    width: 30,
-    height: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
+  activePill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
   },
-  directCard: {},
-  directCardTop: {
+  cardMainRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+    marginVertical: 6,
   },
-  directIconWrap: {
-    width: 40,
-    height: 40,
+  cardIconWrap: {
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  directHintStrip: {
-    borderLeftWidth: 3,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-  },
-  warnBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderLeftWidth: 3,
-  },
-  gridRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  gridCell: {
+  cardNameCol: {
     flex: 1,
     minWidth: 0,
   },
-  accountGridCard: {
+  previewStrip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    justifyContent: 'space-between',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
   },
-  gridIconWrap: {
-    width: 32,
-    height: 32,
+  flowAnchor: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  flowCircle: {
+    width: 38,
+    height: 38,
     alignItems: 'center',
     justifyContent: 'center',
   },

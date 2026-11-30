@@ -71,6 +71,22 @@
 | [changes/0050-optional-reimbursement-tracking.md](changes/0050-optional-reimbursement-tracking.md) | 变更记录 | 已执行 | 新增设置可选「报销追踪」模块（默认关闭零干扰，支持退款抵扣与收入双口径核销，v1.10.0） |
 | [changes/0051-android-widget-and-daily-reminder.md](changes/0051-android-widget-and-daily-reminder.md) | 变更记录 | 已执行 | 新增设置可选每日记账本地提醒与零三方依赖 Android 桌面小组件（v1.10.1） |
 | [changes/0052-v2-ui-unification-and-release.md](changes/0052-v2-ui-unification-and-release.md) | 变更记录 | 已执行 | 抽离原子化共享 UI 组件、统一全仓设置与次级页视觉语言并完成 v2.0.0 终版 APK 构建校验（v2.0.0） |
+| [changes/0053-categories-overhaul-icons-and-diagnostics.md](changes/0053-categories-overhaul-icons-and-diagnostics.md) | 变更记录 | 已执行 | 分类合并列表与拖拽追随滚动、一级↔二级互转、键盘错位与默认分类重置修复、商业/银行图标扩展包及隐藏诊断日志（v2.1.0） |
+| [changes/0054-icongo-dual-mode-icons-and-ui-fixes.md](changes/0054-icongo-dual-mode-icons-and-ui-fixes.md) | 变更记录 | 已执行 | 修复账户图标浮窗展开留白、接入 icongo 双模式矢量图标、分类新建/编辑分离、转账与还款统一上下双卡/横条手势重构及平账内置键盘（v2.2.0） |
+| [changes/0055-diagnostics-backup-export-and-entry-cleanup.md](changes/0055-diagnostics-backup-export-and-entry-cleanup.md) | 变更记录 | 已执行 | 诊断日志全量插桩与三条自动清理、自动云备份默认开启并固定单文件滚动、全量设置随备份导出（Schema v6）及搜索/保存入口收敛（v2.2.0） |
+| [changes/0056-ledger-daily-balance-toggle.md](changes/0056-ledger-daily-balance-toggle.md) | 变更记录 | 已执行 | 明细页单日汇总点按切换「收支 / 结余」显示：逐日独立、默认收支模式、仅内存态不持久化（v2.2.0） |
+| [changes/0057-remove-global-icon-style.md](changes/0057-remove-global-icon-style.md) | 变更记录 | 已执行 | 移除全局图标风格偏好（备份宽容忽略旧字段）；分类恒线框、账户选择器全彩/线框分组罗列并横滑切组；全彩图标满幅去壳与浮窗键盘避让修复（v2.2.0） |
+| [changes/0058-quick-record-recommendation-promotion.md](changes/0058-quick-record-recommendation-promotion.md) | 变更记录 | 已执行 | 快捷记账常用推荐与自定义模板并存：四元组签名覆盖过滤、推荐行点按即记账与「常驻」一键固化、扇形模板优先推荐补位（v2.2.0） |
+| [changes/0060-account-name-smart-default.md](changes/0060-account-name-smart-default.md) | 变更记录 | 已执行 | 新增账户名称智能默认：占位「账户名称：xx」跟随类型 / 手动切换图标显示名，空输入保存直接落默认名，编辑态不变（v2.2.0） |
+| [changes/0061-ledger-swipe-page-haptic.md](changes/0061-ledger-swipe-page-haptic.md) | 变更记录 | 已执行 | 主界面页面主体与底栏横滑翻页成功时补选择震动，收口 `navigateToIndex` 并去除 Tab 点按双震（v2.2.0） |
+| [changes/0066-batch-record-redesign.md](changes/0066-batch-record-redesign.md) | 变更记录 | 已执行 | 快捷批量记账重做：类型分类融合弹选、复制/继承行、内置计算键盘、实时合计与原子入账（v2.2.0） |
+| [changes/0063-transaction-row-press-menu-and-copy.md](changes/0063-transaction-row-press-menu-and-copy.md) | 变更记录 | 已执行 | 明细行长按滑选动作菜单（顶层胶囊浮层 + 42px 取消死区）、左滑菜单补复制、左滑/长按/详情统一类型感知固定全序「修改→复制→删除→退款」（v2.2.0） |
+| [changes/0062-assets-drag-sort-and-recording-order.md](changes/0062-assets-drag-sort-and-recording-order.md) | 变更记录 | 已执行 | 资产页组内长按拖拽排序、四分组信用置顶、记账条常用度+手动排序双口径、新增资产变化趋势分析页（v2.2.0） |
+| [changes/0059-detailed-operation-state-logging.md](changes/0059-detailed-operation-state-logging.md) | 变更记录 | 已执行 | 诊断日志单事件聚合操作流水：before/after + steps + 耗时、失败 error 终态、模块 × 级别筛选、默认 5 MiB；隐私口径替代 0055「不含金额」（v2.2.0） |
+| [changes/0064-account-templates-billing-and-fees.md](changes/0064-account-templates-billing-and-fees.md) | 变更记录 | 已执行 | 账户六模板类型与分类锁定、账户信息扩展、信用账期与分账期还款、还款手续费、欠款/借出虚拟账户与利息、固定存款、到期提醒、三开关层级、schema v7（v2.2.0） |
+| [changes/0067-module-state-logging.md](changes/0067-module-state-logging.md) | 变更记录 | 已执行 | 其余模块诊断日志单事件聚合前后状态：settings/export/quick-record/cloud-backup 与预算/周期/报销/提醒/安全配置写入，批量导入静默防重复（v2.2.0） |
+| [changes/0068-docs-tutorial-and-rules-sync.md](changes/0068-docs-tutorial-and-rules-sync.md) | 变更记录 | 已执行 | 同步首启教程与手势技巧页至 v2.2.0 交互、AGENTS 写入用户向文案同步规则、修复变更索引缺列断表并补齐用例导航与 README 亮点（v2.2.0） |
+| [changes/0065-account-dashboard.md](changes/0065-account-dashboard.md) | 变更记录 | 已执行 | 新增单账户统计看板（账户视角累计收支 / 30 天与 12 月趋势 / 分类构成 / 月度对照）与账户详情标题栏「看板 / 编辑」双按钮（v2.2.0） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 
 ## 文档规范

@@ -28,6 +28,7 @@ afterEvaluate {
                 .replace("safeareacontext_autolinked_build", "s")
                 .replace("rnscreens_autolinked_build", "n")
                 .replace("rnworklets_autolinked_build", "w")
+                .replace("rnsvg_autolinked_build", "v")
 
             if (System.getProperty("os.name").toLowerCase().contains("windows")) {
                 def pkgs = [
@@ -36,6 +37,7 @@ afterEvaluate {
                     "3": "react-native-safe-area-context",
                     "4": "react-native-screens",
                     "5": "react-native-worklets",
+                    "6": "react-native-svg",
                 ]
                 def projRootSlash = projRoot.getAbsolutePath().replace("\\\\", "/")
                 pkgs.each { alias, pkgName ->

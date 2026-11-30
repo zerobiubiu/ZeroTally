@@ -1,7 +1,7 @@
 /**
  * 首次启动极轻量手势引导弹层：
  * - 仅在全新安装或首次见到时展示一次，关闭后持久化标记不再打扰
- * - 单屏展示 4 个核心顺手手势，一键「开始记账」即可进入，并支持跳转完整手势技巧页
+ * - 单屏展示 5 个核心顺手手势，一键「开始记账」即可进入，并支持跳转完整手势技巧页
  */
 import React, { useMemo } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -83,7 +83,7 @@ export function FirstLaunchGuideSheet({
                   marginTop: 2,
                 }}
               >
-                全部数据默认仅存本机，这 4 个手势让日常记账更轻快
+                全部数据默认仅存本机，这 5 个手势让日常记账更轻快
               </Text>
             </View>
           </View>

@@ -1,13 +1,9 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 圆润卡片视觉体系：每个一级分类渲染为独立大圆角卡片（radius.lg + elevation.card），展开的二级分类作为内嵌圆角柔和子面板（radius.md）收纳于卡内，彻底保持与明细/设置/资产页一致的柔和圆滑气质
- * - 一级分类行（CategoryRootRow）：
- *   1. 默认右侧仅显示单个柔和浅玉青圆形「+」按钮（直接添加二级分类）；已停用沉底变灰不显示「+」；
- *   2. 支持 iOS 风格平滑左滑带出「编辑 / 停用(启用) / 删除」操作菜单，按钮圆弧贴合卡片圆角；
- *   3. 长按 260ms 触发一级间卡片拖动排序（父级自动先合并全部展开的二级），整卡浮起并按 ROOT_DRAG_STRIDE 精准让位。
- * - 二级分类行（CategoryChildRow）：
- *   1. 收纳在一级卡片的内嵌圆角浅底面板中，行右侧直接以柔和圆角微胶囊展示「编辑 / 停用(启用) / 删除」；
- *   2. 长按 260ms 触发所属一级子表内拖动排序，绝不与一级分类交叉；停用项沉底变灰。
+ * - 统一合并列表卡片：全部一级分类紧贴合并在同一张圆角卡片内（与明细条目 sectionCard 保持完全一致的列表形态），
+ *   行间仅以细分割线隔开、消除独立卡片间隙；首尾行与卡片圆角自然衔接，展开的二级子面板内嵌于所属一级下方
+ * - 视觉样式零破坏：保留 40×40 柔色圆形图标、标题与子分类计数胶囊、右侧柔和浅玉青圆形「+」、iOS 风格左滑操作栏与二级内嵌浅底圆角子面板
+ * - 拖拽排序升级：长按 260ms 激活拖拽浮起态（独立圆角 + 品牌描边 + 悬浮投影），上抛 finger translationY 与 absoluteY 驱动外层边缘追随滚动
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -22,13 +18,15 @@ import {
   hapticSelection,
 } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import type { Category } from '../types';
 
 export const ROOT_ROW_HEIGHT = 64;
-export const ROOT_CARD_GAP = 10;
-export const ROOT_DRAG_STRIDE = ROOT_ROW_HEIGHT + ROOT_CARD_GAP;
+export const ROOT_CARD_GAP = 0;
+export const ROOT_DRAG_STRIDE = ROOT_ROW_HEIGHT;
 export const CHILD_ROW_HEIGHT = 50;
+export const CHILD_PANEL_EXTRA_HEIGHT = 12;
 
 const SWIPE_BTN_WIDTH = 66;
 const SWIPE_MAX_OVERDRAG = 32;
@@ -46,11 +44,15 @@ export interface CategoryRootCardProps {
   category: Category;
   childCount: number;
   expanded: boolean;
+  isFirst: boolean;
+  isLast: boolean;
+  showDivider: boolean;
   /** 同级启用一级分类索引与总数 */
   index: number;
   activeSiblingCount: number;
   /** 当前拖拽态信息 */
   isDraggingThis: boolean;
+  activeDragTranslateY?: Animated.Value;
   shiftOffsetY: number;
   anyDragging: boolean;
   isSwipeOpen: boolean;
@@ -61,10 +63,10 @@ export interface CategoryRootCardProps {
   onEdit: (cat: Category) => void;
   onToggleArchive: (cat: Category) => void;
   onDelete: (cat: Category) => void;
-  onDragStart: (id: string, index: number) => void;
-  onDragMove: (translationY: number) => void;
+  onDragStart: (id: string, index: number, absoluteY: number) => void;
+  onDragMove: (translationY: number, absoluteY: number) => void;
   onDragEnd: () => void;
-  /** 展开时嵌入同一张圆角卡片底部的二级分类子面板 */
+  /** 展开时嵌入同一张合并卡片内所属一级底部的二级分类子面板 */
   children?: React.ReactNode;
 }
 
@@ -72,9 +74,13 @@ export function CategoryRootRow({
   category,
   childCount,
   expanded,
+  isFirst,
+  isLast,
+  showDivider,
   index,
   activeSiblingCount,
   isDraggingThis,
+  activeDragTranslateY,
   shiftOffsetY,
   anyDragging,
   isSwipeOpen,
@@ -126,7 +132,7 @@ export function CategoryRootRow({
 
   const totalActionsWidth = actions.length * SWIPE_BTN_WIDTH;
   const [swipeX] = useState(() => new Animated.Value(0));
-  const [dragY] = useState(() => new Animated.Value(0));
+  const [localDragY] = useState(() => new Animated.Value(0));
   const [shiftY] = useState(() => new Animated.Value(0));
   const [dragScale] = useState(() => new Animated.Value(1));
 
@@ -171,7 +177,7 @@ export function CategoryRootRow({
 
   useEffect(() => {
     if (!isDraggingThis) {
-      dragY.setValue(0);
+      localDragY.setValue(0);
       Animated.spring(dragScale, {
         toValue: 1,
         useNativeDriver: true,
@@ -179,7 +185,7 @@ export function CategoryRootRow({
         damping: 26,
       }).start();
     }
-  }, [dragScale, dragY, isDraggingThis]);
+  }, [dragScale, isDraggingThis, localDragY]);
 
   useEffect(() => {
     Animated.spring(shiftY, {
@@ -227,13 +233,13 @@ export function CategoryRootRow({
     },
   });
 
-  // 手势 2：长按 260ms 激活一级分类卡片拖动排序
+  // 手势 2：长按 260ms 激活一级分类拖动排序，并实时上报 absoluteY 驱动外层屏幕追随滚动
   const dragPan = usePanGesture({
     enabled: canDragSort && !isSwipeOpen,
     disableReanimated: true,
     runOnJS: true,
     activateAfterLongPress: 260,
-    onActivate: () => {
+    onActivate: (event) => {
       didGestureRef.current = true;
       draggingLocalRef.current = true;
       hapticMedium();
@@ -243,21 +249,23 @@ export function CategoryRootRow({
         stiffness: 320,
         damping: 26,
       }).start();
-      onDragStart(category.id, indexRef.current);
+      onDragStart(category.id, indexRef.current, event.absoluteY);
     },
     onUpdate: (event) => {
       if (!draggingLocalRef.current) {
         return;
       }
-      dragY.setValue(event.translationY);
-      onDragMove(event.translationY);
+      if (!activeDragTranslateY) {
+        localDragY.setValue(event.translationY);
+      }
+      onDragMove(event.translationY, event.absoluteY);
     },
     onDeactivate: () => {
       if (!draggingLocalRef.current) {
         return;
       }
       draggingLocalRef.current = false;
-      dragY.setValue(0);
+      localDragY.setValue(0);
       onDragEnd();
       setTimeout(() => {
         didGestureRef.current = false;
@@ -266,7 +274,7 @@ export function CategoryRootRow({
     onFinalize: () => {
       if (draggingLocalRef.current) {
         draggingLocalRef.current = false;
-        dragY.setValue(0);
+        localDragY.setValue(0);
         onDragEnd();
         setTimeout(() => {
           didGestureRef.current = false;
@@ -298,35 +306,42 @@ export function CategoryRootRow({
   };
 
   const hasExpandedChildren = Boolean(expanded && children);
+  const topCornerRadius = isDraggingThis ? theme.radius.md : isFirst ? theme.radius.lg : 0;
+  const bottomCornerRadius = isDraggingThis ? theme.radius.md : isLast ? theme.radius.lg : 0;
+  const swipeBottomRadius = hasExpandedChildren ? 0 : bottomCornerRadius;
+  const effectiveDragAnim = activeDragTranslateY ?? localDragY;
 
   return (
     <Animated.View
       style={[
-        styles.rootCardShell,
-        isDraggingThis ? theme.elevation.floating : theme.elevation.card,
+        styles.rootItemShell,
+        isDraggingThis ? theme.elevation.floating : null,
         {
           backgroundColor: theme.colors.surfaceRaised,
-          borderRadius: theme.radius.lg,
-          borderColor: isDraggingThis ? theme.colors.action : theme.colors.border,
-          borderWidth: isDraggingThis ? 1.5 : theme.borderWidth.hairline,
+          borderTopLeftRadius: topCornerRadius,
+          borderTopRightRadius: topCornerRadius,
+          borderBottomLeftRadius: bottomCornerRadius,
+          borderBottomRightRadius: bottomCornerRadius,
+          borderColor: isDraggingThis ? theme.colors.action : 'transparent',
+          borderWidth: isDraggingThis ? 1.5 : 0,
           zIndex: isDraggingThis ? 30 : 1,
           transform: [
-            { translateY: isDraggingThis ? dragY : shiftY },
+            { translateY: isDraggingThis ? effectiveDragAnim : shiftY },
             { scale: dragScale },
           ],
         },
       ]}
     >
-      {/* 一级分类主行（独立圆角裁切，左滑按钮边缘自然贴合卡片圆弧） */}
+      {/* 一级分类主行（圆角贴合首尾行，左滑按钮完整收纳于行内） */}
       <GestureDetector gesture={combinedGesture}>
         <View
           style={[
             styles.swipeViewport,
             {
-              borderTopLeftRadius: theme.radius.lg - 1,
-              borderTopRightRadius: theme.radius.lg - 1,
-              borderBottomLeftRadius: hasExpandedChildren ? 0 : theme.radius.lg - 1,
-              borderBottomRightRadius: hasExpandedChildren ? 0 : theme.radius.lg - 1,
+              borderTopLeftRadius: isDraggingThis ? theme.radius.md - 1 : topCornerRadius,
+              borderTopRightRadius: isDraggingThis ? theme.radius.md - 1 : topCornerRadius,
+              borderBottomLeftRadius: isDraggingThis ? theme.radius.md - 1 : swipeBottomRadius,
+              borderBottomRightRadius: isDraggingThis ? theme.radius.md - 1 : swipeBottomRadius,
             },
           ]}
         >
@@ -339,7 +354,12 @@ export function CategoryRootRow({
                 styles.rootRow,
                 {
                   backgroundColor: theme.colors.surfaceRaised,
-                  paddingHorizontal: theme.spacing.md,
+                  paddingHorizontal: theme.spacing.lg,
+                  borderBottomColor: theme.colors.border,
+                  borderBottomWidth:
+                    showDivider && !hasExpandedChildren && !isDraggingThis
+                      ? theme.borderWidth.hairline
+                      : 0,
                 },
                 pressed && !isSwipeOpen && !isDraggingThis && { opacity: theme.opacity.pressed },
               ]}
@@ -357,7 +377,7 @@ export function CategoryRootRow({
                   ]}
                 >
                   <AppIcon
-                    name={category.icon}
+                    name={toCategoryLineIcon(category.icon)}
                     size={20}
                     color={isArchived ? theme.colors.textMuted : category.color}
                   />
@@ -534,20 +554,31 @@ export function CategoryRootRow({
         </View>
       </GestureDetector>
 
-      {/* 展开的二级分类内嵌圆角子面板（嵌套圆角 radius.md，柔和浅底与一级卡片形成优雅主次层次） */}
+      {/* 展开的二级分类内嵌圆角子面板（嵌套圆角 radius.md，柔和浅底与一级形成优雅主次层次） */}
       {hasExpandedChildren ? (
         <View
           style={[
-            styles.nestedChildrenPanel,
-            {
-              backgroundColor: theme.colors.surface,
-              borderRadius: theme.radius.md,
-              marginHorizontal: theme.spacing.sm,
-              marginBottom: theme.spacing.sm,
-            },
+            showDivider && !isDraggingThis
+              ? {
+                  borderBottomColor: theme.colors.border,
+                  borderBottomWidth: theme.borderWidth.hairline,
+                }
+              : null,
           ]}
         >
-          {children}
+          <View
+            style={[
+              styles.nestedChildrenPanel,
+              {
+                backgroundColor: theme.colors.surface,
+                borderRadius: theme.radius.md,
+                marginHorizontal: theme.spacing.sm,
+                marginBottom: theme.spacing.sm,
+              },
+            ]}
+          >
+            {children}
+          </View>
         </View>
       ) : null}
     </Animated.View>
@@ -561,12 +592,13 @@ export interface CategoryChildRowProps {
   index: number;
   activeSiblingCount: number;
   isDraggingThis: boolean;
+  activeDragTranslateY?: Animated.Value;
   shiftOffsetY: number;
   onEdit: (cat: Category) => void;
   onToggleArchive: (cat: Category) => void;
   onDelete: (cat: Category) => void;
-  onDragStart: (parentId: string, childId: string, index: number) => void;
-  onDragMove: (translationY: number) => void;
+  onDragStart: (parentId: string, childId: string, index: number, absoluteY: number) => void;
+  onDragMove: (translationY: number, absoluteY: number) => void;
   onDragEnd: () => void;
 }
 
@@ -577,6 +609,7 @@ export function CategoryChildRow({
   index,
   activeSiblingCount,
   isDraggingThis,
+  activeDragTranslateY,
   shiftOffsetY,
   onEdit,
   onToggleArchive,
@@ -589,7 +622,7 @@ export function CategoryChildRow({
   const isArchived = parentArchived || category.isArchived;
   const canDragSort = !isArchived && activeSiblingCount > 1 && Boolean(category.parentId);
 
-  const [dragY] = useState(() => new Animated.Value(0));
+  const [localDragY] = useState(() => new Animated.Value(0));
   const [shiftY] = useState(() => new Animated.Value(0));
   const [dragScale] = useState(() => new Animated.Value(1));
   const draggingLocalRef = useRef(false);
@@ -601,7 +634,7 @@ export function CategoryChildRow({
 
   useEffect(() => {
     if (!isDraggingThis) {
-      dragY.setValue(0);
+      localDragY.setValue(0);
       Animated.spring(dragScale, {
         toValue: 1,
         useNativeDriver: true,
@@ -609,7 +642,7 @@ export function CategoryChildRow({
         damping: 26,
       }).start();
     }
-  }, [dragScale, dragY, isDraggingThis]);
+  }, [dragScale, isDraggingThis, localDragY]);
 
   useEffect(() => {
     Animated.spring(shiftY, {
@@ -626,7 +659,7 @@ export function CategoryChildRow({
     disableReanimated: true,
     runOnJS: true,
     activateAfterLongPress: 260,
-    onActivate: () => {
+    onActivate: (event) => {
       if (!category.parentId) {
         return;
       }
@@ -638,31 +671,35 @@ export function CategoryChildRow({
         stiffness: 320,
         damping: 26,
       }).start();
-      onDragStart(category.parentId, category.id, indexRef.current);
+      onDragStart(category.parentId, category.id, indexRef.current, event.absoluteY);
     },
     onUpdate: (event) => {
       if (!draggingLocalRef.current) {
         return;
       }
-      dragY.setValue(event.translationY);
-      onDragMove(event.translationY);
+      if (!activeDragTranslateY) {
+        localDragY.setValue(event.translationY);
+      }
+      onDragMove(event.translationY, event.absoluteY);
     },
     onDeactivate: () => {
       if (!draggingLocalRef.current) {
         return;
       }
       draggingLocalRef.current = false;
-      dragY.setValue(0);
+      localDragY.setValue(0);
       onDragEnd();
     },
     onFinalize: () => {
       if (draggingLocalRef.current) {
         draggingLocalRef.current = false;
-        dragY.setValue(0);
+        localDragY.setValue(0);
         onDragEnd();
       }
     },
   });
+
+  const effectiveDragAnim = activeDragTranslateY ?? localDragY;
 
   return (
     <GestureDetector gesture={dragPan}>
@@ -677,7 +714,7 @@ export function CategoryChildRow({
             borderWidth: isDraggingThis ? 1 : 0,
             zIndex: isDraggingThis ? 30 : 1,
             transform: [
-              { translateY: isDraggingThis ? dragY : shiftY },
+              { translateY: isDraggingThis ? effectiveDragAnim : shiftY },
               { scale: dragScale },
             ],
           },
@@ -695,7 +732,7 @@ export function CategoryChildRow({
               ]}
             >
               <AppIcon
-                name={category.icon}
+                name={toCategoryLineIcon(category.icon)}
                 size={15}
                 color={isArchived ? theme.colors.textMuted : category.color}
               />
@@ -838,7 +875,7 @@ export function CategoryChildRow({
 }
 
 const styles = StyleSheet.create({
-  rootCardShell: {
+  rootItemShell: {
     position: 'relative',
   },
   swipeViewport: {
@@ -857,7 +894,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 12,
   },
   rootIconWrap: {
     width: 40,
