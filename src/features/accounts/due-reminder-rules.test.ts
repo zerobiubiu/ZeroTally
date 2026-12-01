@@ -1,66 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
-  collectDueRemindersForToday,
+  collectUpcomingDueReminders,
   formatDueReminderMessage,
   nextDueDate,
-  nextDueReminderDate,
 } from './due-reminder-rules';
 
-describe('账户到期提醒纯规则（当月到期日 − 提前天数，已过滚下月，短月钳制）', () => {
-  it('提醒日未到：返回当月提醒日', () => {
-    // 还款日 15，提前 3 天 → 12 日；今天 10 日未过
-    expect(nextDueReminderDate({ repaymentDay: 15, reminderDaysBefore: 3, todayIso: '2026-11-10' })).toBe(
-      '2026-11-12'
-    );
-  });
-
-  it('提醒日当天命中；已过则滚下月', () => {
-    expect(nextDueReminderDate({ repaymentDay: 15, reminderDaysBefore: 3, todayIso: '2026-11-12' })).toBe(
-      '2026-11-12'
-    );
-    expect(nextDueReminderDate({ repaymentDay: 15, reminderDaysBefore: 3, todayIso: '2026-11-13' })).toBe(
-      '2026-12-12'
-    );
-  });
-
-  it('跨年滚动与提前 0 天（到期日当天提醒）', () => {
-    expect(nextDueReminderDate({ repaymentDay: 10, reminderDaysBefore: 7, todayIso: '2026-12-20' })).toBe(
-      '2027-01-03'
-    );
-    expect(nextDueReminderDate({ repaymentDay: 15, reminderDaysBefore: 0, todayIso: '2026-11-15' })).toBe(
-      '2026-11-15'
-    );
-    expect(nextDueReminderDate({ repaymentDay: 15, reminderDaysBefore: 0, todayIso: '2026-11-16' })).toBe(
-      '2026-12-15'
-    );
-  });
-
-  it('短月钳制：还款日 31 在 2 月按 28/29 日，再减提前天数', () => {
-    expect(nextDueReminderDate({ repaymentDay: 31, reminderDaysBefore: 2, todayIso: '2026-02-01' })).toBe(
-      '2026-02-26'
-    );
-    expect(nextDueReminderDate({ repaymentDay: 31, reminderDaysBefore: 2, todayIso: '2028-02-01' })).toBe(
-      '2028-02-27'
-    );
-  });
-
-  it('nextDueDate 含今天，已过滚下月', () => {
+describe('到期日推算', () => {
+  it('nextDueDate 含今天，已过滚下月，短月不污染后续月份', () => {
     expect(nextDueDate(15, '2026-11-15')).toBe('2026-11-15');
     expect(nextDueDate(15, '2026-11-16')).toBe('2026-12-15');
     expect(nextDueDate(31, '2026-02-10')).toBe('2026-02-28');
-  });
-
-  it('非法输入被拒绝', () => {
-    expect(() => nextDueReminderDate({ repaymentDay: 15, reminderDaysBefore: 8, todayIso: '2026-11-10' })).toThrow(
-      '0-7'
-    );
-    expect(() => nextDueReminderDate({ repaymentDay: 15, reminderDaysBefore: 1, todayIso: 'bad' })).toThrow(
-      '非法日期'
-    );
+    expect(nextDueDate(30, '2026-12-31')).toBe('2027-01-30');
+    expect(() => nextDueDate(15, 'bad')).toThrow('非法日期');
   });
 });
 
-describe('当日命中扫描与单条聚合通知文案', () => {
+describe('预排提醒与单条聚合通知文案', () => {
   const accounts = [
     {
       id: 'acc_credit',
@@ -112,16 +67,28 @@ describe('当日命中扫描与单条聚合通知文案', () => {
     },
   ];
 
-  it('仅 credit/debt/lent 且提前天数>0 的未归档账户命中当日', () => {
-    const hits = collectDueRemindersForToday(accounts, '2026-11-12');
-    expect(hits.map((h) => h.accountId)).toEqual(['acc_credit', 'acc_debt', 'acc_lent']);
-    expect(hits[2]!.kind).toBe('collection');
-    expect(collectDueRemindersForToday(accounts, '2026-11-13')).toEqual([]);
+  it('预排未来三个月，仅 credit/debt/lent 且提前天数>0 的未归档账户，同日合并一条', () => {
+    const groups = collectUpcomingDueReminders(accounts, '2026-11-12');
+    expect(groups.map((g) => g.remindDate)).toEqual(['2026-11-12', '2026-12-12', '2027-01-12']);
+    expect(groups[0]!.hits.map((h) => h.accountId)).toEqual(['acc_credit', 'acc_debt', 'acc_lent']);
+    expect(groups[0]!.hits[2]!.kind).toBe('collection');
+    // 提醒日已过的当月不再排
+    expect(collectUpcomingDueReminders(accounts, '2026-11-13')[0]!.remindDate).toBe('2026-12-12');
+  });
+
+  it('31 号到期账户跨短月仍按原始日推算；提醒日可落在上个月', () => {
+    const at = (repaymentDay: number, reminderDaysBefore: number, today: string) =>
+      collectUpcomingDueReminders(
+        [{ ...accounts[0]!, repaymentDay, reminderDaysBefore }],
+        today
+      ).map((g) => g.remindDate);
+    expect(at(31, 2, '2026-02-01')).toEqual(['2026-02-26', '2026-03-29', '2026-04-28']);
+    expect(at(2, 3, '2026-11-29')).toEqual(['2026-11-29', '2026-12-30', '2027-01-30']);
   });
 
   it('聚合为单条文案（避免 N 条通知轰炸）', () => {
-    const hits = collectDueRemindersForToday(accounts, '2026-11-12');
-    expect(formatDueReminderMessage(hits)).toBe(
+    const [group] = collectUpcomingDueReminders(accounts, '2026-11-12');
+    expect(formatDueReminderMessage(group!.hits)).toBe(
       '招行信用卡 还款日临近（11月15日）；张三借款 还款日临近（11月15日）；借给李四 收款日临近（11月15日）'
     );
   });

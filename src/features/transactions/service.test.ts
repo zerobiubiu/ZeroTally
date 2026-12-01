@@ -577,7 +577,8 @@ describe('transactions 事务与余额联动集成测试（真实 SQLite）', ()
     const bankTxs = await listAccountTransactions(db, 'acc_bank');
     const feeRow = bankTxs.find((t) => t.note.startsWith('还款手续费'));
     expect(feeRow?.amountCents).toBe(1_200);
-    expect(feeRow?.note).toContain(`还款#${repayment.id}`);
+    expect(feeRow?.feeOfId).toBe(repayment.id);
+    expect(feeRow?.note).toBe('还款手续费');
     expect(feeRow?.categoryId).toBe('cat_exp_other');
 
     // 编辑：手续费改为 5 元，旧手续费流水冲抵后重建，余额按净差额重算

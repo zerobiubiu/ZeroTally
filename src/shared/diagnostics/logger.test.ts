@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_DIAGNOSTIC_MAX_BYTES,
   MAX_DIAGNOSTIC_ENTRIES,
@@ -50,9 +50,9 @@ describe('shared/diagnostics 本地诊断日志引擎', () => {
 
   it('关闭日志记录后跳过常规事件但保留严重错误捕获', () => {
     setDiagnosticRuntimeOptions({ enabled: false });
-    logDebug('ui', 'a', 'ignored');
-    logInfo('ui', 'b', 'ignored');
-    logWarn('ui', 'c', 'ignored');
+    logDebug('app', 'a', 'ignored');
+    logInfo('app', 'b', 'ignored');
+    logWarn('app', 'c', 'ignored');
     logError('app', 'fatal', '严重错误仍保留');
 
     expect(getDiagnosticEntries()).toHaveLength(1);
@@ -78,8 +78,9 @@ describe('shared/diagnostics 本地诊断日志引擎', () => {
       nested: { authorization: '[REDACTED]', ok: true },
     });
 
+    setDiagnosticRuntimeOptions({});
     for (let i = 0; i < MAX_DIAGNOSTIC_ENTRIES + 50; i += 1) {
-      logInfo('test', 'loop', `entry ${i}`);
+      logInfo('app', 'loop', `entry ${i}`);
     }
     const list = getDiagnosticEntries();
     expect(list).toHaveLength(MAX_DIAGNOSTIC_ENTRIES);
@@ -90,7 +91,7 @@ describe('shared/diagnostics 本地诊断日志引擎', () => {
   it('按条目数上限裁剪并优先保留最新记录', () => {
     setDiagnosticRuntimeOptions({ maxEntries: 3, maxBytes: 0, retentionDays: 0 });
     for (let i = 0; i < 6; i += 1) {
-      logInfo('test', 'trim', `entry ${i}`);
+      logInfo('app', 'trim', `entry ${i}`);
     }
     expect(getDiagnosticEntries().map((e) => e.message)).toEqual([
       'entry 3',
@@ -102,24 +103,111 @@ describe('shared/diagnostics 本地诊断日志引擎', () => {
   it('按字节容量裁剪至上限以内', () => {
     setDiagnosticRuntimeOptions({ maxEntries: 0, maxBytes: 700, retentionDays: 0 });
     for (let i = 0; i < 30; i += 1) {
-      logInfo('test', 'bytes', `entry-${i}-${'x'.repeat(40)}`);
+      logInfo('app', 'bytes', `entry-${i}-${'x'.repeat(40)}`);
     }
     expect(getDiagnosticStats().bytes).toBeLessThanOrEqual(700);
     expect(getDiagnosticEntries().length).toBeGreaterThan(0);
     expect(getDiagnosticEntries().at(-1)?.message).toContain('entry-29');
   });
 
-  it('默认字节上限为 5 MiB，步骤链单独放宽到 50 项而普通数组仍 20 项截断', () => {
+  it('单条日志完整保留批量明细与嵌套结构，不再按 20 项 / 3 层截断', () => {
     expect(DEFAULT_DIAGNOSTIC_MAX_BYTES).toBe(5 * 1024 * 1024);
-
-    const steps = Array.from({ length: 30 }, (_, i) => ({ step: `s${i}`, ok: true }));
+    const entries = Array.from({ length: 300 }, (_, i) => ({ id: `tx_${i}`, amountCents: i }));
     const sanitized = sanitizeDiagnosticData({
-      steps,
-      entries: Array.from({ length: 25 }, (_, i) => ({ id: `tx_${i}` })),
-    }) as { steps: unknown[]; entries: unknown[] };
-    expect(sanitized.steps).toHaveLength(30);
-    expect(sanitized.entries).toHaveLength(21);
-    expect(sanitized.entries.at(-1)).toBe('…(+5)');
+      after: { plans: [{ id: 'p1', mortgage: { remainingPrincipalCents: 100 } }] },
+      steps: [{ step: '应用余额增量', deltas: [{ accountId: 'a', deltaCents: -1 }] }],
+      entries,
+    });
+    expect(sanitized).toEqual({
+      after: { plans: [{ id: 'p1', mortgage: { remainingPrincipalCents: 100 } }] },
+      steps: [{ step: '应用余额增量', deltas: [{ accountId: 'a', deltaCents: -1 }] }],
+      entries,
+    });
+  });
+
+  it('只遮罩真正的敏感键与文本中的凭据、卡号，不误伤普通字段', () => {
+    expect(
+      sanitizeDiagnosticData({
+        hasPin: true,
+        shopping: 3,
+        mapping: 2,
+        pinned: 1,
+        note: '卡 6222020200112233445',
+        spaced: '6222 0202 0011 2233 445',
+        error: 'PUT https://user:pass@dav.example.com 401 Bearer abc.def',
+        id: 'tx_mx3emz1s_0012345678901234567',
+        at: 1764500000000,
+      })
+    ).toEqual({
+      hasPin: true,
+      shopping: 3,
+      mapping: 2,
+      pinned: 1,
+      note: '卡 ****3445',
+      spaced: '****3445',
+      error: 'PUT https://***@dav.example.com 401 Bearer ***',
+      id: 'tx_mx3emz1s_0012345678901234567',
+      at: 1764500000000,
+    });
+  });
+
+  it('失败终态把未落库的 after 记为 attempted', async () => {
+    await expect(
+      traceWriteOperation({
+        module: 'accounts',
+        event: 'account_updated',
+        message: '更新账户资料',
+        context: () => ({ before: { a: 1 }, after: { a: 2 } }),
+        run: async () => {
+          throw new Error('写入失败');
+        },
+      })
+    ).rejects.toThrow('写入失败');
+    expect(getDiagnosticEntries()[0]?.data).toMatchObject({ before: { a: 1 }, attempted: { a: 2 } });
+    expect(getDiagnosticEntries()[0]?.data).not.toHaveProperty('after');
+  });
+
+  it('启动早期落盘先并入历史，慢启动或迁移失败不覆盖历史日志', async () => {
+    vi.resetModules();
+    const now = new Date().toISOString();
+    const history = Array.from({ length: 1000 }, (_, i) => ({
+      id: `old${i}`,
+      ts: now,
+      level: 'info',
+      module: 'app',
+      event: 'old',
+      message: '历史',
+    }));
+    let disk = JSON.stringify(history);
+    vi.doMock('expo-file-system', () => ({
+      Paths: { document: '/' },
+      File: class {
+        exists = true;
+        create(): void {}
+        async text(): Promise<string> {
+          return disk;
+        }
+        writeSync(content: string): void {
+          disk = content;
+        }
+        delete(): void {}
+      },
+    }));
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      const fresh = await import('./logger');
+      fresh.logInfo('app', 'db_bootstrap_start', '启动');
+      await vi.waitFor(() => expect(JSON.parse(disk)).toHaveLength(1001), { timeout: 3000 });
+      fresh.setDiagnosticRuntimeOptions({ maxEntries: 2000 });
+      expect(fresh.getDiagnosticEntries()).toHaveLength(1001);
+      fresh.logError('app', 'fatal', '崩溃');
+      fresh.flushDiagnosticLogsSync();
+      expect(JSON.parse(disk).at(-1).event).toBe('fatal');
+    } finally {
+      vi.unstubAllEnvs();
+      vi.doUnmock('expo-file-system');
+    }
   });
 
   it('模块枚举无重复且涵盖全部业务与运行模块', () => {
@@ -236,6 +324,6 @@ describe('shared/diagnostics 本地诊断日志引擎', () => {
     expect(text).toContain('[db:seed_skipped]');
 
     await clearDiagnosticLogs();
-    expect(getDiagnosticEntries()).toHaveLength(0);
+    expect(getDiagnosticEntries().map((e) => e.event)).toEqual(['logs_cleared']);
   });
 });

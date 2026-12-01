@@ -1,5 +1,6 @@
 import type { SqlExecutor } from '../../db/types';
-import { logDiagnostic, logWarn } from '../../shared/diagnostics/logger';
+import { logDiagnostic, logWarn, traceWriteOperation } from '../../shared/diagnostics/logger';
+import { createId } from '../../shared/id/id';
 import type { ThemePreference } from '../../theme/theme-context';
 import {
   generateLedgerExport,
@@ -7,6 +8,7 @@ import {
   parseAndValidateFullBackup,
 } from '../export/service';
 import type { ValidatedLedgerImport } from '../export/types';
+import { getAppSetting, setAppSetting } from '../settings/repository';
 import {
   getCloudBackupConfig,
   saveCloudBackupConfig,
@@ -59,6 +61,7 @@ let autoBackupInFlight = false;
 let lastAutoBackupCompletedAtMs = 0;
 
 const AUTO_BACKUP_COOLDOWN_MS = 60_000;
+const AUTO_BACKUP_PENDING_KEY = 'cloud_backup_pending_v1';
 
 /**
  * 在导入恢复或重置账本后临时抑制自动云备份，避免刚恢复的数据立即回传覆盖历史滚动窗口。
@@ -200,9 +203,17 @@ export async function testWebDavSettings(
   input: SaveWebDavInput,
   deps?: CloudBackupDeps
 ): Promise<void> {
-  const credentials = await resolveCredentials(deps);
-  const params = await resolveWebDavParamsFromInput(input, credentials);
-  await testWebDavConnection(params, deps?.fetchFn ?? fetch);
+  return traceWriteOperation({
+    module: 'cloud-backup',
+    event: 'webdav_tested',
+    message: '测试 WebDAV 连接',
+    context: () => ({ input: { allowInsecureHttp: input.allowInsecureHttp, remoteDirectory: input.remoteDirectory } }),
+    run: async (step) => {
+      const credentials = await resolveCredentials(deps);
+      const params = await resolveWebDavParamsFromInput(input, credentials);
+      await testWebDavConnection(params, deps?.fetchFn ?? fetch);
+    },
+  });
 }
 
 /**
@@ -213,28 +224,36 @@ export async function saveWebDavSettings(
   input: SaveWebDavInput,
   deps?: CloudBackupDeps
 ): Promise<CloudBackupConfig> {
-  const credentials = await resolveCredentials(deps);
-  const params = await resolveWebDavParamsFromInput(input, credentials);
-  const current = await getCloudBackupConfig(db);
+  return traceWriteOperation({
+    module: 'cloud-backup',
+    event: 'webdav_saved',
+    message: '保存 WebDAV 配置',
+    context: () => ({ input: { enabled: input.enabled ?? true, passwordChanged: Boolean(input.password) } }),
+    run: async (step) => {
+      const credentials = await resolveCredentials(deps);
+      const params = await resolveWebDavParamsFromInput(input, credentials);
+      const current = await getCloudBackupConfig(db);
 
-  if (input.password && input.password.length > 0) {
-    await credentials.setWebDavPassword(input.password);
-  }
+      if (input.password && input.password.length > 0) {
+        await credentials.setWebDavPassword(input.password);
+      }
 
-  const next: CloudBackupConfig = {
-    ...current,
-    webdav: {
-      ...current.webdav,
-      enabled: input.enabled ?? true,
-      serverUrl: params.serverUrl,
-      username: params.username,
-      remoteDirectory: params.remoteDirectory,
-      allowInsecureHttp: params.allowInsecureHttp,
-      lastError: null,
+      const next: CloudBackupConfig = {
+        ...current,
+        webdav: {
+          ...current.webdav,
+          enabled: input.enabled ?? true,
+          serverUrl: params.serverUrl,
+          username: params.username,
+          remoteDirectory: params.remoteDirectory,
+          allowInsecureHttp: params.allowInsecureHttp,
+          lastError: null,
+        },
+      };
+      await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
+      return next;
     },
-  };
-  await saveCloudBackupConfig(db, next);
-  return next;
+  });
 }
 
 /**
@@ -244,20 +263,29 @@ export async function disconnectWebDav(
   db: SqlExecutor,
   deps?: CloudBackupDeps
 ): Promise<CloudBackupConfig> {
-  const credentials = await resolveCredentials(deps);
-  await credentials.deleteWebDavPassword();
-  const current = await getCloudBackupConfig(db);
-  const next: CloudBackupConfig = {
-    ...current,
-    webdav: {
-      ...current.webdav,
-      enabled: false,
-      lastStatus: 'idle',
-      lastError: null,
+  return traceWriteOperation({
+    module: 'cloud-backup',
+    event: 'webdav_disconnected',
+    message: '断开 WebDAV',
+    level: 'warn',
+    context: () => ({}),
+    run: async (step) => {
+      const credentials = await resolveCredentials(deps);
+      await credentials.deleteWebDavPassword();
+      const current = await getCloudBackupConfig(db);
+      const next: CloudBackupConfig = {
+        ...current,
+        webdav: {
+          ...current.webdav,
+          enabled: false,
+          lastStatus: 'idle',
+          lastError: null,
+        },
+      };
+      await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
+      return next;
     },
-  };
-  await saveCloudBackupConfig(db, next);
-  return next;
+  });
 }
 
 /**
@@ -268,48 +296,56 @@ export async function connectGoogleDrive(
   input: { clientId?: string },
   deps?: CloudBackupDeps
 ): Promise<CloudBackupConfig> {
-  const presetClientId = resolvePresetGoogleClientId(deps);
-  const [credentials, runtime, current] = await Promise.all([
-    resolveCredentials(deps),
-    resolveGoogleOAuthRuntime(deps),
-    getCloudBackupConfig(db),
-  ]);
+  return traceWriteOperation({
+    module: 'cloud-backup',
+    event: 'google_drive_connected',
+    message: '授权 Google Drive',
+    context: () => ({}),
+    run: async (step) => {
+      const presetClientId = resolvePresetGoogleClientId(deps);
+      const [credentials, runtime, current] = await Promise.all([
+        resolveCredentials(deps),
+        resolveGoogleOAuthRuntime(deps),
+        getCloudBackupConfig(db),
+      ]);
 
-  const rawClientId =
-    input.clientId !== undefined && input.clientId.trim().length > 0
-      ? input.clientId.trim()
-      : getEffectiveGoogleClientId(current, presetClientId);
-  const normalizedClientId = normalizeGoogleClientId(rawClientId);
+      const rawClientId =
+        input.clientId !== undefined && input.clientId.trim().length > 0
+          ? input.clientId.trim()
+          : getEffectiveGoogleClientId(current, presetClientId);
+      const normalizedClientId = normalizeGoogleClientId(rawClientId);
 
-  const authResult = await authorizeGoogleDriveAccount({
-    clientId: normalizedClientId,
-    runtime,
-    fetchFn: deps?.fetchFn ?? fetch,
-    now: deps?.now,
-  });
+      const authResult = await authorizeGoogleDriveAccount({
+        clientId: normalizedClientId,
+        runtime,
+        fetchFn: deps?.fetchFn ?? fetch,
+        now: deps?.now,
+      });
 
-  await credentials.setGoogleDriveTokens(authResult.tokens);
+      await credentials.setGoogleDriveTokens(authResult.tokens);
 
-  // 若切换了不同 Google 账号，清空旧 folderId 缓存避免跨号引用
-  const isDifferentAccount =
-    current.googleDrive.accountEmail !== null &&
-    authResult.accountEmail !== null &&
-    current.googleDrive.accountEmail !== authResult.accountEmail;
+      // 若切换了不同 Google 账号，清空旧 folderId 缓存避免跨号引用
+      const isDifferentAccount =
+        current.googleDrive.accountEmail !== null &&
+        authResult.accountEmail !== null &&
+        current.googleDrive.accountEmail !== authResult.accountEmail;
 
-  const next: CloudBackupConfig = {
-    ...current,
-    googleDrive: {
-      ...current.googleDrive,
-      enabled: true,
-      clientId: input.clientId !== undefined ? input.clientId.trim() : current.googleDrive.clientId,
-      accountEmail: authResult.accountEmail,
-      accountName: authResult.accountName,
-      folderId: isDifferentAccount ? null : current.googleDrive.folderId,
-      lastError: null,
+      const next: CloudBackupConfig = {
+        ...current,
+        googleDrive: {
+          ...current.googleDrive,
+          enabled: true,
+          clientId: input.clientId !== undefined ? input.clientId.trim() : current.googleDrive.clientId,
+          accountEmail: authResult.accountEmail,
+          accountName: authResult.accountName,
+          folderId: isDifferentAccount ? null : current.googleDrive.folderId,
+          lastError: null,
+        },
+      };
+      await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
+      return next;
     },
-  };
-  await saveCloudBackupConfig(db, next);
-  return next;
+  });
 }
 
 /**
@@ -319,31 +355,40 @@ export async function disconnectGoogleDrive(
   db: SqlExecutor,
   deps?: CloudBackupDeps
 ): Promise<CloudBackupConfig> {
-  const credentials = await resolveCredentials(deps);
-  const existingTokens = await credentials.getGoogleDriveTokens();
-  if (existingTokens) {
-    await revokeGoogleDriveToken(
-      existingTokens.refreshToken || existingTokens.accessToken,
-      deps?.fetchFn ?? fetch
-    );
-  }
-  await credentials.deleteGoogleDriveTokens();
+  return traceWriteOperation({
+    module: 'cloud-backup',
+    event: 'google_drive_disconnected',
+    message: '断开 Google Drive',
+    level: 'warn',
+    context: () => ({}),
+    run: async (step) => {
+      const credentials = await resolveCredentials(deps);
+      const existingTokens = await credentials.getGoogleDriveTokens();
+      if (existingTokens) {
+        await revokeGoogleDriveToken(
+          existingTokens.refreshToken || existingTokens.accessToken,
+          deps?.fetchFn ?? fetch
+        );
+      }
+      await credentials.deleteGoogleDriveTokens();
 
-  const current = await getCloudBackupConfig(db);
-  const next: CloudBackupConfig = {
-    ...current,
-    googleDrive: {
-      ...current.googleDrive,
-      enabled: false,
-      accountEmail: null,
-      accountName: null,
-      folderId: null,
-      lastStatus: 'idle',
-      lastError: null,
+      const current = await getCloudBackupConfig(db);
+      const next: CloudBackupConfig = {
+        ...current,
+        googleDrive: {
+          ...current.googleDrive,
+          enabled: false,
+          accountEmail: null,
+          accountName: null,
+          folderId: null,
+          lastStatus: 'idle',
+          lastError: null,
+        },
+      };
+      await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
+      return next;
     },
-  };
-  await saveCloudBackupConfig(db, next);
-  return next;
+  });
 }
 
 /**
@@ -358,32 +403,40 @@ export async function updateCloudBackupPolicy(
     googleDriveEnabled?: boolean;
   }
 ): Promise<CloudBackupConfig> {
-  const current = await getCloudBackupConfig(db);
-  const next: CloudBackupConfig = {
-    ...current,
-    autoBackupEnabled:
-      patch.autoBackupEnabled !== undefined
-        ? patch.autoBackupEnabled
-        : current.autoBackupEnabled,
-    maxSnapshots:
-      patch.maxSnapshots !== undefined && isValidRetentionLimit(patch.maxSnapshots)
-        ? patch.maxSnapshots
-        : current.maxSnapshots,
-    webdav: {
-      ...current.webdav,
-      enabled:
-        patch.webdavEnabled !== undefined ? patch.webdavEnabled : current.webdav.enabled,
+  return traceWriteOperation({
+    module: 'cloud-backup',
+    event: 'backup_policy_updated',
+    message: '更新云备份策略',
+    context: () => ({ input: patch }),
+    run: async (step) => {
+      const current = await getCloudBackupConfig(db);
+      const next: CloudBackupConfig = {
+        ...current,
+        autoBackupEnabled:
+          patch.autoBackupEnabled !== undefined
+            ? patch.autoBackupEnabled
+            : current.autoBackupEnabled,
+        maxSnapshots:
+          patch.maxSnapshots !== undefined && isValidRetentionLimit(patch.maxSnapshots)
+            ? patch.maxSnapshots
+            : current.maxSnapshots,
+        webdav: {
+          ...current.webdav,
+          enabled:
+            patch.webdavEnabled !== undefined ? patch.webdavEnabled : current.webdav.enabled,
+        },
+        googleDrive: {
+          ...current.googleDrive,
+          enabled:
+            patch.googleDriveEnabled !== undefined
+              ? patch.googleDriveEnabled
+              : current.googleDrive.enabled,
+        },
+      };
+      await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
+      return next;
     },
-    googleDrive: {
-      ...current.googleDrive,
-      enabled:
-        patch.googleDriveEnabled !== undefined
-          ? patch.googleDriveEnabled
-          : current.googleDrive.enabled,
-    },
-  };
-  await saveCloudBackupConfig(db, next);
-  return next;
+  });
 }
 
 async function getStoredWebDavParams(
@@ -477,8 +530,7 @@ export async function backupToCloudProvider(
   const beforeState = cloudChannelStateSnapshot(config, provider);
 
   try {
-    const artifact = await generateLedgerExport(db, now);
-    step('生成账本快照', { transactionCount: artifact.transactionCount });
+    const artifact = await generateLedgerExport(db, now, { mergeInto: step });
     const filename =
       mode === 'auto' ? AUTO_CLOUD_SNAPSHOT_FILENAME : buildCloudSnapshotFilename(now);
     let prunedCount = 0;
@@ -497,8 +549,9 @@ export async function backupToCloudProvider(
             prunedCount += 1;
           }
           step('裁剪历史快照', { prunedCount });
-        } catch {
-          // 历史清理失败不影响本次备份成功
+        } catch (err) {
+          // 历史清理失败不影响本次备份成功，但须留痕
+          steps.push({ step: '裁剪历史快照', ok: false, prunedCount, error: String(err) });
         }
       }
     } else {
@@ -527,8 +580,9 @@ export async function backupToCloudProvider(
             prunedCount += 1;
           }
           step('裁剪历史快照', { prunedCount });
-        } catch {
-          // 历史清理失败不影响本次备份成功
+        } catch (err) {
+          // 历史清理失败不影响本次备份成功，但须留痕
+          steps.push({ step: '裁剪历史快照', ok: false, prunedCount, error: String(err) });
         }
       }
     }
@@ -647,17 +701,26 @@ export async function listCloudSnapshots(
   provider: CloudProviderId,
   deps?: CloudBackupDeps
 ): Promise<CloudSnapshotItem[]> {
-  const fetchFn = deps?.fetchFn ?? fetch;
-  const credentials = await resolveCredentials(deps);
-  const config = await getCloudBackupConfig(db);
+  return traceWriteOperation({
+    module: 'cloud-backup',
+    event: 'snapshots_listed',
+    message: '读取云端快照列表',
+    level: 'debug',
+    context: () => ({ input: { provider } }),
+    run: async (step) => {
+      const fetchFn = deps?.fetchFn ?? fetch;
+      const credentials = await resolveCredentials(deps);
+      const config = await getCloudBackupConfig(db);
 
-  if (provider === 'webdav') {
-    const params = await getStoredWebDavParams(config, credentials);
-    return listWebDavSnapshots(params, fetchFn);
-  }
+      if (provider === 'webdav') {
+        const params = await getStoredWebDavParams(config, credentials);
+        return listWebDavSnapshots(params, fetchFn);
+      }
 
-  const { accessToken, folderId } = await resolveGoogleSession(db, config, credentials, deps);
-  return listGoogleDriveSnapshots(accessToken, folderId, fetchFn);
+      const { accessToken, folderId } = await resolveGoogleSession(db, config, credentials, deps);
+      return listGoogleDriveSnapshots(accessToken, folderId, fetchFn);
+    },
+  });
 }
 
 /**
@@ -669,20 +732,28 @@ export async function downloadAndValidateCloudSnapshot(
   snapshot: CloudSnapshotItem,
   deps?: CloudBackupDeps
 ): Promise<ValidatedLedgerImport> {
-  const fetchFn = deps?.fetchFn ?? fetch;
-  const credentials = await resolveCredentials(deps);
-  const config = await getCloudBackupConfig(db);
+  return traceWriteOperation({
+    module: 'cloud-backup',
+    event: 'snapshot_downloaded',
+    message: '下载并校验云端快照',
+    context: () => ({ input: { provider, filename: snapshot.filename } }),
+    run: async (step) => {
+      const fetchFn = deps?.fetchFn ?? fetch;
+      const credentials = await resolveCredentials(deps);
+      const config = await getCloudBackupConfig(db);
 
-  let rawText: string;
-  if (provider === 'webdav') {
-    const params = await getStoredWebDavParams(config, credentials);
-    rawText = await downloadWebDavSnapshot(params, snapshot.filename, fetchFn);
-  } else {
-    const { accessToken } = await resolveGoogleSession(db, config, credentials, deps);
-    rawText = await downloadGoogleDriveSnapshot(accessToken, snapshot.id, fetchFn);
-  }
+      let rawText: string;
+      if (provider === 'webdav') {
+        const params = await getStoredWebDavParams(config, credentials);
+        rawText = await downloadWebDavSnapshot(params, snapshot.filename, fetchFn);
+      } else {
+        const { accessToken } = await resolveGoogleSession(db, config, credentials, deps);
+        rawText = await downloadGoogleDriveSnapshot(accessToken, snapshot.id, fetchFn);
+      }
 
-  return parseAndValidateFullBackup(rawText);
+      return parseAndValidateFullBackup(rawText);
+    },
+  });
 }
 
 /**
@@ -711,54 +782,105 @@ export async function deleteCloudSnapshot(
   snapshot: CloudSnapshotItem,
   deps?: CloudBackupDeps
 ): Promise<void> {
-  const fetchFn = deps?.fetchFn ?? fetch;
-  const credentials = await resolveCredentials(deps);
-  const config = await getCloudBackupConfig(db);
+  return traceWriteOperation({
+    module: 'cloud-backup',
+    event: 'snapshot_deleted',
+    message: '删除云端快照',
+    level: 'warn',
+    context: () => ({ input: { provider, filename: snapshot.filename } }),
+    run: async (step) => {
+      const fetchFn = deps?.fetchFn ?? fetch;
+      const credentials = await resolveCredentials(deps);
+      const config = await getCloudBackupConfig(db);
 
-  if (provider === 'webdav') {
-    const params = await getStoredWebDavParams(config, credentials);
-    await deleteWebDavSnapshot(params, snapshot.filename, fetchFn);
+      if (provider === 'webdav') {
+        const params = await getStoredWebDavParams(config, credentials);
+        await deleteWebDavSnapshot(params, snapshot.filename, fetchFn);
+        return;
+      }
+
+      const { accessToken } = await resolveGoogleSession(db, config, credentials, deps);
+      await deleteGoogleDriveSnapshot(accessToken, snapshot.id, fetchFn);
+    },
+  });
+}
+
+/** 自动备份运行结果；retryAfterMs 非空表示仍有未备份的变更，调用方须到点重试 */
+export interface AutoBackupOutcome {
+  results: CloudBackupRunResult[];
+  retryAfterMs: number | null;
+}
+
+const AUTO_BACKUP_FAILURE_RETRY_MS = 5 * 60_000;
+const AUTO_BACKUP_BUSY_RETRY_MS = 5_000;
+
+/** 标记「有变更待自动备份」：持久化令牌，App 被杀后下次启动可补传（属本机运行状态，不进备份） */
+export async function markAutoBackupPending(db: SqlExecutor): Promise<void> {
+  if (Date.now() < autoBackupSuppressedUntilMs) {
     return;
   }
+  await setAppSetting(db, AUTO_BACKUP_PENDING_KEY, createId('pending'), undefined, {
+    silent: true,
+  });
+}
 
-  const { accessToken } = await resolveGoogleSession(db, config, credentials, deps);
-  await deleteGoogleDriveSnapshot(accessToken, snapshot.id, fetchFn);
+export async function hasAutoBackupPending(db: SqlExecutor): Promise<boolean> {
+  return (await getAppSetting(db, AUTO_BACKUP_PENDING_KEY)) !== null;
 }
 
 /**
- * 静默自动云备份入口：由根布局在账本变动防抖后调用。
- * 内置并发锁、恢复抑制与 60 秒冷却窗口，异常静默记录状态而不阻塞或打断用户记账。
+ * 静默自动云备份入口：由根布局在账本变动防抖后、启动时与重试到点时调用。
+ * 冷却、并发与失败都不丢变更——返回 retryAfterMs 交由调用方重试，成功后才清除待备份令牌；
+ * 导入恢复 / 清空账本后的抑制期内不回传，避免误操作立即覆盖云端唯一的自动备份文件。
  */
 export async function runAutoCloudBackupIfNeeded(
   db: SqlExecutor,
   deps?: CloudBackupDeps & { bypassCooldown?: boolean }
-): Promise<CloudBackupRunResult[]> {
+): Promise<AutoBackupOutcome> {
   const nowMs = (deps?.now ? deps.now() : new Date()).getTime();
-  if (autoBackupInFlight) {
-    return [];
-  }
   if (nowMs < autoBackupSuppressedUntilMs) {
-    return [];
+    return { results: [], retryAfterMs: null };
   }
-  if (!deps?.bypassCooldown && nowMs - lastAutoBackupCompletedAtMs < AUTO_BACKUP_COOLDOWN_MS) {
-    return [];
+  if (autoBackupInFlight) {
+    return { results: [], retryAfterMs: AUTO_BACKUP_BUSY_RETRY_MS };
+  }
+  const cooldownLeftMs = lastAutoBackupCompletedAtMs + AUTO_BACKUP_COOLDOWN_MS - nowMs;
+  if (!deps?.bypassCooldown && cooldownLeftMs > 0) {
+    return { results: [], retryAfterMs: cooldownLeftMs };
   }
 
   autoBackupInFlight = true;
   try {
     const overview = await getCloudBackupOverview(db, deps);
     if (!overview.config.autoBackupEnabled || overview.readyProviders.length === 0) {
-      return [];
+      return { results: [], retryAfterMs: null };
     }
 
+    const token = await getAppSetting(db, AUTO_BACKUP_PENDING_KEY);
     const results: CloudBackupRunResult[] = [];
     for (const provider of overview.readyProviders) {
       results.push(await backupToCloudProvider(db, provider, deps, 'auto'));
     }
     lastAutoBackupCompletedAtMs = (deps?.now ? deps.now() : new Date()).getTime();
-    return results;
-  } catch {
-    return [];
+    if (results.some((result) => !result.ok)) {
+      return { results, retryAfterMs: AUTO_BACKUP_FAILURE_RETRY_MS };
+    }
+    // 仅当备份期间没有新变更时清除令牌；有新变更则令牌已换，留待下一轮
+    if (token !== null) {
+      await db.run('DELETE FROM app_settings WHERE key = ? AND value = ?', [
+        AUTO_BACKUP_PENDING_KEY,
+        token,
+      ]);
+    }
+    return {
+      results,
+      retryAfterMs: (await hasAutoBackupPending(db)) ? AUTO_BACKUP_COOLDOWN_MS : null,
+    };
+  } catch (err) {
+    logWarn('cloud-backup', 'auto_backup_aborted', '自动云备份未能启动', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    return { results: [], retryAfterMs: AUTO_BACKUP_FAILURE_RETRY_MS };
   } finally {
     autoBackupInFlight = false;
   }

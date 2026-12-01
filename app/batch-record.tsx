@@ -220,6 +220,7 @@ export default function BatchRecordScreen(): React.JSX.Element {
   const [noteFocused, setNoteFocused] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [memory, setMemory] = useState(EMPTY_CATEGORY_ACCOUNT_MEMORY);
   const [accountUsage, setAccountUsage] = useState<Record<string, number>>({});
 
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -244,6 +245,7 @@ export default function BatchRecordScreen(): React.JSX.Element {
       const activeCats = cats.filter((c) => !c.isArchived);
       setAccounts(selectableAccs);
       setAccountUsage(usage);
+      setMemory(memory);
       setCategories(activeCats);
       // 模板优先，其后追加未被模板覆盖的常用推荐，均可一键追加草稿行
       setQuickItems([...quick.custom, ...quick.recommendations]);
@@ -438,7 +440,13 @@ export default function BatchRecordScreen(): React.JSX.Element {
       return;
     }
     hapticSelection();
-    updateRow(activeRow.localId, { type, categoryId });
+    // 换成新类型后原账户若不可用（如投资账户记支出），按分类账户记忆改选
+    const current = accounts.find((acc) => acc.id === activeRow.accountId);
+    const accountId =
+      current && isAccountSelectableForTxType(current, type)
+        ? current.id
+        : resolveRememberedAccountId({ txType: type, categoryId, categories, accounts, memory });
+    updateRow(activeRow.localId, { type, categoryId, accountId });
     setCategorySheetOpen(false);
   };
 

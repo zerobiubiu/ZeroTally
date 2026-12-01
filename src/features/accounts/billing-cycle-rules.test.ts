@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { shiftIsoDate } from '../../shared/date/date';
 import {
   addMonthsClamped,
   allocateRepaymentToCycles,
   billingCycleForStatementDate,
   billingStatementDateForOccurrence,
   enumerateBillingCycles,
+  shiftStatementDate,
   statementDateForMonth,
 } from './billing-cycle-rules';
 
@@ -34,20 +36,35 @@ describe('信用账期归属规则（出账日当天消费归下一期）', () =
     expect(billingStatementDateForOccurrence(31, '2028-02-29')).toBe('2028-03-31');
   });
 
-  it('账期区间为 (上一出账日, 本出账日]，含短月钳制衔接', () => {
+  it('账期区间为 [上一出账日, 本出账日前一天]，与归属函数逐日一致', () => {
     const cycle = billingCycleForStatementDate(20, '2026-12-20', '2026-11-30');
-    expect(cycle.startDate).toBe('2026-11-21');
-    expect(cycle.endDate).toBe('2026-12-20');
+    expect(cycle.startDate).toBe('2026-11-20');
+    expect(cycle.endDate).toBe('2026-12-19');
     expect(cycle.issued).toBe(false);
 
     const issued = billingCycleForStatementDate(20, '2026-11-20', '2026-11-30');
-    expect(issued.startDate).toBe('2026-10-21');
+    expect(issued.startDate).toBe('2026-10-20');
     expect(issued.issued).toBe(true);
 
-    // 3 月期起点 = 2 月钳制出账日（02-28）次日
+    // 3 月期起点 = 2 月钳制出账日（02-28）当天
     const march = billingCycleForStatementDate(31, '2026-03-31', '2026-03-01');
-    expect(march.startDate).toBe('2026-03-01');
-    expect(march.endDate).toBe('2026-03-31');
+    expect(march.startDate).toBe('2026-02-28');
+    expect(march.endDate).toBe('2026-03-30');
+
+    // 归属函数与区间必须互相印证，覆盖普通日与 29-31 号出账日的全年每一天
+    for (const day of [1, 20, 29, 30, 31]) {
+      for (let date = '2027-12-25'; date <= '2029-01-05'; date = shiftIsoDate(date, 1)) {
+        const statement = billingStatementDateForOccurrence(day, date);
+        const owner = billingCycleForStatementDate(day, statement, date);
+        expect(date >= owner.startDate && date <= owner.endDate).toBe(true);
+      }
+    }
+  });
+
+  it('切换账期按原始出账日重新落地，不被短月钳制带偏', () => {
+    expect(shiftStatementDate(31, '2026-02-28', 1)).toBe('2026-03-31');
+    expect(shiftStatementDate(31, '2026-12-31', -2)).toBe('2026-10-31');
+    expect(shiftStatementDate(20, '2026-12-20', 1)).toBe('2027-01-20');
   });
 
   it('addMonthsClamped 月末钳制与非法输入', () => {
@@ -73,22 +90,34 @@ describe('信用账期归属规则（出账日当天消费归下一期）', () =
   });
 });
 
-describe('还款就近抵扣展示规则（最早账期优先，纯展示口径）', () => {
+describe('还款抵扣规则（指定账期优先，其余最早账期优先）', () => {
   const cycles = [
     { statementDate: '2026-12-20', netCents: 40000 },
     { statementDate: '2026-10-20', netCents: 30000 },
     { statementDate: '2026-11-20', netCents: 50000 },
   ];
 
-  it('按出账日升序逐期占用剩余额度：额度不足的期显示部分剩余，其后各期为 0', () => {
+  it('未指定账期的还款从最早账期开始抵扣', () => {
     const result = allocateRepaymentToCycles(cycles, 60000);
     expect(result.map((c) => c.statementDate)).toEqual([
       '2026-10-20',
       '2026-11-20',
       '2026-12-20',
     ]);
-    // 欠款 600 元：10 月期占 300，11 月期占剩余 300（净 500 显示剩余 300），12 月期 0
-    expect(result.map((c) => c.remainingCents)).toEqual([30000, 30000, 0]);
+    // 三期共 1200 元、现欠 600 元：已还 600 先清 10 月 300，再抵 11 月 300
+    expect(result.map((c) => c.remainingCents)).toEqual([0, 20000, 40000]);
+  });
+
+  it('指定账期的还款只抵该期，其余期不受影响', () => {
+    // 指定还清 12 月期 400 元，现欠 800 元
+    const result = allocateRepaymentToCycles(cycles, 80000, { '2026-12-20': 40000 });
+    expect(result.map((c) => c.remainingCents)).toEqual([30000, 50000, 0]);
+    // 超出该期净额的部分回落到最早账期；已失效的账期标记不计
+    const over = allocateRepaymentToCycles(cycles, 70000, {
+      '2026-12-20': 50000,
+      '2020-01-01': 999,
+    });
+    expect(over.map((c) => c.remainingCents)).toEqual([20000, 50000, 0]);
   });
 
   it('欠款大于各期净额合计：各期按全额净额显示剩余（差额来自期初欠款，不归属任何期）', () => {

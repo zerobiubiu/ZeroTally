@@ -12,6 +12,7 @@ import {
   updateAccountRow,
 } from './repository';
 import {
+  assertSpendableAccountRemains,
   computeNetWorthSummary,
   kindForCategory,
   normalizeAccountExtraInfo,
@@ -70,18 +71,24 @@ export async function getAssetOverview(db: SqlExecutor): Promise<AssetOverview> 
  * 诊断快照：账户写操作前后状态（单事件聚合日志的 before / after）。
  * 完整卡号绝不入日志，以 hasCardInfo 布尔表达；其余金额、开关、日期与标识均可记录。
  */
-function accountLogSnapshot(account: Account): Record<string, unknown> {
+export function accountLogSnapshot(account: Account): Record<string, unknown> {
   return {
     id: account.id,
     name: account.name,
     templateType: account.templateType,
     category: account.category,
+    kind: account.kind,
+    icon: account.icon,
+    color: account.color,
+    note: account.note,
+    sortOrder: account.sortOrder,
     balanceCents: account.balanceCents,
     includeInTotalAssets: account.includeInTotalAssets,
     includeInNetWorth: account.includeInNetWorth,
     isSelectable: account.isSelectable,
     isArchived: account.isArchived,
     hasCardInfo: Boolean(account.cardNumber),
+    cardTail: account.cardNumber.slice(-4),
     bankName: account.bankName,
     bankBranch: account.bankBranch,
     openedOn: account.openedOn,
@@ -182,13 +189,9 @@ export async function updateAccount(
       // 关闭「交易可选」时须保证仍剩至少一个未归档且可选的账户，否则记一笔账户条为空
       if (existing.isSelectable && !input.isSelectable && !existing.isArchived) {
         const activeAccounts = await findAllAccounts(db, false);
-        const remainingSelectable = activeAccounts.filter(
-          (acc) => acc.id !== id && acc.isSelectable
-        );
-        if (remainingSelectable.length === 0) {
-          throw new Error('至少需要保留一个可选账户');
-        }
-        step('校验可选账户保护', { remainingSelectable: remainingSelectable.length });
+        step('校验可选账户保护', {
+          remainingSpendable: assertSpendableAccountRemains(existing, activeAccounts),
+        });
       }
       const now = new Date().toISOString();
       await updateAccountRow(db, id, {
@@ -299,8 +302,8 @@ export async function archiveAccount(db: SqlExecutor, id: string): Promise<Accou
     message: '归档账户',
     level: 'warn',
     context: () => ({
-      ...(before ? { before: { id: before.id, isArchived: before.isArchived } } : {}),
-      ...(after ? { after: { id: after.id, isArchived: after.isArchived } } : {}),
+      ...(before ? { before: accountLogSnapshot(before) } : {}),
+      ...(after ? { after: accountLogSnapshot(after) } : {}),
     }),
     run: async (step) => {
       const existing = await findAccountById(db, id);
@@ -312,15 +315,7 @@ export async function archiveAccount(db: SqlExecutor, id: string): Promise<Accou
       if (!existing.isArchived && activeAccounts.length <= 1) {
         throw new Error('至少需要保留一个可用账户');
       }
-      // 归档最后一个可选账户同样会让记一笔无账户可用
-      if (!existing.isArchived && existing.isSelectable) {
-        const remainingSelectable = activeAccounts.filter(
-          (acc) => acc.id !== id && acc.isSelectable
-        );
-        if (remainingSelectable.length === 0) {
-          throw new Error('至少需要保留一个可选账户');
-        }
-      }
+      assertSpendableAccountRemains(existing, activeAccounts);
       step('校验保留账户保护', { accountId: id, activeCount: activeAccounts.length });
 
       await setAccountArchivedFlag(db, id, true, new Date().toISOString());
@@ -344,8 +339,8 @@ export async function restoreAccount(db: SqlExecutor, id: string): Promise<Accou
     message: '恢复已归档账户',
     level: 'warn',
     context: () => ({
-      ...(before ? { before: { id: before.id, isArchived: before.isArchived } } : {}),
-      ...(after ? { after: { id: after.id, isArchived: after.isArchived } } : {}),
+      ...(before ? { before: accountLogSnapshot(before) } : {}),
+      ...(after ? { after: accountLogSnapshot(after) } : {}),
     }),
     run: async (step) => {
       const existing = await findAccountById(db, id);

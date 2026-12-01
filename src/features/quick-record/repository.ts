@@ -105,6 +105,9 @@ export async function findActiveQuickTemplateButtons(
  * 从近 30 天活跃收支流水按「类型 + 分类 + 金额 + 账户」频次聚合常用推荐候选（只读 transactions 表）。
  * 是否已被自定义模板覆盖由 recommendation-rules 纯规则在服务层判定，本查询不做屏蔽。
  */
+/** 同一模式近期至少出现 2 次才算「常用」 */
+const MIN_RECOMMENDED_USAGE = 2;
+
 export async function findRecommendedQuickButtons(
   db: SqlExecutor,
   sinceIsoDate: string,
@@ -126,10 +129,15 @@ export async function findRecommendedQuickButtons(
      INNER JOIN accounts a ON a.id = t.account_id AND a.is_archived = 0 AND a.is_selectable = 1
      WHERE t.type IN ('expense', 'income')
        AND t.occurred_on >= ?
+       AND t.fee_of_id IS NULL
+       AND t.note NOT LIKE '平账(%'
+       AND a.template_type NOT IN ('debt', 'lent')
+       AND (t.type = 'income' OR a.template_type != 'investment')
      GROUP BY t.type, t.category_id, t.amount_cents, t.account_id
+     HAVING COUNT(*) >= ?
      ORDER BY usage_count DESC, MAX(t.created_at) DESC
      LIMIT ?`,
-    [sinceIsoDate, limit]
+    [sinceIsoDate, MIN_RECOMMENDED_USAGE, limit]
   );
 
   return rows.map((row) => ({

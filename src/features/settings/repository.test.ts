@@ -90,7 +90,7 @@ describe('settings 配置写入单事件聚合日志（真实 SQLite）', () => 
     expect(budget?.data?.after).toMatchObject({
       enabled: true,
       monthlyTotalCents: 300000,
-      categoryBudgetCount: 1,
+      categoryBudgetsCents: { cat_exp_food: 100000 },
     });
 
     const reminder = getDiagnosticEntries().find(

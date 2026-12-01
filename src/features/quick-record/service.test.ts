@@ -34,8 +34,8 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
   });
 
   it('无自定义模板时，自动基于近 30 天高频收支流水生成推荐快捷按钮', async () => {
-    // 近 30 天内记 2 次地铁 5 元、1 次咖啡 18 元，以及 1 笔 45 天前的旧账（应被排除）
-    for (const date of ['2026-11-24', '2026-11-25']) {
+    // 近 30 天内记 3 次地铁 5 元、2 次咖啡 18 元、1 次偶发 66 元（不算常用），以及 1 笔 45 天前的旧账（应被排除）
+    for (const date of ['2026-11-23', '2026-11-24', '2026-11-25']) {
       await createTransaction(db, {
         type: 'expense',
         amountCents: 500,
@@ -46,14 +46,16 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
         note: '上班地铁',
       });
     }
-    await createTransaction(db, {
-      type: 'expense',
-      amountCents: 1800,
-      categoryId: 'cat_exp_food_drinks',
-      accountId: DEFAULT_WALLET_ACCOUNT_ID,
-      toAccountId: null,
-      occurredOn: '2026-11-25',
-    });
+    for (const amountCents of [1800, 1800, 6600]) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents,
+        categoryId: 'cat_exp_food_drinks',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: '2026-11-25',
+      });
+    }
     await createTransaction(db, {
       type: 'expense',
       amountCents: 9900,
@@ -110,6 +112,7 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
     expect(tx.note).toBe('豆浆包子');
     expect((await getAccountById(db, DEFAULT_WALLET_ACCOUNT_ID))?.balanceCents).toBe(-1500);
 
+    await executeQuickRecord(db, list.custom[0]!, '2026-11-26');
     await deleteQuickTemplate(db, tpl.id);
     const afterDelete = await listQuickRecordButtons(db, '2026-11-26');
     expect(afterDelete.custom).toHaveLength(0);
@@ -132,14 +135,16 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
         occurredOn: date,
       });
     }
-    await createTransaction(db, {
-      type: 'expense',
-      amountCents: 1800,
-      categoryId: 'cat_exp_food_drinks',
-      accountId: DEFAULT_WALLET_ACCOUNT_ID,
-      toAccountId: null,
-      occurredOn: '2026-11-25',
-    });
+    for (const date of ['2026-11-24', '2026-11-25']) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents: 1800,
+        categoryId: 'cat_exp_food_drinks',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: date,
+      });
+    }
     // 自定义模板覆盖「地铁 5 元」签名（模板名称与推荐不同，不影响判定）
     await createQuickTemplate(db, {
       name: '上班地铁',
@@ -238,5 +243,32 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
     expect(deleted[0]!.level).toBe('warn');
     expect(deleted[0]!.data?.before).toMatchObject({ id: tpl.id, amountCents: 1500 });
     __resetDiagnosticsForTests();
+  });
+
+  it('靠前的推荐全部常驻后继续补位，不会整区消失', async () => {
+    for (let i = 1; i <= 12; i += 1) {
+      for (let k = 0; k < 2; k += 1) {
+        await createTransaction(db, {
+          type: 'expense',
+          amountCents: 1000 + i,
+          categoryId: 'cat_exp_food_drinks',
+          accountId: DEFAULT_WALLET_ACCOUNT_ID,
+          toAccountId: null,
+          occurredOn: '2026-11-25',
+        });
+      }
+    }
+    const first = (await listQuickRecordButtons(db, '2026-11-26')).recommendations;
+    expect(first).toHaveLength(8);
+    for (const rec of first) {
+      await createQuickTemplate(db, {
+        name: `常驻${rec.amountCents}`,
+        type: rec.type,
+        amountCents: rec.amountCents,
+        categoryId: rec.categoryId,
+        accountId: rec.accountId,
+      });
+    }
+    expect((await listQuickRecordButtons(db, '2026-11-26')).recommendations).toHaveLength(4);
   });
 });

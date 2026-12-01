@@ -74,3 +74,4 @@
 | [0068-docs-tutorial-and-rules-sync.md](0068-docs-tutorial-and-rules-sync.md) | 变更记录 | 已执行 | v2.2.0 | 同步首启教程与手势技巧页至 v2.2.0 交互（5 项首启精选 + 16 条分组技巧）、AGENTS 写入用户向文案同步规则、修复变更索引缺列断表并补齐用例导航与 README 亮点 |
 | [0067-module-state-logging.md](0067-module-state-logging.md) | 变更记录 | 已执行 | v2.2.0 | 其余模块诊断日志补齐单事件聚合前后状态：settings 按键摘要、导出/覆盖导入、快捷模板、云备份通道状态与五类配置写入按模块归属，批量写入静默防重复 |
 | [0065-account-dashboard.md](0065-account-dashboard.md) | 变更记录 | 已执行 | v2.2.0 | 新增单账户统计看板（身份卡 + 累计流入流出净流水 KPI + 近 30 天/近 12 月双柱趋势 + 支出分类 Top 5 占比 + 近 6 月收支对照，账户视角口径纯规则 + 只读聚合）；账户详情标题栏右上角「看板 / 编辑」双按钮，页内次级编辑位改「查看看板」 |
+| [0069-ledger-integrity-logging-and-backup-fixes.md](0069-ledger-integrity-logging-and-backup-fixes.md) | 变更记录 | 已执行 | v2.3.0 | 修复账期归属与还款抵扣、重复计息与重复入账、日志丢失与截断、自动备份漏传、真机外键失效、到期提醒；新增还款归属账期与对方子账 |

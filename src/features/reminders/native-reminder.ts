@@ -5,6 +5,7 @@ import {
   addNotificationResponseReceivedListener,
   AndroidImportance,
   cancelScheduledNotificationAsync,
+  getAllScheduledNotificationsAsync,
   getPermissionsAsync,
   requestPermissionsAsync,
   SchedulableTriggerInputTypes,
@@ -15,7 +16,9 @@ import {
 import { Platform } from 'react-native';
 import { getTodayIsoDate } from '../../shared/date/date';
 import type { SqlExecutor } from '../../db/types';
-import { collectDueRemindersForToday, formatDueReminderMessage } from '../accounts/due-reminder-rules';
+import { collectUpcomingDueReminders, formatDueReminderMessage } from '../accounts/due-reminder-rules';
+import { logInfo } from '../../shared/diagnostics/logger';
+import { getAppSetting, setAppSetting } from '../settings/repository';
 import { findAllAccounts } from '../accounts/repository';
 import {
   DAILY_REMINDER_CHANNEL_ID,
@@ -133,55 +136,93 @@ export function subscribeReminderNotificationTap(
   };
 }
 
-/** 账户到期提醒通知标识（同日聚合单条，重复调度直接覆盖） */
-export const ACCOUNT_DUE_REMINDER_NOTIFICATION_ID = 'zerotally_account_due_reminder_v1';
+/** 账户到期提醒通知标识前缀（按提醒日聚合，一天一条） */
+export const ACCOUNT_DUE_REMINDER_PREFIX = 'zerotally_account_due_';
+/** 旧版单条即时提醒标识，升级后统一清除 */
+const LEGACY_ACCOUNT_DUE_REMINDER_ID = 'zerotally_account_due_reminder_v1';
+/** 已排程提醒的指纹（本机运行状态，不进备份）：避免每次账本变动重排与当天重复提醒 */
+const ACCOUNT_DUE_SCHEDULE_KEY = 'account_due_schedule_v1';
+const DUE_REMINDER_HOUR = 9;
+
+/** 为账户到期提醒申请通知权限；返回是否已获授权 */
+export async function requestDueReminderPermission(): Promise<boolean> {
+  return requestNotificationPermission();
+}
 
 /**
- * 账户到期提醒（还款日 / 收款日提前 N 天）：扫描配置了提醒的未归档账户，
- * 命中当日则聚合为一条本地通知（复用每日提醒渠道，不新增权限请求）。
- * - 仅在用户已授予通知权限时调度；未授权静默跳过（返回 skipped_permission）；
- * - 每次启动 / 账本变动后调用，先取消旧计划再按当日命中重建，天然幂等；
- * - 不做后台常驻定时器：App 未打开的当天不保证送达（与每日提醒的 DAILY 触发器互补，文档已写明）。
+ * 账户到期提醒（还款日 / 收款日提前 N 天）：预排未来数月，每个提醒日 09:00 一条系统定时通知，
+ * 不打开 App 也能送达。启动与账本变动后调用，内容未变则跳过，不会重复弹出。
+ * 今天的提醒若已过 09:00 且此前未排过（如刚设置），补一条 1 分钟后的通知。
  */
-export async function syncAccountDueReminders(
-  db: SqlExecutor
-): Promise<{ scheduled: boolean; hitCount: number; skippedPermission: boolean }> {
+export async function syncAccountDueReminders(db: SqlExecutor): Promise<void> {
   if (Platform.OS === 'web') {
-    return { scheduled: false, hitCount: 0, skippedPermission: false };
+    return;
   }
-  ensureNotificationHandlerConfigured();
-
-  try {
-    await cancelScheduledNotificationAsync(ACCOUNT_DUE_REMINDER_NOTIFICATION_ID);
-  } catch {
-    // 此前未注册该标识，安全忽略
-  }
-
-  const accounts = await findAllAccounts(db, false);
-  const hits = collectDueRemindersForToday(accounts, getTodayIsoDate());
-  if (hits.length === 0) {
-    return { scheduled: false, hitCount: 0, skippedPermission: false };
-  }
-
+  const todayIso = getTodayIsoDate();
+  const groups = collectUpcomingDueReminders(await findAllAccounts(db, false), todayIso);
   const permission = await getPermissionsAsync();
-  if (!permission.granted) {
-    return { scheduled: false, hitCount: hits.length, skippedPermission: true };
+  const planned: Record<string, string> = {};
+  if (permission.granted) {
+    for (const group of groups) {
+      planned[group.remindDate] = formatDueReminderMessage(group.hits);
+    }
+  }
+  const previous = parseDueSchedule(await getAppSetting(db, ACCOUNT_DUE_SCHEDULE_KEY));
+  if (JSON.stringify(previous) === JSON.stringify(planned)) {
+    return;
   }
 
-  await ensureAndroidChannel();
-  await scheduleNotificationAsync({
-    identifier: ACCOUNT_DUE_REMINDER_NOTIFICATION_ID,
-    content: {
-      title: 'ZeroTally 到期提醒',
-      body: formatDueReminderMessage(hits),
-      sound: 'default',
-      data: { route: '/(tabs)/assets' },
-    },
-    trigger: {
-      type: SchedulableTriggerInputTypes.TIME_INTERVAL,
-      channelId: DAILY_REMINDER_CHANNEL_ID,
-      seconds: 1,
-    },
+  ensureNotificationHandlerConfigured();
+  for (const item of await getAllScheduledNotificationsAsync()) {
+    if (
+      item.identifier.startsWith(ACCOUNT_DUE_REMINDER_PREFIX) ||
+      item.identifier === LEGACY_ACCOUNT_DUE_REMINDER_ID
+    ) {
+      await cancelScheduledNotificationAsync(item.identifier);
+    }
+  }
+  if (Object.keys(planned).length > 0) {
+    await ensureAndroidChannel();
+  }
+  for (const [remindDate, body] of Object.entries(planned)) {
+    const at = new Date(`${remindDate}T${String(DUE_REMINDER_HOUR).padStart(2, '0')}:00:00`);
+    const overdueToday = at.getTime() <= Date.now();
+    if (overdueToday && previous[remindDate] === body) {
+      continue;
+    }
+    await scheduleNotificationAsync({
+      identifier: `${ACCOUNT_DUE_REMINDER_PREFIX}${remindDate}`,
+      content: {
+        title: 'ZeroTally 到期提醒',
+        body,
+        sound: 'default',
+        data: { route: '/assets' },
+      },
+      trigger: {
+        type: SchedulableTriggerInputTypes.DATE,
+        channelId: DAILY_REMINDER_CHANNEL_ID,
+        date: overdueToday ? new Date(Date.now() + 60_000) : at,
+      },
+    });
+  }
+  await setAppSetting(db, ACCOUNT_DUE_SCHEDULE_KEY, JSON.stringify(planned), undefined, {
+    silent: true,
   });
-  return { scheduled: true, hitCount: hits.length, skippedPermission: false };
+  logInfo('reminders', 'account_due_scheduled', '重排账户到期提醒', {
+    before: previous,
+    after: planned,
+    permissionGranted: permission.granted,
+    matchedDays: groups.length,
+  });
+}
+
+function parseDueSchedule(raw: string | null): Record<string, string> {
+  if (!raw) {
+    return {};
+  }
+  try {
+    return JSON.parse(raw) as Record<string, string>;
+  } catch {
+    return {};
+  }
 }

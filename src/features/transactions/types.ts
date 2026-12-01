@@ -17,6 +17,12 @@ export interface Transaction {
   toAccountId: string | null;
   /** 关联的原支出交易 ID；仅 refund 类型非空 */
   refundOfId: string | null;
+  /** 手续费支出所属的还款记录 ID；其余交易为 null */
+  feeOfId: string | null;
+  /** 还款所还账期的出账日（YYYY-MM-DD）；仅 repayment 可非空，null 表示不指定账期 */
+  cycleStatementDate: string | null;
+  /** 欠款 / 借出账户转账的对方；空串表示沿用账户默认对方 */
+  counterparty: string;
   /** 交易日期（YYYY-MM-DD） */
   occurredOn: string;
   note: string;
@@ -48,6 +54,8 @@ export interface CreateTransactionInput {
   toAccountId: string | null;
   occurredOn: string;
   note?: string;
+  /** 转账对方（仅涉及欠款 / 借出账户时有意义） */
+  counterparty?: string;
 }
 
 export type UpdateTransactionInput = CreateTransactionInput;
@@ -64,6 +72,8 @@ export interface CreateRepaymentInput {
   note?: string;
   /** 还款手续费（分，>= 0，缺省 0）；> 0 时须有付款来源账户，同事务生成一笔独立支出流水 */
   feeCents?: number;
+  /** 所还账期的出账日；缺省 / null 表示不指定账期（按最早账期优先抵扣） */
+  cycleStatementDate?: string | null;
 }
 
 export interface UpdateRepaymentInput {
@@ -72,8 +82,10 @@ export interface UpdateRepaymentInput {
   amountCents: number;
   occurredOn: string;
   note?: string;
-  /** 还款手续费（分，>= 0，缺省 0）；编辑时同步冲抵/重建关联手续费流水 */
+  /** 还款手续费（分，>= 0，缺省 0）；编辑时同步更新关联手续费流水 */
   feeCents?: number;
+  /** 所还账期的出账日；undefined 保持原值，null 清除 */
+  cycleStatementDate?: string | null;
 }
 
 export interface CreateRefundInput {

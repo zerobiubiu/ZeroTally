@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildRepaymentFeeNote,
+  collectCascadeRemovals,
   checkAccountTransactionRestriction,
   computeBalanceDeltas,
   computeMonthlySummary,
@@ -8,15 +8,15 @@ import {
   groupTransactionsByDay,
   invertBalanceDeltas,
   isAccountSelectableForTxType,
-  isRepaymentFeeNote,
   mergeBalanceDeltas,
   normalizeRepaymentInput,
   normalizeTransactionInput,
   recordCategoryAccountMemory,
   resolveRememberedAccountId,
   validateRepaymentFeeCents,
+  sortForDeletion,
 } from './rules';
-import type { TransactionListItem } from './types';
+import type { TransactionListItem , Transaction } from './types';
 
 function makeTxItem(overrides: Partial<TransactionListItem>): TransactionListItem {
   return {
@@ -27,6 +27,9 @@ function makeTxItem(overrides: Partial<TransactionListItem>): TransactionListIte
     accountId: 'acc_wechat',
     toAccountId: null,
     refundOfId: null,
+    feeOfId: null,
+    cycleStatementDate: null,
+    counterparty: '',
     occurredOn: '2026-11-25',
     note: '',
     createdAt: '2026-11-25T10:00:00.000Z',
@@ -385,7 +388,7 @@ describe('账户模板交易限制矩阵（debt/lent 仅转账；投资理财禁
   });
 });
 
-describe('还款手续费纯规则（独立支出流水 + 备注关联，不加表列）', () => {
+describe('还款手续费纯规则（独立支出流水，经 feeOfId 关联）', () => {
   it('手续费校验：>= 0 整数分；> 0 必须有付款来源账户', () => {
     expect(validateRepaymentFeeCents(undefined, null)).toBe(0);
     expect(validateRepaymentFeeCents(0, null)).toBe(0);
@@ -409,12 +412,28 @@ describe('还款手续费纯规则（独立支出流水 + 备注关联，不加�
     ).toThrow('无账户直接还款不支持手续费');
   });
 
-  it('手续费备注构造与识别（含还款 ID 精确匹配）', () => {
-    const note = buildRepaymentFeeNote(1200, 'tx_rep_1');
-    expect(note).toBe('还款手续费 12.00（还款#tx_rep_1）');
-    expect(isRepaymentFeeNote(note)).toBe(true);
-    expect(isRepaymentFeeNote(note, 'tx_rep_1')).toBe(true);
-    expect(isRepaymentFeeNote(note, 'tx_rep_2')).toBe(false);
-    expect(isRepaymentFeeNote('普通备注')).toBe(false);
+  it('级联清除逐层展开：还款 → 手续费 → 手续费退款，删除顺序满足自引用外键', () => {
+    const base = {
+      amountCents: 100,
+      categoryId: null,
+      accountId: 'a',
+      toAccountId: null,
+      refundOfId: null,
+      feeOfId: null,
+      cycleStatementDate: null,
+      counterparty: '',
+      occurredOn: '2026-11-20',
+      note: '',
+      createdAt: '',
+      updatedAt: '',
+    };
+    const all: Transaction[] = [
+      { ...base, id: 'refund', type: 'refund', refundOfId: 'fee' },
+      { ...base, id: 'other', type: 'expense' },
+      { ...base, id: 'fee', type: 'expense', feeOfId: 'rep' },
+      { ...base, id: 'rep', type: 'repayment' },
+    ];
+    const removed = collectCascadeRemovals(all, (item) => item.id === 'rep');
+    expect(sortForDeletion(removed).map((item) => item.id)).toEqual(['refund', 'fee', 'rep']);
   });
 });

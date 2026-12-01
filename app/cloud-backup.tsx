@@ -15,6 +15,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import { syncDailyReminderSchedule } from '../src/features/reminders/native-reminder';
+import { getDailyReminderConfig } from '../src/features/reminders/repository';
 import { CloudSnapshotsSheet } from '../src/features/cloud-backup/components/CloudSnapshotsSheet';
 import { GoogleDriveConfigSheet } from '../src/features/cloud-backup/components/GoogleDriveConfigSheet';
 import { WebDavConfigSheet } from '../src/features/cloud-backup/components/WebDavConfigSheet';
@@ -301,6 +303,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
     try {
       const summary = await restoreCloudSnapshot(db, activeModal.validated);
       setPreference(summary.themePreference);
+      await syncDailyReminderSchedule(await getDailyReminderConfig(db)).catch(() => undefined);
       notifyChange();
       hapticSuccess();
       setActiveModal({

@@ -8,6 +8,7 @@ import React from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, View } from 'react-native';
 import { hapticLight, hapticSelection } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { isBrandIconName, isBrandLineIconName } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { describeAccountBalance } from '../../accounts/rules';
 import type { Account } from '../../accounts/types';
@@ -77,6 +78,8 @@ export function TransferRoutePanel({
   const renderSlotCard = (slot: TransferSlot, account: Account | null) => {
     const isSource = slot === 'source';
     const isActive = activeSlot === slot;
+    const isFullColorBrand =
+      account !== null && isBrandIconName(account.icon) && !isBrandLineIconName(account.icon);
     const accentColor = isSource ? theme.colors.action : theme.colors.transfer;
     const accentSubtle = isSource ? theme.colors.actionSubtle : theme.colors.transferSubtle;
     const accentText = isSource
@@ -168,19 +171,22 @@ export function TransferRoutePanel({
           <View
             style={[
               styles.slotIconWrap,
-              {
-                backgroundColor: isActive
-                  ? theme.colors.surfaceRaised
-                  : account?.kind === 'liability'
-                    ? theme.colors.warningSubtle
-                    : accentSubtle,
-                borderRadius: theme.radius.md,
-              },
+              // 全彩品牌图标满幅去壳；线框 / 普通图标保留语义色底壳
+              isFullColorBrand
+                ? null
+                : {
+                    backgroundColor: isActive
+                      ? theme.colors.surfaceRaised
+                      : account?.kind === 'liability'
+                        ? theme.colors.warningSubtle
+                        : accentSubtle,
+                    borderRadius: theme.radius.md,
+                  },
             ]}
           >
             <AppIcon
               name={account?.icon ?? 'wallet-outline'}
-              size={22}
+              size={isFullColorBrand ? 44 : 22}
               color={
                 isActive
                   ? accentColor

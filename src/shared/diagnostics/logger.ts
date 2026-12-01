@@ -17,7 +17,8 @@
  *   debug = 纯过程/诊断线索（启动步骤、水合、调度检查）；
  * - 分类统一：module 只能取 types.ts 的 DIAGNOSTIC_MODULES 枚举值，事件名采用 `模块:事件`
  *   （如 `accounts:account_created`）；密码、PIN、令牌、云盘凭据与完整卡号一律禁止写入上下文
- *   （敏感键名由 SENSITIVE_KEY_RE 自动遮罩，卡号改用 hasCardInfo 等布尔表达）。
+ *   （敏感键名按单词自动遮罩，文本中的卡号、URL 凭据与 Bearer 令牌另行遮罩；布尔标记如 hasPin 保留）；
+ * - 落盘前必先完成历史水合，清理策略就绪前不裁剪，保证慢启动、迁移失败时历史日志不被覆盖。
  */
 import {
   DEFAULT_DIAGNOSTIC_CLEANUP_POLICY,
@@ -27,17 +28,65 @@ import {
   type DiagnosticEntry,
   type DiagnosticExportSnapshot,
   type DiagnosticLevel,
+  type DiagnosticModule,
 } from './types';
 
 export const MAX_DIAGNOSTIC_ENTRIES = DEFAULT_DIAGNOSTIC_CLEANUP_POLICY.maxEntries;
 export const DEFAULT_DIAGNOSTIC_MAX_BYTES = DEFAULT_DIAGNOSTIC_CLEANUP_POLICY.maxBytes;
 const DIAGNOSTICS_FILENAME = 'zerotally-diagnostics.json';
-const MAX_STRING_VALUE_LEN = 320;
-const MAX_ARRAY_ITEMS = 20;
-/** 步骤链单独放宽数组截断上限，保证一条事件的过程链完整可追溯 */
-const MAX_STEPS_ITEMS = 50;
-const SENSITIVE_KEY_RE =
-  /pass(word)?|token|secret|pin|auth(orization)?|cookie|credential|card_?number|keystore/i;
+const MAX_STRING_VALUE_LEN = 2000;
+/** 单条日志必须完整可复现，以下上限只防失控数据，体积由三条自动清理策略兜底 */
+const MAX_ARRAY_ITEMS = 2000;
+const MAX_OBJECT_KEYS = 200;
+const MAX_DEPTH = 8;
+const SENSITIVE_WORDS = new Set([
+  'password',
+  'passwd',
+  'pass',
+  'token',
+  'tokens',
+  'secret',
+  'pin',
+  'auth',
+  'authorization',
+  'cookie',
+  'credential',
+  'credentials',
+  'keystore',
+  'cardnumber',
+]);
+
+/** 敏感键名按驼峰 / 下划线拆词精确匹配，避免 shopping、mapping 等含 pin 的普通字段被误遮 */
+function isSensitiveKey(key: string): boolean {
+  const words = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+  return words.some(
+    (word, idx) =>
+      SENSITIVE_WORDS.has(word) || (word === 'card' && words[idx + 1] === 'number')
+  );
+}
+
+/** 遮罩自由文本中的 URL 凭据、Bearer / access_token 与完整卡号（卡号保留末 4 位） */
+function maskSensitiveText(text: string): string {
+  return text
+    .replace(/(:\/\/)[^\s/@]+@/g, '$1***@')
+    .replace(/(Bearer\s+)[^\s"']+/gi, '$1***')
+    .replace(/((?:access|refresh|id)_token["']?\s*[=:]\s*["']?)[^\s&"']+/gi, '$1***')
+    .replace(
+      /(?<![\w.])(?:\d{4}[ -]){3,4}\d{1,4}(?![\w.])|(?<![\w.])\d{15,19}(?![\w.])/g,
+      (digits) => `****${digits.replace(/\D/g, '').slice(-4)}`
+    );
+}
+
+function clipText(text: string): string {
+  const masked = maskSensitiveText(text);
+  return masked.length > MAX_STRING_VALUE_LEN
+    ? `${masked.slice(0, MAX_STRING_VALUE_LEN)}…(${masked.length} chars)`
+    : masked;
+}
 
 type DiagnosticListener = () => void;
 
@@ -58,6 +107,10 @@ let entries: DiagnosticEntry[] = [];
 let enabled = true;
 let cleanup: DiagnosticCleanupPolicy = { ...DEFAULT_DIAGNOSTIC_CLEANUP_POLICY };
 let hydrated = false;
+/** 清理策略是否已按用户配置就绪；就绪前一律不裁剪 */
+let policyReady = false;
+let hydratePromise: Promise<void> | null = null;
+let fileSystemModule: FileSystemModuleLike | null = null;
 let seqCounter = 0;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 const listeners = new Set<DiagnosticListener>();
@@ -76,6 +129,7 @@ async function loadFileSystemModule(): Promise<FileSystemModuleLike | null> {
   try {
     const mod = (await import('expo-file-system')) as unknown as FileSystemModuleLike;
     if (mod && typeof mod.File === 'function' && mod.Paths && mod.Paths.document) {
+      fileSystemModule = mod;
       return mod;
     }
     return null;
@@ -94,35 +148,26 @@ function notifyListeners(): void {
   }
 }
 
-function sanitizeValue(
-  value: unknown,
-  depth: number,
-  arrayLimit: number = MAX_ARRAY_ITEMS
-): unknown {
+function sanitizeValue(value: unknown, depth: number): unknown {
   if (value === null || value === undefined) {
     return value;
   }
   if (typeof value === 'string') {
-    return value.length > MAX_STRING_VALUE_LEN
-      ? `${value.slice(0, MAX_STRING_VALUE_LEN)}…(${value.length} chars)`
-      : value;
+    return clipText(value);
   }
   if (typeof value === 'number' || typeof value === 'boolean') {
     return value;
   }
   if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: sanitizeValue(value.message, depth + 1),
-    };
+    return { name: value.name, message: clipText(value.message) };
   }
-  if (depth >= 3) {
+  if (depth >= MAX_DEPTH) {
     return '[Truncated]';
   }
   if (Array.isArray(value)) {
-    const sliced = value.slice(0, arrayLimit).map((item) => sanitizeValue(item, depth + 1));
-    if (value.length > arrayLimit) {
-      sliced.push(`…(+${value.length - arrayLimit})`);
+    const sliced = value.slice(0, MAX_ARRAY_ITEMS).map((item) => sanitizeValue(item, depth + 1));
+    if (value.length > MAX_ARRAY_ITEMS) {
+      sliced.push(`…(+${value.length - MAX_ARRAY_ITEMS})`);
     }
     return sliced;
   }
@@ -130,15 +175,15 @@ function sanitizeValue(
     const out: Record<string, unknown> = {};
     let count = 0;
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (count >= 25) {
+      if (count >= MAX_OBJECT_KEYS) {
         out._truncated = true;
         break;
       }
-      if (SENSITIVE_KEY_RE.test(k)) {
-        out[k] = '[REDACTED]';
-      } else {
-        out[k] = sanitizeValue(v, depth + 1, k === 'steps' ? MAX_STEPS_ITEMS : MAX_ARRAY_ITEMS);
-      }
+      // 布尔标记（如 hasPin）不含凭据本身，保留以便追踪开关变化；空值同样如实保留
+      out[k] =
+        isSensitiveKey(k) && typeof v !== 'boolean' && v !== null && v !== undefined && v !== ''
+          ? '[REDACTED]'
+          : sanitizeValue(v, depth + 1);
       count += 1;
     }
     return out;
@@ -184,8 +229,15 @@ function utf8ByteLength(text: string): number {
   return bytes;
 }
 
+const entryBytesCache = new WeakMap<DiagnosticEntry, number>();
+
 function estimateEntryBytes(entry: DiagnosticEntry): number {
-  return utf8ByteLength(JSON.stringify(entry)) + 1;
+  let bytes = entryBytesCache.get(entry);
+  if (bytes === undefined) {
+    bytes = utf8ByteLength(JSON.stringify(entry)) + 1;
+    entryBytesCache.set(entry, bytes);
+  }
+  return bytes;
 }
 
 /**
@@ -194,6 +246,9 @@ function estimateEntryBytes(entry: DiagnosticEntry): number {
  */
 function trimEntries(list: readonly DiagnosticEntry[]): DiagnosticEntry[] {
   let result = [...list];
+  if (!policyReady) {
+    return result;
+  }
   if (cleanup.retentionDays > 0) {
     const cutoff = Date.now() - cleanup.retentionDays * 24 * 60 * 60 * 1000;
     result = result.filter((entry) => {
@@ -218,11 +273,7 @@ function trimEntries(list: readonly DiagnosticEntry[]): DiagnosticEntry[] {
   return result;
 }
 
-async function persistNow(): Promise<void> {
-  const fsMod = await loadFileSystemModule();
-  if (!fsMod) {
-    return;
-  }
+function writeEntriesToDisk(fsMod: FileSystemModuleLike): void {
   try {
     entries = trimEntries(entries);
     const file = new fsMod.File(fsMod.Paths.document, DIAGNOSTICS_FILENAME);
@@ -233,6 +284,27 @@ async function persistNow(): Promise<void> {
   } catch {
     // 持久化失败静默降级为内存缓冲，绝不阻断正常业务
   }
+}
+
+async function persistNow(): Promise<void> {
+  // 必须先并入磁盘历史再整体覆盖写，否则启动早期日志会冲掉全部历史
+  await hydrateDiagnosticLogs();
+  const fsMod = await loadFileSystemModule();
+  if (fsMod && hydrated) {
+    writeEntriesToDisk(fsMod);
+  }
+}
+
+/** 崩溃前同步落盘：仅在历史已水合时执行，避免覆盖未读取的历史 */
+export function flushDiagnosticLogsSync(): void {
+  if (!fileSystemModule || !hydrated) {
+    return;
+  }
+  if (persistTimer !== null) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  writeEntriesToDisk(fileSystemModule);
 }
 
 function schedulePersist(): void {
@@ -248,14 +320,7 @@ function schedulePersist(): void {
   }, 600);
 }
 
-/**
- * 启动时从本地文档目录恢复历史诊断日志（与当前启动早期内存日志按时间合并去重）。
- */
-export async function hydrateDiagnosticLogs(): Promise<void> {
-  if (hydrated) {
-    return;
-  }
-  hydrated = true;
+async function readHistoryFromDisk(): Promise<void> {
   const fsMod = await loadFileSystemModule();
   if (!fsMod) {
     return;
@@ -265,15 +330,13 @@ export async function hydrateDiagnosticLogs(): Promise<void> {
     if (!file.exists) {
       return;
     }
-    const raw = await file.text();
-    const parsed: unknown = JSON.parse(raw);
+    const parsed: unknown = JSON.parse(await file.text());
     if (!Array.isArray(parsed)) {
       return;
     }
-    const validDiskEntries: DiagnosticEntry[] = [];
-    for (const item of parsed) {
-      if (
-        item &&
+    const diskEntries = parsed.filter(
+      (item): item is DiagnosticEntry =>
+        Boolean(item) &&
         typeof item === 'object' &&
         typeof (item as DiagnosticEntry).id === 'string' &&
         typeof (item as DiagnosticEntry).ts === 'string' &&
@@ -281,22 +344,23 @@ export async function hydrateDiagnosticLogs(): Promise<void> {
         typeof (item as DiagnosticEntry).module === 'string' &&
         typeof (item as DiagnosticEntry).event === 'string' &&
         typeof (item as DiagnosticEntry).message === 'string'
-      ) {
-        validDiskEntries.push(item as DiagnosticEntry);
-      }
-    }
-    const seen = new Set(validDiskEntries.map((e) => e.id));
-    const merged = [...validDiskEntries];
-    for (const mem of entries) {
-      if (!seen.has(mem.id)) {
-        merged.push(mem);
-      }
-    }
-    entries = trimEntries(merged);
+    );
+    const seen = new Set(diskEntries.map((e) => e.id));
+    entries = trimEntries([...diskEntries, ...entries.filter((e) => !seen.has(e.id))]);
     notifyListeners();
   } catch {
     // 损坏或旧格式日志文件忽略，待下次写入自然覆盖
   }
+}
+
+/**
+ * 从本地文档目录恢复历史诊断日志（与启动早期内存日志去重合并）；并发调用共享同一次读取。
+ */
+export function hydrateDiagnosticLogs(): Promise<void> {
+  hydratePromise ??= readHistoryFromDisk().then(() => {
+    hydrated = true;
+  });
+  return hydratePromise;
 }
 
 export function setDiagnosticRuntimeOptions(options: Partial<DiagnosticConfig>): void {
@@ -314,6 +378,7 @@ export function setDiagnosticRuntimeOptions(options: Partial<DiagnosticConfig>):
     retentionDays: next.retentionDays,
     maxBytes: next.maxBytes,
   };
+  policyReady = true;
   entries = trimEntries(entries);
   notifyListeners();
 }
@@ -328,7 +393,7 @@ export function getDiagnosticRuntimeOptions(): DiagnosticConfig {
 
 export function logDiagnostic(
   level: DiagnosticLevel,
-  module: string,
+  module: DiagnosticModule,
   event: string,
   message: string,
   data?: Record<string, unknown>
@@ -345,10 +410,7 @@ export function logDiagnostic(
     level,
     module,
     event,
-    message:
-      message.length > MAX_STRING_VALUE_LEN
-        ? `${message.slice(0, MAX_STRING_VALUE_LEN)}…`
-        : message,
+    message: clipText(message),
     ...(data ? { data: sanitizeDiagnosticData(data) } : {}),
   };
 
@@ -359,7 +421,7 @@ export function logDiagnostic(
 }
 
 export function logDebug(
-  module: string,
+  module: DiagnosticModule,
   event: string,
   message: string,
   data?: Record<string, unknown>
@@ -368,7 +430,7 @@ export function logDebug(
 }
 
 export function logInfo(
-  module: string,
+  module: DiagnosticModule,
   event: string,
   message: string,
   data?: Record<string, unknown>
@@ -377,7 +439,7 @@ export function logInfo(
 }
 
 export function logWarn(
-  module: string,
+  module: DiagnosticModule,
   event: string,
   message: string,
   data?: Record<string, unknown>
@@ -386,7 +448,7 @@ export function logWarn(
 }
 
 export function logError(
-  module: string,
+  module: DiagnosticModule,
   event: string,
   message: string,
   data?: Record<string, unknown>
@@ -401,19 +463,23 @@ export function logError(
  *   `{ ...context(), steps, durationMs }`，context 提供 before / after 状态快照；
  * - 失败在 catch 里记录一条 `<event>_failed`（error 级），带已到达步骤、错误信息与已捕获的部分快照，
  *   并将异常原样抛出；
- * - steps 数组在脱敏裁剪时单独放宽到 50 项，其余数组仍按 20 项截断。
+ * - 失败时 context 中的 after 改记为 attempted，避免把已回滚的状态误读为落库结果。
  */
+export type TraceStep = (name: string, detail?: Record<string, unknown>) => void;
+
 export async function traceWriteOperation<T>(options: {
-  module: string;
+  module: DiagnosticModule;
   event: string;
   message: string;
   /** 成功终态级别：破坏性/不可逆操作（删除、归档、导入覆盖）用 warn，常规写操作用 info */
   level?: DiagnosticLevel;
   /** 终态附加上下文（读取 run 内捕获的 before / after 快照），失败时同样附带已捕获部分 */
   context?: () => Record<string, unknown>;
-  run: (step: (name: string, detail?: Record<string, unknown>) => void) => Promise<T>;
+  /** 作为更大事件的一步执行：不单独发日志，完整状态并入外层步骤链（失败由外层统一记录） */
+  mergeInto?: TraceStep;
+  run: (step: TraceStep) => Promise<T>;
 }): Promise<T> {
-  const { module, event, message, level = 'info', context, run } = options;
+  const { module, event, message, level = 'info', context, mergeInto, run } = options;
   const startedAt = Date.now();
   const steps: Record<string, unknown>[] = [];
   let reachedStep = 'start';
@@ -427,12 +493,16 @@ export async function traceWriteOperation<T>(options: {
       return {};
     }
   };
-  const step = (name: string, detail?: Record<string, unknown>): void => {
+  const step: TraceStep = (name, detail) => {
     reachedStep = name;
     steps.push({ step: name, ok: true, ...(detail ?? {}) });
   };
   try {
     const result = await run(step);
+    if (mergeInto) {
+      mergeInto(message, { event: `${module}:${event}`, ...readContext(), steps });
+      return result;
+    }
     logDiagnostic(level, module, event, message, {
       ...readContext(),
       steps,
@@ -440,13 +510,19 @@ export async function traceWriteOperation<T>(options: {
     });
     return result;
   } catch (err) {
+    if (mergeInto) {
+      mergeInto(`${message}（未完成）`, { event: `${module}:${event}`, failedStep: reachedStep, steps });
+      throw err;
+    }
     steps.push({
       step: reachedStep,
       ok: false,
       error: err instanceof Error ? err.message : String(err),
     });
+    const { after, ...failedContext } = readContext();
     logError(module, `${event}_failed`, `${message}失败`, {
-      ...readContext(),
+      ...failedContext,
+      ...(after !== undefined ? { attempted: after } : {}),
       failedStep: reachedStep,
       steps,
       durationMs: Date.now() - startedAt,
@@ -490,6 +566,8 @@ export function getDiagnosticStats(): {
 }
 
 export async function clearDiagnosticLogs(): Promise<void> {
+  await hydrateDiagnosticLogs();
+  const before = getDiagnosticStats();
   entries = [];
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
@@ -497,17 +575,17 @@ export async function clearDiagnosticLogs(): Promise<void> {
   }
   notifyListeners();
   const fsMod = await loadFileSystemModule();
-  if (!fsMod) {
-    return;
-  }
-  try {
-    const file = new fsMod.File(fsMod.Paths.document, DIAGNOSTICS_FILENAME);
-    if (file.exists) {
-      file.delete();
+  if (fsMod) {
+    try {
+      const file = new fsMod.File(fsMod.Paths.document, DIAGNOSTICS_FILENAME);
+      if (file.exists) {
+        file.delete();
+      }
+    } catch {
+      // 忽略删除异常
     }
-  } catch {
-    // 忽略删除异常
   }
+  logWarn('diagnostics', 'logs_cleared', '清空诊断日志', { before });
 }
 
 export function subscribeDiagnosticLogs(listener: DiagnosticListener): () => void {
@@ -598,6 +676,8 @@ export function __resetDiagnosticsForTests(): void {
   enabled = true;
   cleanup = { ...DEFAULT_DIAGNOSTIC_CLEANUP_POLICY };
   hydrated = false;
+  policyReady = false;
+  hydratePromise = null;
   seqCounter = 0;
   if (persistTimer !== null) {
     clearTimeout(persistTimer);

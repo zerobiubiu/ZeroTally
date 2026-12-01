@@ -2,7 +2,7 @@
   "expo": {
     "name": "ZeroTally",
     "slug": "keep-accounts",
-    "version": "2.2.0",
+    "version": "2.3.0",
     "orientation": "portrait",
     "scheme": [
       "keep-accounts",
@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "com.keepaccounts.app",
-      "versionCode": 48,
+      "versionCode": 49,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundImage": "./assets/adaptive-icon-background.png",

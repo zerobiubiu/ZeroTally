@@ -1,7 +1,7 @@
 import { logInfo } from '../shared/diagnostics/logger';
 import type { SqlExecutor } from './types';
 
-export const CURRENT_SCHEMA_VERSION = 7;
+export const CURRENT_SCHEMA_VERSION = 8;
 /** 仅在旧版 v1 升至 v2+ 时由迁移写入的一次性标记，提示种子层补齐 v2 默认二级分类 */
 export const LEGACY_V2_BACKFILL_PENDING_KEY = 'pending_v2_preset_child_backfill';
 
@@ -292,6 +292,30 @@ ALTER TABLE accounts_v7 RENAME TO accounts;
 UPDATE accounts SET include_in_net_worth = 0 WHERE include_in_total_assets = 0;
 `;
 
+/**
+ * v8：交易表补齐三类结构化关联，替代靠备注文本维系的弱关联。
+ * - fee_of_id：手续费支出指向所属还款记录（存量按备注中的「还款#id」回填，并清掉暴露内部 ID 的备注）；
+ * - cycle_statement_date：还款所还账期的出账日（NULL 表示不指定账期）；
+ * - counterparty：欠款 / 借出账户转账的对方（空串表示沿用账户默认对方）。
+ */
+const MIGRATION_V8_SQL = `
+ALTER TABLE transactions ADD COLUMN fee_of_id TEXT REFERENCES transactions(id);
+ALTER TABLE transactions ADD COLUMN cycle_statement_date TEXT;
+ALTER TABLE transactions ADD COLUMN counterparty TEXT NOT NULL DEFAULT '';
+
+CREATE INDEX IF NOT EXISTS idx_transactions_fee_of_id
+  ON transactions (fee_of_id);
+
+UPDATE transactions SET fee_of_id = (
+  SELECT r.id FROM transactions r
+  WHERE r.type = 'repayment' AND instr(transactions.note, '还款#' || r.id || '）') > 0
+  LIMIT 1
+)
+WHERE type = 'expense' AND note LIKE '还款手续费%';
+
+UPDATE transactions SET note = '还款手续费' WHERE fee_of_id IS NOT NULL;
+`;
+
 interface MigrationRow {
   version: number;
 }
@@ -408,6 +432,16 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
     } finally {
       await db.exec('PRAGMA foreign_keys = ON;');
     }
+  }
+
+  if (currentVersion < 8) {
+    await db.withTransaction(async (tx) => {
+      await tx.exec(MIGRATION_V8_SQL);
+      await tx.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [8, new Date().toISOString()]
+      );
+    });
   }
 
   logInfo('db', 'schema_ready', '数据库 Schema 初始化完成', {

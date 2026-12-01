@@ -3,9 +3,10 @@
  *
  * 口径：
  * - debt / lent：按日单利，实际天数 / 365；计息区间 [起息日, 截止日] 双端含当日；
- *   起息日前应计为 0；无息（0 或缺省）为 0；不做复利、不自动计提，入账走平账通道。
+ *   起息日前应计为 0；无息（0 或缺省）为 0；不做复利、不自动计提；
+ *   利息入账走平账通道，入账后起息日顺延到次日，避免重复计息。
  * - investment 固定存款：到期日 = 起存日 + 存期月（月末钳制）；
- *   到期利息 = 本金 × 年利率 × 存期 / 12，一次性整期计息（不按日计提），未到期同样按整期展示。
+ *   到期利息 = 本金 × 年利率 × 存期 / 12，一次性整期计息（不按日计提）；到期入账后起存日顺延到到期日（同条件续存）。
  * - 舍入：统一四舍五入到分（Math.round）。
  */
 import { isValidIsoDate } from '../../shared/date/date';
@@ -27,29 +28,55 @@ export function countAccrualDays(startIso: string, endIso: string): number {
   return Math.max(0, diff);
 }
 
+/** 计息所需的账户余额变动（按发生日期，分） */
+export interface BalanceFlow {
+  occurredOn: string;
+  deltaCents: number;
+}
+
 /**
- * 按日单利应计利息（分）：本金 × 年利率(bp)/10000 × 实际天数/365，四舍五入到分。
- * 无息 / 缺起息日 / 截止日早于起息日 → 0。
+ * 按日单利应计利息（分）：按每日日终本金分段计息，部分还款 / 追加借款只影响变动当日及之后。
+ * 日终余额由当前余额逆推流水得到；平账不产生流水，视为一直存在。
+ * 无息 / 缺起息日 / 截止日早于起息日 → 0；整体四舍五入到分，避免逐日舍入误差。
  */
 export function computeDailySimpleInterestCents(params: {
-  principalCents: number;
+  /** 当前余额（欠款为负、借出为正） */
+  balanceCents: number;
+  kind: 'debt' | 'lent';
+  flows: readonly BalanceFlow[];
   interestRateBp: number | null;
   interestStartDate: string | null;
   asOfIso: string;
 }): number {
-  const { principalCents, interestRateBp, interestStartDate, asOfIso } = params;
+  const { balanceCents, kind, flows, interestRateBp, interestStartDate, asOfIso } = params;
   if (!interestRateBp || interestRateBp <= 0 || !interestStartDate) {
     return 0;
   }
-  const principal = Math.abs(principalCents);
-  if (principal <= 0) {
+  if (countAccrualDays(interestStartDate, asOfIso) <= 0) {
     return 0;
   }
-  const days = countAccrualDays(interestStartDate, asOfIso);
-  if (days <= 0) {
-    return 0;
-  }
-  return Math.round((principal * interestRateBp * days) / (10_000 * 365));
+  const sign = kind === 'debt' ? -1 : 1;
+  // 分段点：起息日 + 计息区间内的每个变动日
+  const points = [
+    ...new Set([
+      interestStartDate,
+      ...flows
+        .map((flow) => flow.occurredOn)
+        .filter((date) => date > interestStartDate && date <= asOfIso),
+    ]),
+  ].sort();
+  let principalDays = 0;
+  points.forEach((start, idx) => {
+    const next = points[idx + 1];
+    const days = next
+      ? countAccrualDays(start, next) - 1
+      : countAccrualDays(start, asOfIso);
+    const laterDelta = flows
+      .filter((flow) => flow.occurredOn > start)
+      .reduce((sum, flow) => sum + flow.deltaCents, 0);
+    principalDays += Math.max(0, sign * (balanceCents - laterDelta)) * days;
+  });
+  return Math.round((principalDays * interestRateBp) / (10_000 * 365));
 }
 
 /** 固定存款三要素齐备（存期 + 年利率 + 起存日）即视为固定存款账户 */

@@ -2,7 +2,7 @@
 
 - **状态**：参考
 - **影响范围**：全项目（`app/`、`src/`）
-- **生效版本**：v2.2.0
+- **生效版本**：v2.3.0
 
 ## 结论概览
 
@@ -18,7 +18,7 @@
 | `src/features/categories/` | 收支分类职责 | 预设分类种子、统一合并列表与边缘追随滚动拖拽排序、居中弹窗（新建纯净表单 / 编辑按需按钮切换一级 ↔ 二级）、左滑/删除账务原子迁移、分类树独立 JSON 校验增量/覆盖导入导出 | 账目记账、账户余额 | `app/`、`transactions`、`quick-record`、`export` |
 | `src/features/quick-record/` | 快捷记账半屏窗与扇形极速入口职责 | 自定义快捷模板 CRUD、近 30 天高频常用推荐聚合（与自定义模板并存，四元组签名覆盖过滤与「常驻」一键固化，纯规则见 `recommendation-rules.ts`）、底栏长按 `+` 扇形滑选浮层（模板优先、推荐补位）、单卡 3 秒圆环倒计时原地撤销、单卡长按调金额/切账户（顶层半透明 HUD）与全屏复用记一笔 UI 编辑器 | 完整记账日期/备注/转账、报表分析 | `app/(tabs)/`、`export` |
 | `src/features/analytics/` | 多周期账务分析职责 | 分类占比排行、账户资金分布、日均支出、结余率与月/年/全量收支趋势聚合、单账户统计看板（流入/流出/净流水 KPI、近 30 天/12 月趋势、支出分类 Top 5、月度收支对照） | 交易写入、余额变更 | `app/` |
-| `src/features/export/` | 完整 JSON 备份导入导出职责 | Schema v6 完整 JSON 备份（`settings` 含外观主题 `themePreference` 与 `appSettings` 非敏感配置白名单：诊断/云备份/预算/周期/报销/提醒/安全开关等；`iconStylePreference` 已随 0057 移除不再导出，旧备份携带该字段宽容忽略；账户三开关与账户信息/分类/快捷模板/含还款的交易明细与 FNV-1a 校验指纹，兼容 v1~v5 导入）生成、严格校验、单事务原子恢复及 Android 原生文件读写；只存配置不存日志条目与凭据 | 单笔业务记账规则 | `app/`、`cloud-backup` |
+| `src/features/export/` | 完整 JSON 备份导入导出职责 | Schema v7 完整 JSON 备份（`settings` 含外观主题 `themePreference` 与 `appSettings` 非敏感配置白名单：诊断/云备份/预算/周期/报销/提醒/安全开关等；`iconStylePreference` 已随 0057 移除不再导出，旧备份携带该字段宽容忽略；账户三开关与账户信息/分类/快捷模板/含还款的交易明细与 FNV-1a 校验指纹，兼容 v1~v5 导入）生成、严格校验、单事务原子恢复及 Android 原生文件读写；只存配置不存日志条目与凭据 | 单笔业务记账规则 | `app/`、`cloud-backup` |
 | `src/features/cloud-backup/` | 双通道云备份与多版本快照恢复职责 | WebDAV（HTTPS 默认校验、`PROPFIND`/`MKCOL`/`PUT`/`GET`/`DELETE`）与 Google Drive（OAuth 2.0 PKCE `S256` + `drive.file` + `ZeroTally/` 文件夹 + Token 自动续期 + 同名文件 `PATCH` 覆盖）、硬件安全凭据隔离（`expo-secure-store`）、手动时间戳快照与自动单文件 `ZeroTally-auto.json` 滚动分离、保留上限裁剪与防抖自动云备份编排 | 账本 JSON 序列化/反序列化规则（复用 `export`）、核心账目与资产业务规则 | `app/` |
 | `src/features/settings/` | 应用设置、侧边抽屉与安全门禁职责 | 极简设置抽屉（顶栏右侧纯「i」关于图标、置顶外观切换持久化、分类管理、云备份、隐私与安全、高级设置、底部版本号）、4 位随机数字验证码清空账本弹窗与配置仓储 | 核心账目与资产业务规则 | `app/`、`export`、`cloud-backup` |
 | `src/features/security/` | 个性化隐私与安全中心职责 | 应用启动锁、系统生物识别验证器、加盐哈希 PIN（`SecureStore` 硬件隔离）、后台重锁策略、防截屏/后台遮罩与敏感金额隐私脱敏开关 | 业务账务与云同步 | `app/`、`accounts`、`transactions` |
@@ -28,7 +28,7 @@
 | `src/features/reimbursement/` | 设置可选报销追踪职责 | 默认关闭零干扰的待报销/已报销追踪索引（`app_settings`）、关联退款抵扣与独立收入双口径核销 | 底层交易表结构与余额事务（复用 `transactions/service.ts`） | `app/`、`transactions`（仅单向读 `repository.ts`） |
 | `src/features/reminders/` | 可选每日记账本地提醒与账户到期提醒职责 | 本地定时每日通知调度（`expo-notifications`）、提醒时间步进与点击直达记账监听、账户还款/收款日提前提醒（启动与账本变动后扫描当日命中账户聚合单条通知，未授权静默跳过；配套 `plugins/with-android-quick-widget.js` 提供原生 Android 桌面小组件） | 远端推送与业务账务 | `app/` |
 | `src/features/navigation/` | 主导航路由与共享顶栏上下文职责 | Expo Router 双页 Tab 占位描述符补齐、固定顺序规范化纯逻辑及主界面共享顶栏/抽屉上下文 | 具体页面渲染与业务规则 | `app/(tabs)/` |
-| `src/db/` | 本地数据库基础设施 | `SqlExecutor` 契约、Schema v7 迁移（含 `app_settings`、`quick_templates`、账户三开关/账户信息/六模板类型与账期/利息/存款/提醒可空列及 `repayment` 还款类型）、带 `categories_seeded_version` 防重放标记的幂等默认钱包与分类种子、Expo/Node 适配器、变更通知上下文（含账户到期提醒调度挂接） | 业务领域校验与汇总计算 | `app/`、`src/features/*` |
+| `src/db/` | 本地数据库基础设施 | `SqlExecutor` 契约、Schema v8 迁移（含 `app_settings`、`quick_templates`、账户三开关/账户信息/六模板类型与账期/利息/存款/提醒可空列及 `repayment` 还款类型）、带 `categories_seeded_version` 防重放标记的幂等默认钱包与分类种子、Expo/Node 适配器、变更通知上下文（含账户到期提醒调度挂接） | 业务领域校验与汇总计算 | `app/`、`src/features/*` |
 | `src/shared/` | 跨职责通用底层原语 | 金额「分」解析格式化与正数输入规整、日期月份工具、FNV-1a 校验指纹、分层 Haptics 震动封装、本地脱敏诊断日志环形缓冲（`src/shared/diagnostics/`，默认全量记录 + 条目数/保留天数/字节容量三条自动清理）、8 大矢量图库与基于 `react-native-svg` + `icongo` 的 117 项全彩/线框双模式真实矢量银行/品牌图标引擎（分类 13 组 340+ 项 / 账户 5 组 110+ 项）、异形屏 `SafeScreen`、统一可拖拽 `BottomSheet`、`SlidingSegmentedControl`、全局 `AppErrorBoundary` 及 `SurfaceCard` / `SectionHeader` / `InsetDivider` / `SettingRow` / `OptionChip` / `InlineNotice` 原子 UI 组件 | 任何记账或资产业务规则 | 全项目 |
 | `src/theme/` | 设计令牌与主题系统 | 浅色/深色语义配色、排版、间距、圆角、阴影与主题偏好（`system`/`light`/`dark`）持久化跟随；图标全彩/线框为逐图标选择（分类恒线框），无全局风格开关 | 业务逻辑与数据读写 | `app/`、`src/features/*`、`src/shared/ui/` |
 
@@ -69,10 +69,10 @@ flowchart TD
 | 月度/周期收支结余汇总与单日小计（转账与负债还款均不计入收支；周期总览退款抵扣净支出，明细单日小计仅展示收/支且退款归入当日收入） | `src/features/transactions/rules.ts` | 明细页月度总览、按日小计与账务分析 | `transactions`、`analytics` | `src/features/transactions/rules.test.ts`、`analytics/service.test.ts` |
 | 总资产、总负债与净资产汇总（三开关层级净资产⊆总资产：关总资产强制关净资产；总负债按计入统计账户负余额绝对值，归档一律排除；负债欠款以负数净值存储） | `src/features/accounts/rules.ts` (`computeNetWorthSummary` / `enforceSwitchHierarchy`) | 资产页总览与账户平账、创建/编辑/导入规整 | `accounts`、`export` | `src/features/accounts/rules.test.ts`、`service.test.ts` |
 | 账户六模板类型与分类锁定（模板→子类型映射、kind 与四分组归属由模板唯一决定；账户信息全模板可填） | `src/features/accounts/rules.ts` (`templateForCategory` / `kindForTemplate` / `groupForTemplate` / `normalizeAccountCardInfo`) | `accounts/service.ts` 创建与更新（编辑沿用原模板/子类型） | `accounts`、`export`、资产页分组 | `accounts/rules.test.ts`、`service.test.ts` |
-| 信用账期归属（出账日当天消费归下一期、短月钳制不跨月传递）与还款就近抵扣展示（最早账期优先，纯展示口径不改账期归属） | `src/features/accounts/billing-cycle-rules.ts` | 账户详情账期头卡、repayment 分账期还款预填 | `accounts`、`app/` | `accounts/billing-cycle-rules.test.ts` |
+| 信用账期归属（出账日当天消费归下一期、短月钳制不跨月传递）与还款抵扣（指定账期的还款先抵该期，其余最早账期优先，以当前总欠款为锚） | `src/features/accounts/billing-cycle-rules.ts` | `transactions/service.ts` (`getCreditCycles`)，账户详情与还款页共用 | `accounts`、`app/` | `accounts/billing-cycle-rules.test.ts` |
 | 模板交易限制矩阵（debt/lent 仅转账禁支出/收入/退款/还款两端；投资理财禁支出；平账不受限为利息入账通道）与账户条过滤口径 | `src/features/transactions/rules.ts` (`checkAccountTransactionRestriction` / `isAccountSelectableForTxType`) | `transactions/service.ts` 写路径、RecordKeypad 账户条 | `transactions`、`quick-record`、`app/` | `transactions/rules.test.ts`、`service.test.ts` |
-| 欠款/借出按日单利（实际天数/365 双端含当日）与固定存款整期计息（本金×年利率×存期/12，到期日=起存日+存期月月末钳制），四舍五入到分、手动平账入账 | `src/features/accounts/interest-rules.ts` | 账户详情利息头卡与「利息计入余额」平账预填 | `accounts` | `accounts/interest-rules.test.ts` |
-| 账户到期提醒（当月到期日−提前天数，已过滚下月，短月钳制；当日命中聚合单条通知） | `src/features/accounts/due-reminder-rules.ts` | `reminders/native-reminder.ts` (`syncAccountDueReminders`)、`db/database-context.tsx` | `accounts`、`reminders` | `accounts/due-reminder-rules.test.ts` |
+| 欠款/借出按日单利（实际天数/365 双端含当日）与固定存款整期计息（本金×年利率×存期/12，到期日=起存日+存期月月末钳制），按余额变动分段、四舍五入到分；平账入账后同事务顺延计息起点 | `src/features/accounts/interest-rules.ts` | 账户详情利息头卡与「利息计入余额」平账预填 | `accounts` | `accounts/interest-rules.test.ts` |
+| 账户到期提醒（到期日−提前天数，短月钳制；预排未来 3 个月，同日聚合一条系统定时通知） | `src/features/accounts/due-reminder-rules.ts` | `reminders/native-reminder.ts` (`syncAccountDueReminders`)、`db/database-context.tsx` | `accounts`、`reminders` | `accounts/due-reminder-rules.test.ts` |
 | 还款手续费（>=0 整数分、>0 须有付款来源账户；独立 expense 流水备注「还款手续费 ¥x（还款#id）」落其他支出，编辑冲抵重建、删还款连带清除） | `src/features/transactions/rules.ts` (`validateRepaymentFeeCents` / `buildRepaymentFeeNote`) | `transactions/service.ts` 还款事务、`app/repayment.tsx` | `transactions`、`accounts` 余额 | `transactions/rules.test.ts`、`service.test.ts` |
 | 平账可选生成记录（同事务写余额与收入/支出记录）与删除账户级联清除（连带流水/悬空退款/快捷模板并回滚对手方余额） | `src/features/transactions/rules.ts` 余额增量规则 | `src/features/transactions/service.ts` (`settleAccountBalance` / `deleteAccountWithTransactions`) | `accounts` 余额、`transactions`、`quick-record` | `transactions/service.test.ts` |
 | 交易可选账户门禁（归档或 `isSelectable=false` 拒绝新账目，历史编辑豁免） | `src/features/transactions/service.ts` (`verifyTransactionReferences` 等) | 记账/转账/退款/快捷模板服务与可选列表过滤 | `transactions`、`quick-record` | `transactions/service.test.ts` |
@@ -103,6 +103,7 @@ flowchart TD
 | UC-15 明细行长按滑选动作菜单、左滑类型感知菜单（修改/复制/删除/退款）与单日结余点按切换 | `app/(tabs)/index.tsx`、`app/account-detail.tsx`、`app/search.tsx` | `transactions/components/useTransactionListInteractions.tsx`、`TransactionPressMenuOverlay.tsx`、`TransactionDetailSheet.tsx` | `transactions/row-actions-rules.ts`、`transactions/rules.ts` | `transactions/row-actions-rules.test.ts` |
 | UC-16 信用卡账期消费/待还查看、分账期还款与可选手续费 | `app/account-detail.tsx`、`app/repayment.tsx` | `transactions/service.ts` (`createRepaymentTransaction`) | `accounts/billing-cycle-rules.ts`、`transactions/rules.ts` (`validateRepaymentFeeCents`) | `accounts/billing-cycle-rules.test.ts`、`transactions/service.test.ts` |
 | UC-17 首启轻量手势引导与「手势与快捷技巧」速查页（单一数据源目录） | `app/(tabs)/_layout.tsx`（首启弹层）、`app/gestures-guide.tsx` | `onboarding/components/FirstLaunchGuideSheet.tsx` | `onboarding/rules.ts`、`onboarding/repository.ts` | `onboarding/rules.test.ts` |
+| UC-19 欠款 / 借出账户按对方拆分子账（一户多人、同名跨户合计） | `app/record.tsx`、`app/account-detail.tsx` | `transactions/service.ts` (`getCounterpartyBreakdown`)、`CounterpartyField.tsx` | `transactions/rules.ts` (`splitBalanceByCounterparty`) | `features/ledger-integrity.test.ts` |
 | UC-18 单账户统计看板（累计流入/流出/净流水 KPI、近 30 天/12 月流入流出趋势、支出分类 Top 5 与近 6 月收支对照） | `app/account-dashboard.tsx` | `analytics/service.ts` (`getAccountDashboardReport`) | `analytics/account-dashboard-rules.ts` | `analytics/account-dashboard-rules.test.ts`、`service.test.ts` |
 
 ## 变更场景模拟验证

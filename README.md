@@ -38,7 +38,7 @@ ZeroTally `v2.0.0` 是面向 Android 的本地离线个人记账与资产管理�
 - **整数「分」与原子事务**：金额统一以整数「分」（`cents`）解析与计算（[src/shared/money/money.ts](src/shared/money/money.ts)）；支出、收入、转账、关联退款、负债还款、批量记账、平账与级联删户均在单一 SQLite 事务内原子完成并同步余额（[src/features/transactions/service.ts](src/features/transactions/service.ts)）。
 - **高频记账与多向手势直达**：底栏采用半高双栏（明细 / 资产）加居中向上凸起的圆形「+ 记一笔」主按钮。短按进入完整记一笔（内置整数分计算键盘与分类账户记忆），长按 `+` 唤出 5 项扇形极速记账，底栏上滑拉出快捷记账半屏窗（自定义模板 2×3 宽卡 + 近 30 天高频「常用推荐」常驻子区，推荐点按即记账、「常驻」一键固化为模板，支持 3 秒圆环原地撤销与单卡长按调金额/切账户）；批量记账支持复制行/继承行与内置计算键盘；主界面左右滑切 Tab（翻页轻震确认）、明细行长按滑选动作菜单与左滑「修改/复制/删除/退款」类型感知菜单，点击共享顶栏标题或在明细页右滑展开左侧设置抽屉。
 - **可扩展的零干扰进阶账务**：账户按六模板类型组织（信用 / 资金 / 投资理财 / 储值 / 欠款 / 借出，创建后锁定），资产页四分组信用置顶并支持组内长按拖拽排序，净资产卡直达资产变化趋势页；信用卡按账期查看消费与待还并支持分账期还款与可选手续费，欠款/借出按日计息、固定存款整期计息与到期提前提醒。预算管理、周期账单（固定支出、弹性月薪、等额本息/等额本金房贷与提前还款试算、信用卡日历）、报销追踪、每日本地提醒、原生 Android 4x2 桌面小组件及隐私安全锁均在设置中按需开启，默认关闭，不干扰日常极速记账流程。
-- **零锁定完整 JSON 备份与严格发布签名**：支持 Schema v6 完整 JSON 备份导入导出（附 `fnv1a-64-v1` 校验指纹，含账户模板与账期等非敏感新字段，兼容导入 v1-v5 历史备份、旧版导入仅恢复核心账本）及两级分类树独立 JSON 迁移；本地与 CI 发布均启用严格正式签名门禁与 R8 压缩瘦身。
+- **零锁定完整 JSON 备份与严格发布签名**：支持 Schema v7 完整 JSON 备份导入导出（附 `fnv1a-64-v1` 校验指纹，含账户模板与账期等非敏感新字段，兼容导入 v1-v6 历史备份、旧版导入仅恢复核心账本）及两级分类树独立 JSON 迁移；本地与 CI 发布均启用严格正式签名门禁与 R8 压缩瘦身。
 
 ---
 
@@ -72,14 +72,14 @@ ZeroTally `v2.0.0` 是面向 Android 的本地离线个人记账与资产管理�
 | 资产与负债账户 | 六模板类型（信用/资金/投资理财/储值/欠款/借出，创建后锁定）四分组展示、信用置顶、组内长按拖拽排序；无描边分组式新增/编辑表单（账户信息全模板可填、名称智能默认、卡号 4 位分组一键复制、内嵌图标面板、`计入总资产`/`计入净资产`/`记账时可选` 三开关层级）；信用卡账期与分账期还款、还款手续费、欠款/借出利息与固定存款；账户详情支持上滑吸顶小卡、悬浮记一笔/还款、平账（可选生成流水）、归档与三重验证级联删除；净资产卡直达资产变化趋势页 | 负债欠款存为负净值；总资产按 `includeInTotalAssets` 统计非负余额，净资产与总负债按 `includeInNetWorth` 汇总（净资产 ⊆ 总资产），归档账户一律排除（[src/features/accounts/](src/features/accounts/)、[app/asset-trend.tsx](app/asset-trend.tsx)） |
 | 快捷记账与批量记账 | 底栏上滑快捷半屏窗（自定义模板 + 常用推荐常驻子区：推荐点按即记账、「常驻」一键固化，3 秒圆环倒计时原地撤销、单卡长按上下调金额/左右切账户、全屏编辑）；长按 `+` 唤出 5 项扇形极速记账（模板优先、推荐补位）；批量记账页支持类型分类融合弹选、复制行/继承行、内置计算键盘与实时合计 | 批量记账先全量校验，再经 `createTransactionsBatch` 在单事务内全成功或全回滚提交（[src/features/quick-record/](src/features/quick-record/)、[app/batch-record.tsx](app/batch-record.tsx)） |
 | 多周期财务分析 | 按月 / 按年 / 全部维度分析，展示环比/同比增幅、消费节奏洞察、可逐级下钻的趋势柱图、可展开二级分类排行、大额单笔 Top 5 与账户分布 | 点击分类、二级分类或账户可直达 `/search` 查看对应原始流水；点击 Top 5 直接唤出交易详情浮窗（[app/analytics.tsx](app/analytics.tsx)、[src/features/analytics/](src/features/analytics/)） |
-| 分类管理与多主题 UI | 居中浮窗新增/编辑、13 组 340+ 项分类图标（含 117 项全彩/线框双模式真实矢量银行/品牌图标，账户图标 110+ 项）、同级长按拖拽排序、停用沉底、删除时原子迁移历史账目、分类树独立 JSON 增量合并/覆盖导入导出；系统/浅色/深色主题持久化与全局崩溃恢复边界 | 停用分类仅在新增记账隐藏，不删除历史账务；根级 `AppErrorBoundary` 防止渲染异常白屏闪退并支持脱敏摘要复制（[app/categories.tsx](app/categories.tsx)、[src/shared/ui/](src/shared/ui/)） |
+| 分类管理与多主题 UI | 居中浮窗新增/编辑、13 组 340+ 项分类图标（含 305 项全彩/线框双模式矢量银行/品牌图标，其中境内银行 219 家）、同级长按拖拽排序、停用沉底、删除时原子迁移历史账目、分类树独立 JSON 增量合并/覆盖导入导出；系统/浅色/深色主题持久化与全局崩溃恢复边界 | 停用分类仅在新增记账隐藏，不删除历史账务；根级 `AppErrorBoundary` 防止渲染异常白屏闪退并支持脱敏摘要复制（[app/categories.tsx](app/categories.tsx)、[src/shared/ui/](src/shared/ui/)） |
 
 ### 隐私安全、备份与可选进阶模块
 
 | 模块 | 能力范围 | 关键边界与实现位置 |
 | --- | --- | --- |
 | 个性化隐私与安全中心 | 独立组合配置应用启动锁、系统生物识别验证、4-6 位加盐哈希 PIN、后台超时重锁（`0/30/60/300` 秒）、防截屏与后台隐私遮罩、默认隐藏金额与总览卡小眼睛开关 | 全部安全项默认关闭；PIN 仅以加盐多轮 SHA-256 存入 `expo-secure-store`，绝不落入 SQLite（[app/security.tsx](app/security.tsx)、[src/features/security/](src/features/security/)） |
-| 本地备份与双通道云备份 | 本地导出/校验预览/原子覆盖导入 Schema v6 JSON 备份、4 位验证码清空账本；云备份支持 WebDAV（默认强制 HTTPS）与 Google Drive（OAuth 2.0 PKCE `S256` + `drive.file` 最小权限）、手动时间戳快照恢复 + 自动备份固定单文件（`ZeroTally-auto.json`）滚动覆盖、15 秒防抖、默认开启 | 恢复快照与清空账本自动抑制回传防循环覆盖；云盘密码与 OAuth Token 由硬件加密凭据仓储隔离（[app/advanced-settings.tsx](app/advanced-settings.tsx)、[app/cloud-backup.tsx](app/cloud-backup.tsx)） |
+| 本地备份与双通道云备份 | 本地导出/校验预览/原子覆盖导入 Schema v7 JSON 备份、4 位验证码清空账本；云备份支持 WebDAV（默认强制 HTTPS）与 Google Drive（OAuth 2.0 PKCE `S256` + `drive.file` 最小权限）、手动时间戳快照恢复 + 自动备份固定单文件（`ZeroTally-auto.json`）滚动覆盖、15 秒防抖、默认开启 | 恢复快照与清空账本自动抑制回传防循环覆盖；云盘密码与 OAuth Token 由硬件加密凭据仓储隔离（[app/advanced-settings.tsx](app/advanced-settings.tsx)、[app/cloud-backup.tsx](app/cloud-backup.tsx)） |
 | 可选月度预算 | 设置按需开启月总预算、预警阈值与一级支出分类月预算，开启后在明细按月总览卡底部展示单行轻量进度条 | 默认关闭零干扰；按当月扣退款后的净支出实时判定安全/预警/超支状态（[app/budgets.tsx](app/budgets.tsx)、[src/features/budgets/](src/features/budgets/)） |
 | 周期账单与房贷中心 | 设置侧栏一级入口，支持固定周期自动/手动幂等入账、弹性月薪（提前/延时到账及扣款/补贴实发核算）、等额本息/等额本金房贷与提前还款精确试算（应结利息、次月新月供本息拆解、省息对比）及信用卡账单/还款日历 | 计划存于 `app_settings` 零 Schema 侵入；周期键幂等防重，入账委托核心交易服务原子联动余额（[app/recurring.tsx](app/recurring.tsx)、[src/features/recurring/](src/features/recurring/)） |
 | 可选报销追踪 | 设置按需开启报销中心，挑选近期支出标记待报销，支持「关联退款抵扣原支出」或「独立报销收入」双口径核销入账；开启后在交易详情附单行报销入口 | 默认关闭零干扰；原支出被删除时自动清理失效报销索引（[app/reimbursements.tsx](app/reimbursements.tsx)、[src/features/reimbursement/](src/features/reimbursement/)） |
@@ -159,7 +159,7 @@ flowchart TD
   App --> Addons["可选扩展与系统：security / budgets / recurring / reimbursement / reminders / onboarding / settings"]
   App --> DbCtx["src/db/database-context"]
 
-  Core --> Db["src/db/（SQLite Schema v6 与原子事务）"]
+  Core --> Db["src/db/（SQLite Schema v8 与原子事务）"]
   Insights --> Core
   Insights --> Db
   Addons --> Core
@@ -199,14 +199,14 @@ sequenceDiagram
 ZeroTally/
 ├── app/                         # Expo Router 文件路由（主双 Tab 及 20+ 二级功能页）
 ├── src/
-│   ├── db/                      # SqlExecutor 抽象、Schema v6 迁移、幂等种子与 Expo/Node 适配器
+│   ├── db/                      # SqlExecutor 抽象、Schema v8 迁移、幂等种子与 Expo/Node 适配器
 │   ├── features/
 │   │   ├── transactions/        # 支出/收入/转账/退款/还款/批量记账、分页懒加载与多维搜索
 │   │   ├── accounts/            # 资产与负债账户管理、净资产汇总、银行卡格式化与三重删除流
 │   │   ├── categories/          # 二级预设与自定义分类、拖拽排序、原子迁账与独立 JSON 迁移
 │   │   ├── quick-record/        # 快捷半屏窗、扇形极速记账、长按微调与 3 秒圆环撤销
 │   │   ├── analytics/           # 多周期分析、环比同比、消费洞察、分类展开与大额 Top 5
-│   │   ├── export/              # Schema v6 完整 JSON 备份生成、FNV-1a 校验与单事务恢复
+│   │   ├── export/              # Schema v7 完整 JSON 备份生成、FNV-1a 校验与单事务恢复
 │   │   ├── cloud-backup/        # WebDAV / Google Drive 双通道快照备份与自动防抖同步
 │   │   ├── security/            # 应用启动锁、生物识别、加盐 PIN、防截屏与金额隐私脱敏
 │   │   ├── budgets/             # 设置可选月度总预算与分类预算管理
@@ -229,16 +229,16 @@ ZeroTally/
 
 ## 数据备份格式
 
-备份导出由 [src/features/export/formatter.ts](src/features/export/formatter.ts) 实现，支持导出标准 2 空格缩进的完整 JSON 备份（Schema v6，含外观主题与白名单应用设置、账户六模板与账户信息（账期/利息/提醒等）、账户三开关、二级分类、快捷模板、含退款与还款的全量交易及 `fnv1a-64-v1` 校验指纹），支持跨版本兼容导入 Schema v1-v5，并额外支持分类树独立 JSON 导入导出（[src/features/categories/portability.ts](src/features/categories/portability.ts)）。
+备份导出由 [src/features/export/formatter.ts](src/features/export/formatter.ts) 实现，支持导出标准 2 空格缩进的完整 JSON 备份（Schema v7，含外观主题与白名单应用设置、账户六模板与账户信息（账期/利息/提醒等）、账户三开关、二级分类、快捷模板、含退款与还款的全量交易及 `fnv1a-64-v1` 校验指纹），支持跨版本兼容导入 Schema v1-v5，并额外支持分类树独立 JSON 导入导出（[src/features/categories/portability.ts](src/features/categories/portability.ts)）。
 
 <details>
-<summary>展开查看完整账本 JSON（Schema v6）结构示例</summary>
+<summary>展开查看完整账本 JSON（Schema v7）结构示例</summary>
 
 文件默认命名为 `ZeroTally-YYYY-MM-DD.json`，每笔金额同时输出精确整数 `*Cents` 与两位小数展示字符串 `*Yuan`（导入恢复严格以 `*Cents` 为准）：
 
 ```json
 {
-  "schemaVersion": 6,
+  "schemaVersion": 7,
   "app": "ZeroTally",
   "kind": "full-backup",
   "currency": "CNY",
@@ -281,6 +281,9 @@ ZeroTally/
       "toAccountId": null,
       "toAccountName": null,
       "refundOfId": null,
+      "feeOfId": null,
+      "cycleStatementDate": null,
+      "counterparty": "",
       "refundedCents": 0,
       "note": "午餐简餐",
       "createdAt": "2026-11-27T04:15:00.000Z",
@@ -327,7 +330,7 @@ ZeroTally/
 | [docs/architecture/overview.md](docs/architecture/overview.md) | 系统架构、模块边界、核心规则权威归属与用例导航 |
 | [src/theme/DESIGN.md](src/theme/DESIGN.md) | 色彩令牌、排版尺度与 WCAG 无障碍对比度规范 |
 | [docs/troubleshooting/0001-windows-android-apk-build.md](docs/troubleshooting/0001-windows-android-apk-build.md) | Windows 本地构建 CMake / Ninja 路径限制排查记录 |
-| [CHANGELOG.md](CHANGELOG.md) | 全量版本演进日志（`v0.1.0` 至 `v2.2.0`） |
+| [CHANGELOG.md](CHANGELOG.md) | 全量版本演进日志（`v0.1.0` 至 `v2.3.0`） |
 | [AGENTS.md](AGENTS.md) | 仓库研发、版本与 AOCI 认知维护规范 |
 
 本项目基于 [MIT License](LICENSE) 开源，欢迎提 Issue、提交 Pull Request 或基于源码自行二次构建。

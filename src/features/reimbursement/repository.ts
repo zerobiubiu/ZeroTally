@@ -1,6 +1,7 @@
 /**
  * 报销配置与状态记录轻量持久化仓储（基于 app_settings 键值表，零 Schema 破坏、零跨业务反向依赖）。
  */
+import type { TraceStep } from '../../shared/diagnostics/logger';
 import type { SqlExecutor } from '../../db/types';
 import { getAppSetting, setAppSetting } from '../settings/repository';
 import {
@@ -40,11 +41,13 @@ export async function listRawReimbursementRecords(db: SqlExecutor): Promise<Reim
 
 export async function saveRawReimbursementRecords(
   db: SqlExecutor,
-  records: readonly ReimbursementRecord[]
+  records: readonly ReimbursementRecord[],
+  options?: { event?: string; mergeInto?: TraceStep }
 ): Promise<void> {
   await setAppSetting(db, REIMBURSEMENT_RECORDS_KEY, JSON.stringify(records), undefined, {
     module: 'reimbursement',
-    event: 'reimbursement_records_saved',
+    event: options?.event ?? 'reimbursement_records_saved',
+    mergeInto: options?.mergeInto,
   });
 }
 
@@ -79,7 +82,7 @@ export async function upsertPendingReimbursementRecord(
     };
     const next = [...records];
     next[existingIdx] = updated;
-    await saveRawReimbursementRecords(db, next);
+    await saveRawReimbursementRecords(db, next, { event: 'reimbursement_updated' });
     return updated;
   }
 
@@ -96,7 +99,7 @@ export async function upsertPendingReimbursementRecord(
     createdAt: now,
     updatedAt: now,
   };
-  await saveRawReimbursementRecords(db, [created, ...records]);
+  await saveRawReimbursementRecords(db, [created, ...records], { event: 'reimbursement_marked' });
   return created;
 }
 
@@ -109,6 +112,6 @@ export async function removeReimbursementRecord(
   if (next.length === records.length) {
     return false;
   }
-  await saveRawReimbursementRecords(db, next);
+  await saveRawReimbursementRecords(db, next, { event: 'reimbursement_unmarked' });
   return true;
 }

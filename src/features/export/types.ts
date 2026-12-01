@@ -97,6 +97,12 @@ export interface ExportedTransaction {
   toAccountName: string | null;
   /** 关联的原支出 ID（仅退款记录非空） */
   refundOfId: string | null;
+  /** 手续费所属的还款 ID（v7 起导出），其余为 null */
+  feeOfId: string | null;
+  /** 还款所还账期的出账日（v7 起导出），未指定为 null */
+  cycleStatementDate: string | null;
+  /** 欠款 / 借出转账的对方（v7 起导出），未填为空串 */
+  counterparty: string;
   /** 累计已退款金额（分） */
   refundedCents: number;
   note: string;

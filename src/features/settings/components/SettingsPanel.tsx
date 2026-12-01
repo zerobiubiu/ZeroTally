@@ -56,7 +56,7 @@ export function SettingsPanel({
   const router = useRouter();
   const { db, notifyChange } = useDatabase();
 
-  const appVersion = Constants.expoConfig?.version ?? '2.2.0';
+  const appVersion = Constants.expoConfig?.version ?? '2.3.0';
   const versionTapCountRef = useRef(0);
   const versionLastTapMsRef = useRef(0);
 

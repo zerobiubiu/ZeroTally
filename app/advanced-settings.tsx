@@ -9,6 +9,8 @@ import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-nat
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import { getDatabaseStats, resetDatabase, type DatabaseStats } from '../src/db/seed';
+import { syncDailyReminderSchedule } from '../src/features/reminders/native-reminder';
+import { getDailyReminderConfig } from '../src/features/reminders/repository';
 import { suppressAutoCloudBackup } from '../src/features/cloud-backup/service';
 import {
   pickJsonFileText,
@@ -155,6 +157,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
       suppressAutoCloudBackup(25_000);
       const summary = await importFullLedgerBackup(db, pendingImport.validated.payload);
       setPreference(summary.themePreference);
+      await syncDailyReminderSchedule(await getDailyReminderConfig(db)).catch(() => undefined);
       setPendingImport(null);
       notifyChange();
       hapticSuccess();
@@ -281,7 +284,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
             <SurfaceCard>
               <SettingLinkRow
                 title="诊断日志"
-                subtitle="查看脱敏运行轨迹、开启详细追踪并导出问题排查报告"
+                subtitle="查看运行轨迹并导出排查报告"
                 icon="bug-outline"
                 iconTone="transfer"
                 accessibilityLabel="打开诊断日志"

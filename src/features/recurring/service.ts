@@ -1,10 +1,11 @@
 import type { SqlExecutor } from '../../db/types';
 import { getTodayIsoDate } from '../../shared/date/date';
+import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import { formatCentsToYuan } from '../../shared/money/money';
 import { getAppSetting, setAppSetting } from '../settings/repository';
 import { createTransaction } from '../transactions/service';
-import type { Transaction } from '../transactions/types';
+import type { CreateTransactionInput, Transaction } from '../transactions/types';
 import {
   computeNextMortgageInstallment,
   simulateMortgagePrepayment,
@@ -29,11 +30,59 @@ export async function listRecurringPlans(db: SqlExecutor): Promise<RecurringPlan
 
 export async function saveRecurringPlans(
   db: SqlExecutor,
-  plans: readonly RecurringPlan[]
+  plans: readonly RecurringPlan[],
+  options?: { event?: string; mergeInto?: TraceStep }
 ): Promise<void> {
   await setAppSetting(db, RECURRING_PLANS_SETTING_KEY, JSON.stringify(plans), undefined, {
     module: 'recurring',
-    event: 'recurring_plans_saved',
+    event: options?.event ?? 'recurring_plans_saved',
+    mergeInto: options?.mergeInto,
+  });
+}
+
+/**
+ * 周期入账统一编排：入账流水与「本期已入」标记在同一事务内提交，
+ * 中断时整体回滚，重启后不会重复入账；全过程聚合为一条日志。
+ */
+async function postPlanAtomically(
+  db: SqlExecutor,
+  planId: string,
+  options: {
+    event: string;
+    message: string;
+    input: Record<string, unknown>;
+    missingMessage: string;
+    build: (plan: RecurringPlan) => {
+      transaction: CreateTransactionInput;
+      next: RecurringPlan;
+    };
+  }
+): Promise<{ plan: RecurringPlan; transaction: Transaction }> {
+  let before: RecurringPlan | null = null;
+  let after: RecurringPlan | null = null;
+  return traceWriteOperation({
+    module: 'recurring',
+    event: options.event,
+    message: options.message,
+    context: () => ({ input: { planId, ...options.input }, before, after }),
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const plans = await listRecurringPlans(tx);
+        const plan = plans.find((item) => item.id === planId);
+        if (!plan) {
+          throw new Error(options.missingMessage);
+        }
+        before = plan;
+        const { transaction: input, next } = options.build(plan);
+        const transaction = await createTransaction(tx, input, { mergeInto: step });
+        after = next;
+        await saveRecurringPlans(
+          tx,
+          plans.map((item) => (item.id === planId ? next : item)),
+          { mergeInto: step }
+        );
+        return { plan: next, transaction };
+      }),
   });
 }
 
@@ -59,7 +108,7 @@ export async function upsertRecurringPlan(
       };
       const next = [...existing];
       next[idx] = updated;
-      await saveRecurringPlans(db, next);
+      await saveRecurringPlans(db, next, { event: 'plan_updated' });
       return updated;
     }
   }
@@ -71,7 +120,7 @@ export async function upsertRecurringPlan(
     createdAt: now,
     updatedAt: now,
   };
-  await saveRecurringPlans(db, [created, ...existing]);
+  await saveRecurringPlans(db, [created, ...existing], { event: 'plan_created' });
   return created;
 }
 
@@ -79,7 +128,8 @@ export async function deleteRecurringPlan(db: SqlExecutor, id: string): Promise<
   const existing = await listRecurringPlans(db);
   await saveRecurringPlans(
     db,
-    existing.filter((p) => p.id !== id)
+    existing.filter((p) => p.id !== id),
+    { event: 'plan_deleted' }
   );
 }
 
@@ -92,37 +142,34 @@ export async function postFixedExpensePlan(
   occurredOn: string = getTodayIsoDate(),
   overrideAmountCents?: number
 ): Promise<{ plan: RecurringPlan; transaction: Transaction }> {
-  const plans = await listRecurringPlans(db);
-  const idx = plans.findIndex((p) => p.id === planId);
-  if (idx < 0) {
-    throw new Error('周期计划不存在');
-  }
-  const plan = plans[idx]!;
-  if (plan.kind !== 'fixed_expense') {
-    throw new Error('该计划不属于固定周期支出');
-  }
-  const amountCents = overrideAmountCents ?? plan.amountCents;
-  const tx = await createTransaction(db, {
-    type: 'expense',
-    amountCents,
-    categoryId: plan.categoryId,
-    accountId: plan.accountId,
-    toAccountId: null,
-    occurredOn,
-    note: plan.note ? `${plan.name} · ${plan.note}` : plan.name,
+  return postPlanAtomically(db, planId, {
+    event: 'fixed_expense_posted',
+    message: '固定支出入账',
+    input: { occurredOn, overrideAmountCents: overrideAmountCents ?? null },
+    missingMessage: '周期计划不存在',
+    build: (plan) => {
+      if (plan.kind !== 'fixed_expense') {
+        throw new Error('该计划不属于固定周期支出');
+      }
+      return {
+        transaction: {
+          type: 'expense',
+          amountCents: overrideAmountCents ?? plan.amountCents,
+          categoryId: plan.categoryId,
+          accountId: plan.accountId,
+          toAccountId: null,
+          occurredOn,
+          note: plan.note ? `${plan.name} · ${plan.note}` : plan.name,
+        },
+        next: {
+          ...plan,
+          lastPostedPeriod: getPeriodKeyForDate(occurredOn, plan.frequency),
+          lastPostedDate: occurredOn,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+    },
   });
-
-  const periodKey = getPeriodKeyForDate(occurredOn, plan.frequency);
-  const updated: RecurringPlan = {
-    ...plan,
-    lastPostedPeriod: periodKey,
-    lastPostedDate: occurredOn,
-    updatedAt: new Date().toISOString(),
-  };
-  const next = [...plans];
-  next[idx] = updated;
-  await saveRecurringPlans(db, next);
-  return { plan: updated, transaction: tx };
 }
 
 /**
@@ -133,38 +180,35 @@ export async function postSalaryPlan(
   planId: string,
   adjustment: SalaryAdjustmentInput
 ): Promise<{ plan: RecurringPlan; transaction: Transaction }> {
-  const plans = await listRecurringPlans(db);
-  const idx = plans.findIndex((p) => p.id === planId);
-  if (idx < 0) {
-    throw new Error('薪资计划不存在');
-  }
-  const plan = plans[idx]!;
-  if (plan.kind !== 'salary') {
-    throw new Error('该计划不属于弹性月薪');
-  }
-
-  const resolved = resolveSalaryPosting({ plan, adjustment });
-  const tx = await createTransaction(db, {
-    type: 'income',
-    amountCents: resolved.netAmountCents,
-    categoryId: plan.categoryId,
-    accountId: plan.accountId,
-    toAccountId: null,
-    occurredOn: resolved.occurredOn,
-    note: resolved.note,
+  return postPlanAtomically(db, planId, {
+    event: 'salary_posted',
+    message: '月薪入账',
+    input: { ...adjustment },
+    missingMessage: '薪资计划不存在',
+    build: (plan) => {
+      if (plan.kind !== 'salary') {
+        throw new Error('该计划不属于弹性月薪');
+      }
+      const resolved = resolveSalaryPosting({ plan, adjustment });
+      return {
+        transaction: {
+          type: 'income',
+          amountCents: resolved.netAmountCents,
+          categoryId: plan.categoryId,
+          accountId: plan.accountId,
+          toAccountId: null,
+          occurredOn: resolved.occurredOn,
+          note: resolved.note,
+        },
+        next: {
+          ...plan,
+          lastPostedPeriod: getPeriodKeyForDate(resolved.occurredOn, 'monthly'),
+          lastPostedDate: resolved.occurredOn,
+          updatedAt: new Date().toISOString(),
+        },
+      };
+    },
   });
-
-  const periodKey = getPeriodKeyForDate(resolved.occurredOn, 'monthly');
-  const updated: RecurringPlan = {
-    ...plan,
-    lastPostedPeriod: periodKey,
-    lastPostedDate: resolved.occurredOn,
-    updatedAt: new Date().toISOString(),
-  };
-  const next = [...plans];
-  next[idx] = updated;
-  await saveRecurringPlans(db, next);
-  return { plan: updated, transaction: tx };
 }
 
 /**
@@ -175,55 +219,53 @@ export async function postMortgageInstallment(
   planId: string,
   occurredOn: string = getTodayIsoDate()
 ): Promise<{ plan: RecurringPlan; transaction: Transaction }> {
-  const plans = await listRecurringPlans(db);
-  const idx = plans.findIndex((p) => p.id === planId);
-  if (idx < 0) {
-    throw new Error('房贷计划不存在');
-  }
-  const plan = plans[idx]!;
-  if (plan.kind !== 'mortgage' || !plan.mortgage) {
-    throw new Error('该计划不属于房贷还款');
-  }
-  if (plan.mortgage.remainingPrincipalCents <= 0 || plan.mortgage.remainingMonths <= 0) {
-    throw new Error('该房贷已全部结清');
-  }
-
-  const preview = computeNextMortgageInstallment({
-    method: plan.mortgage.method,
-    remainingPrincipalCents: plan.mortgage.remainingPrincipalCents,
-    annualRateBps: plan.mortgage.annualRateBps,
-    remainingMonths: plan.mortgage.remainingMonths,
-  });
-
-  const tx = await createTransaction(db, {
-    type: 'expense',
-    amountCents: preview.paymentCents,
-    categoryId: plan.categoryId,
-    accountId: plan.accountId,
-    toAccountId: null,
-    occurredOn,
-    note: `${plan.name}月供（本金 ${formatCentsToYuan(preview.principalCents)} + 利息 ${formatCentsToYuan(preview.interestCents)}）`,
-  });
-
-  const nextRemainingMonths = Math.max(0, plan.mortgage.remainingMonths - 1);
-  const updated: RecurringPlan = {
-    ...plan,
-    amountCents: preview.paymentCents,
-    lastPostedPeriod: getPeriodKeyForDate(occurredOn, 'monthly'),
-    lastPostedDate: occurredOn,
-    mortgage: {
-      ...plan.mortgage,
-      remainingPrincipalCents: preview.remainingPrincipalAfterCents,
-      remainingMonths: preview.remainingPrincipalAfterCents === 0 ? 0 : nextRemainingMonths,
-      lastPaymentDate: occurredOn,
+  return postPlanAtomically(db, planId, {
+    event: 'mortgage_posted',
+    message: '房贷月供入账',
+    input: { occurredOn },
+    missingMessage: '房贷计划不存在',
+    build: (plan) => {
+      if (plan.kind !== 'mortgage' || !plan.mortgage) {
+        throw new Error('该计划不属于房贷还款');
+      }
+      if (plan.mortgage.remainingPrincipalCents <= 0 || plan.mortgage.remainingMonths <= 0) {
+        throw new Error('该房贷已全部结清');
+      }
+      const preview = computeNextMortgageInstallment({
+        method: plan.mortgage.method,
+        remainingPrincipalCents: plan.mortgage.remainingPrincipalCents,
+        annualRateBps: plan.mortgage.annualRateBps,
+        remainingMonths: plan.mortgage.remainingMonths,
+      });
+      return {
+        transaction: {
+          type: 'expense',
+          amountCents: preview.paymentCents,
+          categoryId: plan.categoryId,
+          accountId: plan.accountId,
+          toAccountId: null,
+          occurredOn,
+          note: `${plan.name}月供（本金 ${formatCentsToYuan(preview.principalCents)} + 利息 ${formatCentsToYuan(preview.interestCents)}）`,
+        },
+        next: {
+          ...plan,
+          amountCents: preview.paymentCents,
+          lastPostedPeriod: getPeriodKeyForDate(occurredOn, 'monthly'),
+          lastPostedDate: occurredOn,
+          mortgage: {
+            ...plan.mortgage,
+            remainingPrincipalCents: preview.remainingPrincipalAfterCents,
+            remainingMonths:
+              preview.remainingPrincipalAfterCents === 0
+                ? 0
+                : Math.max(0, plan.mortgage.remainingMonths - 1),
+            lastPaymentDate: occurredOn,
+          },
+          updatedAt: new Date().toISOString(),
+        },
+      };
     },
-    updatedAt: new Date().toISOString(),
-  };
-
-  const next = [...plans];
-  next[idx] = updated;
-  await saveRecurringPlans(db, next);
-  return { plan: updated, transaction: tx };
+  });
 }
 
 /**
@@ -246,58 +288,58 @@ export async function executeMortgagePrepayment(
   transaction: Transaction;
   simulation: ReturnType<typeof simulateMortgagePrepayment>;
 }> {
-  const plans = await listRecurringPlans(db);
-  const idx = plans.findIndex((p) => p.id === planId);
-  if (idx < 0) {
-    throw new Error('房贷计划不存在');
-  }
-  const plan = plans[idx]!;
-  if (plan.kind !== 'mortgage' || !plan.mortgage) {
-    throw new Error('该计划不属于房贷还款');
-  }
-  if (params.prepayPrincipalCents <= 0) {
-    throw new Error('提前还本金额须大于 0');
-  }
-
-  const sim = simulateMortgagePrepayment({
-    mortgage: plan.mortgage,
-    prepayPrincipalCents: params.prepayPrincipalCents,
-    interestDays: params.interestDays,
-    mode: params.mode,
-  });
-
-  const modeLabel = params.mode === 'shorten_term' ? '缩短期限' : '减少月供';
-  const tx = await createTransaction(db, {
-    type: 'expense',
-    amountCents: sim.totalCashOutCents,
-    categoryId: plan.categoryId,
-    accountId: params.accountId ?? plan.accountId,
-    toAccountId: null,
-    occurredOn: params.occurredOn,
-    note: `${plan.name}提前还款-${modeLabel}（还本 ${formatCentsToYuan(sim.prepayPrincipalCents)} + 结息 ${formatCentsToYuan(sim.accruedInterestCents)}）`,
-  });
-
-  const updated: RecurringPlan = {
-    ...plan,
-    amountCents: sim.newFirstMonthPaymentCents,
-    lastPostedDate: params.occurredOn,
-    mortgage: {
-      ...plan.mortgage,
-      remainingPrincipalCents: sim.newRemainingPrincipalCents,
-      remainingMonths: sim.newRemainingMonths,
-      lastPaymentDate: params.occurredOn,
+  let simulation: ReturnType<typeof simulateMortgagePrepayment> | null = null;
+  const result = await postPlanAtomically(db, planId, {
+    event: 'mortgage_prepaid',
+    message: '房贷提前还款',
+    input: { ...params },
+    missingMessage: '房贷计划不存在',
+    build: (plan) => {
+      if (plan.kind !== 'mortgage' || !plan.mortgage) {
+        throw new Error('该计划不属于房贷还款');
+      }
+      if (params.prepayPrincipalCents <= 0) {
+        throw new Error('提前还本金额须大于 0');
+      }
+      const sim = simulateMortgagePrepayment({
+        mortgage: plan.mortgage,
+        prepayPrincipalCents: params.prepayPrincipalCents,
+        interestDays: params.interestDays,
+        mode: params.mode,
+      });
+      simulation = sim;
+      const modeLabel = params.mode === 'shorten_term' ? '缩短期限' : '减少月供';
+      return {
+        transaction: {
+          type: 'expense',
+          amountCents: sim.totalCashOutCents,
+          categoryId: plan.categoryId,
+          accountId: params.accountId ?? plan.accountId,
+          toAccountId: null,
+          occurredOn: params.occurredOn,
+          note: `${plan.name}提前还款-${modeLabel}（还本 ${formatCentsToYuan(sim.prepayPrincipalCents)} + 结息 ${formatCentsToYuan(sim.accruedInterestCents)}）`,
+        },
+        next: {
+          ...plan,
+          amountCents: sim.newFirstMonthPaymentCents,
+          lastPostedDate: params.occurredOn,
+          mortgage: {
+            ...plan.mortgage,
+            remainingPrincipalCents: sim.newRemainingPrincipalCents,
+            remainingMonths: sim.newRemainingMonths,
+            lastPaymentDate: params.occurredOn,
+          },
+          updatedAt: new Date().toISOString(),
+        },
+      };
     },
-    updatedAt: new Date().toISOString(),
-  };
-
-  const next = [...plans];
-  next[idx] = updated;
-  await saveRecurringPlans(db, next);
-  return { plan: updated, transaction: tx, simulation: sim };
+  });
+  return { ...result, simulation: simulation! };
 }
 
 /**
- * 启动时静默运行到期自动记账：仅对启用且开启 autoPost 的计划幂等执行，单个计划失败不影响其他计划。
+ * 启动时静默运行到期自动记账：仅对启用且开启 autoPost 的计划幂等执行，
+ * 单个计划失败不影响其他计划与启动；失败原因由入账编排统一记入诊断日志。
  */
 export async function processAutoDueRecurringPlans(
   db: SqlExecutor,
@@ -326,7 +368,7 @@ export async function processAutoDueRecurringPlans(
         postedCount += 1;
       }
     } catch {
-      // 如关联账户已归档或被删除，静默跳过以免阻塞启动
+      // 如关联账户已归档或被删除：日志已由 postPlanAtomically 记录，这里不阻塞启动
     }
   }
 

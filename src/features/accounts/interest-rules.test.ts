@@ -18,7 +18,9 @@ describe('欠款 / 借出按日单利（实际天数/365，四舍五入到分）
   it('整年单利：本金 10000 元 × 3.60% × 365/365 = 360 元', () => {
     expect(
       computeDailySimpleInterestCents({
-        principalCents: 1_000_000,
+        balanceCents: 1_000_000,
+        kind: 'lent',
+        flows: [],
         interestRateBp: 360,
         interestStartDate: '2026-01-01',
         asOfIso: '2026-12-31',
@@ -29,7 +31,9 @@ describe('欠款 / 借出按日单利（实际天数/365，四舍五入到分）
   it('跨年按实际天数：2026-12-31 → 2027-01-01 共 2 天', () => {
     expect(
       computeDailySimpleInterestCents({
-        principalCents: 1_000_000,
+        balanceCents: 1_000_000,
+        kind: 'lent',
+        flows: [],
         interestRateBp: 365,
         interestStartDate: '2026-12-31',
         asOfIso: '2027-01-01',
@@ -38,26 +42,70 @@ describe('欠款 / 借出按日单利（实际天数/365，四舍五入到分）
   });
 
   it('无息 / 缺起息日 / 零本金 / 截止日早于起息日均为 0；负债本金取绝对值', () => {
-    const base = { principalCents: 1_000_000, interestStartDate: '2026-01-01', asOfIso: '2026-06-01' };
+    const base = { balanceCents: 1_000_000, kind: 'lent' as const, flows: [], interestStartDate: '2026-01-01', asOfIso: '2026-06-01' };
     expect(computeDailySimpleInterestCents({ ...base, interestRateBp: 0 })).toBe(0);
     expect(computeDailySimpleInterestCents({ ...base, interestRateBp: null })).toBe(0);
     expect(
       computeDailySimpleInterestCents({ ...base, interestRateBp: 360, interestStartDate: null })
     ).toBe(0);
     expect(
-      computeDailySimpleInterestCents({ ...base, interestRateBp: 360, principalCents: 0 })
+      computeDailySimpleInterestCents({ ...base, interestRateBp: 360, balanceCents: 0 })
     ).toBe(0);
     expect(
       computeDailySimpleInterestCents({ ...base, interestRateBp: 360, asOfIso: '2025-12-31' })
     ).toBe(0);
     expect(
       computeDailySimpleInterestCents({
-        principalCents: -1_000_000,
+        balanceCents: -1_000_000,
+        kind: 'debt',
+        flows: [],
         interestRateBp: 360,
         interestStartDate: '2026-01-01',
         asOfIso: '2026-12-31',
       })
     ).toBe(36000);
+  });
+
+  it('中途还款 / 追加只影响变动当日及之后，历史利息不被重算', () => {
+    const base = {
+      kind: 'lent' as const,
+      interestRateBp: 365,
+      interestStartDate: '2026-01-01',
+      asOfIso: '2026-01-20',
+    };
+    // 10000 元 × 10 天 + 5000 元 × 10 天，年化 3.65% → 10 + 5 元
+    expect(
+      computeDailySimpleInterestCents({
+        ...base,
+        balanceCents: 500_000,
+        flows: [{ occurredOn: '2026-01-11', deltaCents: -500_000 }],
+      })
+    ).toBe(1500);
+    // 欠款方向同理；起息日当天及之前的变动不产生分段
+    expect(
+      computeDailySimpleInterestCents({
+        ...base,
+        kind: 'debt',
+        balanceCents: -500_000,
+        flows: [
+          { occurredOn: '2025-12-01', deltaCents: -1_000_000 },
+          { occurredOn: '2026-01-11', deltaCents: 500_000 },
+        ],
+      })
+    ).toBe(1500);
+  });
+
+  it('入账后起息日顺延到次日，当天不再重复计息', () => {
+    expect(
+      computeDailySimpleInterestCents({
+        balanceCents: 1_100_000,
+        kind: 'lent',
+        flows: [],
+        interestRateBp: 1000,
+        interestStartDate: '2026-12-01',
+        asOfIso: '2026-11-30',
+      })
+    ).toBe(0);
   });
 });
 

@@ -1,5 +1,6 @@
 import type { SqlExecutor } from '../../db/types';
-import { logInfo, logWarn } from '../../shared/diagnostics/logger';
+import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
+import type { DiagnosticLevel } from '../../shared/diagnostics/types';
 import { createId } from '../../shared/id/id';
 import {
   countActiveRootCategories,
@@ -30,6 +31,64 @@ import type {
   UpdateCategoryInput,
 } from './types';
 
+/** 分类树快照：分类自身 + 全部子分类，供写操作前后状态对照 */
+async function snapshotCategoryTree(
+  db: SqlExecutor,
+  id: string
+): Promise<Record<string, unknown> | null> {
+  const category = await findCategoryById(db, id);
+  return category
+    ? { category: { ...category }, children: await findChildCategories(db, id) }
+    : null;
+}
+
+async function findTemplatesUnderCategory(
+  db: SqlExecutor,
+  id: string
+): Promise<Record<string, unknown>[]> {
+  return db.getAll<Record<string, unknown>>(
+    `SELECT * FROM quick_templates
+     WHERE category_id = ? OR category_id IN (SELECT id FROM categories WHERE parent_id = ?)`,
+    [id, id]
+  );
+}
+
+/** 分类写操作统一编排：单事务执行，聚合一条含前后分类树的日志，失败（含校验失败）同样留痕 */
+async function traceCategoryChange<T>(
+  db: SqlExecutor,
+  options: {
+    event: string;
+    message: string;
+    level?: DiagnosticLevel;
+    input: Record<string, unknown>;
+    /** 待追踪的分类 ID；新建场景由 run 返回后确定 */
+    targetId: string | null;
+    resolveId?: (result: T) => string;
+    extra?: (result: T) => Record<string, unknown>;
+    run: (tx: SqlExecutor, step: TraceStep) => Promise<T>;
+  }
+): Promise<T> {
+  let before: Record<string, unknown> | null = null;
+  let after: Record<string, unknown> | null = null;
+  let extra: Record<string, unknown> = {};
+  return traceWriteOperation({
+    module: 'categories',
+    event: options.event,
+    message: options.message,
+    level: options.level,
+    context: () => ({ input: options.input, before, after, ...extra }),
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        before = options.targetId ? await snapshotCategoryTree(tx, options.targetId) : null;
+        const result = await options.run(tx, step);
+        const id = options.resolveId?.(result) ?? options.targetId;
+        after = id ? await snapshotCategoryTree(tx, id) : null;
+        extra = options.extra?.(result) ?? {};
+        return result;
+      }),
+  });
+}
+
 export async function listCategories(
   db: SqlExecutor,
   options?: { type?: CategoryType; includeArchived?: boolean }
@@ -45,6 +104,20 @@ export async function getCategoryTreeTransactionCount(
 }
 
 export async function createCategory(
+  db: SqlExecutor,
+  rawInput: CreateCategoryInput
+): Promise<Category> {
+  return traceCategoryChange(db, {
+    event: 'category_created',
+    message: '新增分类',
+    input: { ...rawInput },
+    targetId: null,
+    resolveId: (category) => category.id,
+    run: (tx) => createCategoryInTransaction(tx, rawInput),
+  });
+}
+
+async function createCategoryInTransaction(
   db: SqlExecutor,
   rawInput: CreateCategoryInput
 ): Promise<Category> {
@@ -75,12 +148,6 @@ export async function createCategory(
   };
 
   await insertCategoryRow(db, category);
-  logInfo('categories', 'category_created', '新增分类', {
-    id: category.id,
-    type: category.type,
-    parentId: category.parentId,
-    icon: category.icon,
-  });
   return category;
 }
 
@@ -96,151 +163,137 @@ export async function updateCategory(
   id: string,
   rawInput: UpdateCategoryInput
 ): Promise<Category> {
-  const input = normalizeUpdateCategoryInput(rawInput);
-
-  return db.withTransaction(async (tx) => {
-    const existing = await findCategoryById(tx, id);
-    if (!existing) {
-      throw new Error('分类不存在');
-    }
-
-    const nextParentId = input.parentId !== undefined ? input.parentId : existing.parentId;
-    const levelChanged = nextParentId !== existing.parentId;
-
-    if (!levelChanged) {
-      const duplicate = await findActiveSiblingByName(
-        tx,
-        existing.type,
-        existing.parentId,
-        input.name
-      );
-      if (duplicate && duplicate.id !== id) {
-        throw new Error(`同级已存在分类「${input.name}」`);
+  return traceCategoryChange(db, {
+    event: 'category_updated',
+    message: '更新分类',
+    input: { id, ...rawInput },
+    targetId: id,
+    run: async (tx, step) => {
+      const input = normalizeUpdateCategoryInput(rawInput);
+      const existing = await findCategoryById(tx, id);
+      if (!existing) {
+        throw new Error('分类不存在');
       }
 
-      await updateCategoryRow(tx, id, {
-        name: input.name,
-        icon: input.icon,
-        color: input.color,
-      });
-      if (existing.parentId === null && input.color !== existing.color) {
-        await updateChildrenColorRows(tx, id, input.color);
-      }
-      logInfo('categories', 'category_updated', '更新分类属性', {
-        id,
-        type: existing.type,
-        parentId: existing.parentId,
-        icon: input.icon,
-      });
-    } else if (nextParentId === null) {
-      // 二级分类 → 一级分类
-      const duplicate = await findActiveSiblingByName(tx, existing.type, null, input.name);
-      if (duplicate && duplicate.id !== id) {
-        throw new Error(`一级分类中已存在同名分类「${input.name}」`);
-      }
-      const nextSortOrder = await getNextCategorySortOrder(tx, existing.type, null);
-      await updateCategoryRow(tx, id, {
-        name: input.name,
-        icon: input.icon,
-        color: input.color,
-        parentId: null,
-        sortOrder: nextSortOrder,
-      });
-      logInfo('categories', 'category_promoted_root', '二级分类转为一级分类', {
-        id,
-        type: existing.type,
-        previousParentId: existing.parentId,
-      });
-    } else {
-      // 一级分类 → 二级分类，或二级分类更换所属一级
-      if (nextParentId === existing.id) {
-        throw new Error('不能将分类设为自己的子分类');
-      }
-      const targetParent = await findCategoryById(tx, nextParentId);
-      assertValidParentCategory(targetParent, existing.type);
-      const validTargetParent = targetParent!;
+      const nextParentId = input.parentId !== undefined ? input.parentId : existing.parentId;
+      const levelChanged = nextParentId !== existing.parentId;
 
-      if (existing.parentId === null && !existing.isArchived) {
-        const activeRoots = await countActiveRootCategories(tx, existing.type);
-        if (activeRoots <= 1) {
-          throw new Error(
-            `至少需要保留一个启用的${existing.type === 'expense' ? '支出' : '收入'}一级分类`
-          );
-        }
-      }
-
-      const duplicate = await findActiveSiblingByName(
-        tx,
-        existing.type,
-        validTargetParent.id,
-        input.name
-      );
-      if (duplicate && duplicate.id !== id) {
-        throw new Error(`「${validTargetParent.name}」下已存在同名子分类「${input.name}」`);
-      }
-
-      const existingChildren =
-        existing.parentId === null ? await findChildCategories(tx, existing.id) : [];
-
-      if (existingChildren.length > 0) {
-        const targetSiblings = await findChildCategories(tx, validTargetParent.id);
-        const targetActiveNames = new Set(
-          targetSiblings.filter((c) => !c.isArchived).map((c) => c.name)
+      if (!levelChanged) {
+        const duplicate = await findActiveSiblingByName(
+          tx,
+          existing.type,
+          existing.parentId,
+          input.name
         );
-        for (const child of existingChildren) {
-          if (child.isArchived) {
-            continue;
-          }
-          if (child.name === input.name) {
-            throw new Error(`其下子分类「${child.name}」与当前分类同名，请先重命名后再转换`);
-          }
-          if (targetActiveNames.has(child.name)) {
+        if (duplicate && duplicate.id !== id) {
+          throw new Error(`同级已存在分类「${input.name}」`);
+        }
+
+        await updateCategoryRow(tx, id, {
+          name: input.name,
+          icon: input.icon,
+          color: input.color,
+        });
+        if (existing.parentId === null && input.color !== existing.color) {
+          await updateChildrenColorRows(tx, id, input.color);
+        }
+      } else if (nextParentId === null) {
+        // 二级分类 → 一级分类
+        const duplicate = await findActiveSiblingByName(tx, existing.type, null, input.name);
+        if (duplicate && duplicate.id !== id) {
+          throw new Error(`一级分类中已存在同名分类「${input.name}」`);
+        }
+        const nextSortOrder = await getNextCategorySortOrder(tx, existing.type, null);
+        await updateCategoryRow(tx, id, {
+          name: input.name,
+          icon: input.icon,
+          color: input.color,
+          parentId: null,
+          sortOrder: nextSortOrder,
+        });
+      } else {
+        // 一级分类 → 二级分类，或二级分类更换所属一级
+        if (nextParentId === existing.id) {
+          throw new Error('不能将分类设为自己的子分类');
+        }
+        const targetParent = await findCategoryById(tx, nextParentId);
+        assertValidParentCategory(targetParent, existing.type);
+        const validTargetParent = targetParent!;
+
+        if (existing.parentId === null && !existing.isArchived) {
+          const activeRoots = await countActiveRootCategories(tx, existing.type);
+          if (activeRoots <= 1) {
             throw new Error(
-              `「${validTargetParent.name}」下已存在同名子分类「${child.name}」，请先重命名后再转换`
+              `至少需要保留一个启用的${existing.type === 'expense' ? '支出' : '收入'}一级分类`
             );
           }
         }
-      }
 
-      let nextSortOrder = await getNextCategorySortOrder(tx, existing.type, validTargetParent.id);
-      await updateCategoryRow(tx, id, {
-        name: input.name,
-        icon: input.icon,
-        color: validTargetParent.color,
-        parentId: validTargetParent.id,
-        sortOrder: nextSortOrder,
-      });
-
-      for (const child of existingChildren) {
-        nextSortOrder += 10;
-        await updateCategoryParentAndSortRow(
+        const duplicate = await findActiveSiblingByName(
           tx,
-          child.id,
+          existing.type,
           validTargetParent.id,
-          validTargetParent.color,
-          nextSortOrder
+          input.name
         );
+        if (duplicate && duplicate.id !== id) {
+          throw new Error(`「${validTargetParent.name}」下已存在同名子分类「${input.name}」`);
+        }
+
+        const existingChildren =
+          existing.parentId === null ? await findChildCategories(tx, existing.id) : [];
+
+        if (existingChildren.length > 0) {
+          const targetSiblings = await findChildCategories(tx, validTargetParent.id);
+          const targetActiveNames = new Set(
+            targetSiblings.filter((c) => !c.isArchived).map((c) => c.name)
+          );
+          for (const child of existingChildren) {
+            if (child.isArchived) {
+              continue;
+            }
+            if (child.name === input.name) {
+              throw new Error(`其下子分类「${child.name}」与当前分类同名，请先重命名后再转换`);
+            }
+            if (targetActiveNames.has(child.name)) {
+              throw new Error(
+                `「${validTargetParent.name}」下已存在同名子分类「${child.name}」，请先重命名后再转换`
+              );
+            }
+          }
+        }
+
+        let nextSortOrder = await getNextCategorySortOrder(tx, existing.type, validTargetParent.id);
+        await updateCategoryRow(tx, id, {
+          name: input.name,
+          icon: input.icon,
+          color: validTargetParent.color,
+          parentId: validTargetParent.id,
+          sortOrder: nextSortOrder,
+        });
+
+        for (const child of existingChildren) {
+          nextSortOrder += 10;
+          await updateCategoryParentAndSortRow(
+            tx,
+            child.id,
+            validTargetParent.id,
+            validTargetParent.color,
+            nextSortOrder
+          );
+        }
+
+      step('并入目标一级分类', {
+        targetParentId: validTargetParent.id,
+        flattenedChildren: existingChildren.map((child) => child.id),
+      });
       }
 
-      logInfo(
-        'categories',
-        existing.parentId === null ? 'category_demoted_child' : 'category_reparented',
-        existing.parentId === null ? '一级分类转为二级分类' : '二级分类更换所属一级',
-        {
-          id,
-          type: existing.type,
-          previousParentId: existing.parentId,
-          targetParentId: validTargetParent.id,
-          flattenedChildCount: existingChildren.length,
-        }
-      );
-    }
-
-    const updated = await findCategoryById(tx, id);
-    if (!updated) {
-      throw new Error('更新分类后读取失败');
-    }
-    return updated;
+      const updated = await findCategoryById(tx, id);
+      if (!updated) {
+        throw new Error('更新分类后读取失败');
+      }
+      return updated;
+    },
   });
 }
 
@@ -250,28 +303,30 @@ export async function updateCategory(
  * - 每种类型（支出/收入）至少保留 1 个启用的一级分类。
  */
 export async function archiveCategory(db: SqlExecutor, id: string): Promise<Category> {
-  return db.withTransaction(async (tx) => {
-    const existing = await findCategoryById(tx, id);
-    if (!existing) {
-      throw new Error('分类不存在');
-    }
-    if (!existing.isArchived && existing.parentId === null) {
-      const activeRoots = await countActiveRootCategories(tx, existing.type);
-      if (activeRoots <= 1) {
-        throw new Error(`至少需要保留一个启用的${existing.type === 'expense' ? '支出' : '收入'}分类`);
+  return traceCategoryChange(db, {
+    event: 'category_archived',
+    message: '停用分类',
+    level: 'warn',
+    input: { id },
+    targetId: id,
+    run: async (tx, step) => {
+      const existing = await findCategoryById(tx, id);
+      if (!existing) {
+        throw new Error('分类不存在');
       }
-    }
-    await setCategoryTreeArchivedFlag(tx, id, true);
-    const updated = await findCategoryById(tx, id);
-    if (!updated) {
-      throw new Error('停用分类后读取失败');
-    }
-    logWarn('categories', 'category_archived', '停用分类', {
-      id,
-      type: existing.type,
-      parentId: existing.parentId,
-    });
-    return updated;
+      if (!existing.isArchived && existing.parentId === null) {
+        const activeRoots = await countActiveRootCategories(tx, existing.type);
+        if (activeRoots <= 1) {
+          throw new Error(`至少需要保留一个启用的${existing.type === 'expense' ? '支出' : '收入'}分类`);
+        }
+      }
+      await setCategoryTreeArchivedFlag(tx, id, true);
+      const updated = await findCategoryById(tx, id);
+      if (!updated) {
+        throw new Error('停用分类后读取失败');
+      }
+      return updated;
+    },
   });
 }
 
@@ -287,63 +342,66 @@ export async function deleteCategoryWithMigration(
   migrateToCategoryId?: string | null
 ): Promise<{ migratedCount: number }> {
   const now = new Date().toISOString();
-  return db.withTransaction(async (tx) => {
-    const existing = await findCategoryById(tx, id);
-    if (!existing) {
-      throw new Error('分类不存在');
-    }
+  return traceCategoryChange(db, {
+    event: 'category_deleted',
+    message: '删除分类',
+    level: 'warn',
+    input: { id, migrateToCategoryId: migrateToCategoryId ?? null },
+    targetId: id,
+    extra: (result) => ({ ...result }),
+    run: async (tx, step) => {
+      const existing = await findCategoryById(tx, id);
+      if (!existing) {
+        throw new Error('分类不存在');
+      }
 
-    if (!existing.isArchived && existing.parentId === null) {
-      const activeRoots = await countActiveRootCategories(tx, existing.type);
-      if (activeRoots <= 1) {
-        throw new Error(`至少需要保留一个启用的${existing.type === 'expense' ? '支出' : '收入'}分类`);
+      if (!existing.isArchived && existing.parentId === null) {
+        const activeRoots = await countActiveRootCategories(tx, existing.type);
+        if (activeRoots <= 1) {
+          throw new Error(`至少需要保留一个启用的${existing.type === 'expense' ? '支出' : '收入'}分类`);
+        }
       }
-    }
 
-    const txCount = await countCategoryTreeTransactions(tx, id);
-    let migratedCount = 0;
+      const txCount = await countCategoryTreeTransactions(tx, id);
+      let migratedCount = 0;
 
-    if (txCount > 0) {
-      if (!migrateToCategoryId) {
-        throw new Error('该分类下存在历史账目，请选择要迁移的目标分类');
+      if (txCount > 0) {
+        if (!migrateToCategoryId) {
+          throw new Error('该分类下存在历史账目，请选择要迁移的目标分类');
+        }
+        const target = await findCategoryById(tx, migrateToCategoryId);
+        if (!target || target.isArchived) {
+          throw new Error('所选迁移目标分类不存在或已停用');
+        }
+        if (target.type !== existing.type) {
+          throw new Error('迁移目标分类必须与原分类同为支出或收入');
+        }
+        if (target.id === existing.id || target.parentId === existing.id) {
+          throw new Error('不能迁移到待删除的分类或其子分类下');
+        }
+        migratedCount = await migrateCategoryTreeReferences(tx, id, target.id, now);
+      } else if (migrateToCategoryId) {
+        // 无账目但若快捷模板引用到该分类，也同步迁走避免外键冲突
+        const target = await findCategoryById(tx, migrateToCategoryId);
+        if (target && !target.isArchived && target.type === existing.type && target.id !== id && target.parentId !== id) {
+          await migrateCategoryTreeReferences(tx, id, target.id, now);
+        }
+      } else {
+        // 无历史账目时清理可能指向待删分类树的快捷模板，防止外键约束失败
+        step('清理引用该分类的快捷模板', {
+          templates: await findTemplatesUnderCategory(tx, id),
+        });
+        await tx.run(
+          `DELETE FROM quick_templates
+           WHERE category_id = ?
+              OR category_id IN (SELECT id FROM categories WHERE parent_id = ?)`,
+          [id, id]
+        );
       }
-      const target = await findCategoryById(tx, migrateToCategoryId);
-      if (!target || target.isArchived) {
-        throw new Error('所选迁移目标分类不存在或已停用');
-      }
-      if (target.type !== existing.type) {
-        throw new Error('迁移目标分类必须与原分类同为支出或收入');
-      }
-      if (target.id === existing.id || target.parentId === existing.id) {
-        throw new Error('不能迁移到待删除的分类或其子分类下');
-      }
-      migratedCount = await migrateCategoryTreeReferences(tx, id, target.id, now);
-    } else if (migrateToCategoryId) {
-      // 无账目但若快捷模板引用到该分类，也同步迁走避免外键冲突
-      const target = await findCategoryById(tx, migrateToCategoryId);
-      if (target && !target.isArchived && target.type === existing.type && target.id !== id && target.parentId !== id) {
-        await migrateCategoryTreeReferences(tx, id, target.id, now);
-      }
-    } else {
-      // 无历史账目时清理可能指向待删分类树的快捷模板，防止外键约束失败
-      await tx.run(
-        `DELETE FROM quick_templates
-         WHERE category_id = ?
-            OR category_id IN (SELECT id FROM categories WHERE parent_id = ?)`,
-        [id, id]
-      );
-    }
 
-    await deleteCategoryTreeRows(tx, id);
-    logWarn('categories', 'category_deleted', '物理删除分类', {
-      id,
-      type: existing.type,
-      parentId: existing.parentId,
-      isSystem: existing.isSystem,
-      migratedCount,
-      migrateToCategoryId: migrateToCategoryId ?? null,
-    });
-    return { migratedCount };
+      await deleteCategoryTreeRows(tx, id);
+      return { migratedCount };
+    },
   });
 }
 
@@ -354,33 +412,44 @@ export async function removeOrArchiveCategory(
   db: SqlExecutor,
   id: string
 ): Promise<{ action: 'archived' | 'deleted' }> {
-  return db.withTransaction(async (tx) => {
-    const existing = await findCategoryById(tx, id);
-    if (!existing) {
-      throw new Error('分类不存在');
-    }
-
-    if (!existing.isArchived && existing.parentId === null) {
-      const activeRoots = await countActiveRootCategories(tx, existing.type);
-      if (activeRoots <= 1) {
-        throw new Error(`至少需要保留一个${existing.type === 'expense' ? '支出' : '收入'}分类`);
+  return traceCategoryChange(db, {
+    event: 'category_removed',
+    message: '删除或停用分类',
+    level: 'warn',
+    input: { id },
+    targetId: id,
+    extra: (result) => ({ ...result }),
+    run: async (tx, step) => {
+      const existing = await findCategoryById(tx, id);
+      if (!existing) {
+        throw new Error('分类不存在');
       }
-    }
 
-    const txCount = await countCategoryTreeTransactions(tx, id);
-    if (existing.isSystem || txCount > 0) {
-      await setCategoryTreeArchivedFlag(tx, id, true);
-      return { action: 'archived' as const };
-    }
+      if (!existing.isArchived && existing.parentId === null) {
+        const activeRoots = await countActiveRootCategories(tx, existing.type);
+        if (activeRoots <= 1) {
+          throw new Error(`至少需要保留一个${existing.type === 'expense' ? '支出' : '收入'}分类`);
+        }
+      }
 
-    await tx.run(
-      `DELETE FROM quick_templates
-       WHERE category_id = ?
-          OR category_id IN (SELECT id FROM categories WHERE parent_id = ?)`,
-      [id, id]
-    );
-    await deleteCategoryTreeRows(tx, id);
-    return { action: 'deleted' as const };
+      const txCount = await countCategoryTreeTransactions(tx, id);
+      if (existing.isSystem || txCount > 0) {
+        await setCategoryTreeArchivedFlag(tx, id, true);
+        return { action: 'archived' as const };
+      }
+
+      step('清理引用该分类的快捷模板', {
+        templates: await findTemplatesUnderCategory(tx, id),
+      });
+      await tx.run(
+        `DELETE FROM quick_templates
+         WHERE category_id = ?
+            OR category_id IN (SELECT id FROM categories WHERE parent_id = ?)`,
+        [id, id]
+      );
+      await deleteCategoryTreeRows(tx, id);
+      return { action: 'deleted' as const };
+    },
   });
 }
 
@@ -388,6 +457,16 @@ export async function removeOrArchiveCategory(
  * 恢复已停用分类：一级分类连带恢复其二级分类；二级分类要求上级已启用。
  */
 export async function restoreCategory(db: SqlExecutor, id: string): Promise<Category> {
+  return traceCategoryChange(db, {
+    event: 'category_restored',
+    message: '恢复已停用分类',
+    input: { id },
+    targetId: id,
+    run: (tx) => restoreCategoryInTransaction(tx, id),
+  });
+}
+
+async function restoreCategoryInTransaction(db: SqlExecutor, id: string): Promise<Category> {
   const existing = await findCategoryById(db, id);
   if (!existing) {
     throw new Error('分类不存在');
@@ -412,11 +491,6 @@ export async function restoreCategory(db: SqlExecutor, id: string): Promise<Cate
   if (!updated) {
     throw new Error('恢复分类后读取失败');
   }
-  logInfo('categories', 'category_restored', '恢复已停用分类', {
-    id,
-    type: existing.type,
-    parentId: existing.parentId,
-  });
   return updated;
 }
 
@@ -433,8 +507,20 @@ export async function reorderCategories(
     return;
   }
 
-  await db.withTransaction(async (tx) => {
+  let beforeOrder: string[] = [];
+  let afterOrder: string[] = [];
+  await traceWriteOperation({
+    module: 'categories',
+    event: 'categories_reordered',
+    message: '分类拖拽排序',
+    context: () => ({
+      input: { type, parentId, orderedIds },
+      before: { order: beforeOrder },
+      after: { order: afterOrder },
+    }),
+    run: async () => db.withTransaction(async (tx) => {
     const all = await findCategories(tx, { type, includeArchived: true });
+    beforeOrder = all.filter((c) => c.parentId === parentId).map((c) => c.id);
     const siblingMap = new Map(
       all.filter((c) => c.parentId === parentId).map((c) => [c.id, c])
     );
@@ -456,11 +542,7 @@ export async function reorderCategories(
     }
 
     await updateCategorySortOrders(tx, validated);
-  });
-
-  logInfo('categories', 'categories_reordered', '分类拖拽排序完成', {
-    type,
-    parentId,
-    count: orderedIds.length,
+    afterOrder = validated;
+    }),
   });
 }

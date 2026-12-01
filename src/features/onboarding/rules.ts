@@ -109,7 +109,15 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'card-outline',
     title: '信用卡分账期还款',
     gesture: '账户详情切账期',
-    summary: '信用卡详情按出账日分期查看消费与待还（出账日当天消费计入下一期），可上一期/下一期切换并「去还这一期」；还款支持全额 / 按账期 / 提前与可选手续费。',
+    summary: '信用卡详情按出账日分期查看消费与待还（出账日当天消费计入下一期），可上一期/下一期切换并「去还这一期」；按账期与提前还款只抵所选账期，全额还款从最早账期抵起，手续费可选。',
+  },
+  {
+    id: 'counterparty-ledger',
+    group: 'ledger',
+    icon: 'people-outline',
+    title: '一个账户记多人往来',
+    gesture: '转账时填「对方」',
+    summary: '转账涉及欠款或借出账户时可填对方，账户详情按人拆分余额；同名对方在其他账户也有往来时自动合计。',
   },
   {
     id: 'swipe-period',

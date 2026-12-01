@@ -9,7 +9,6 @@ import type {
   TransactionSearchPage,
   TransactionType,
 } from './types';
-import { isRepaymentFeeNote } from './rules';
 
 interface TransactionRow {
   id: string;
@@ -19,6 +18,9 @@ interface TransactionRow {
   account_id: string;
   to_account_id: string | null;
   refund_of_id: string | null;
+  fee_of_id: string | null;
+  cycle_statement_date: string | null;
+  counterparty: string;
   occurred_on: string;
   note: string;
   created_at: string;
@@ -73,6 +75,9 @@ function mapTransactionRow(row: TransactionRow): Transaction {
     accountId: row.account_id,
     toAccountId: row.to_account_id,
     refundOfId: row.refund_of_id,
+    feeOfId: row.fee_of_id,
+    cycleStatementDate: row.cycle_statement_date,
+    counterparty: row.counterparty,
     occurredOn: row.occurred_on,
     note: row.note,
     createdAt: row.created_at,
@@ -105,6 +110,9 @@ SELECT
   t.account_id,
   t.to_account_id,
   t.refund_of_id,
+  t.fee_of_id,
+  t.cycle_statement_date,
+  t.counterparty,
   t.occurred_on,
   t.note,
   t.created_at,
@@ -426,21 +434,43 @@ export async function findEarliestExpenseDate(
   return row?.min_on ?? null;
 }
 
-/** 查找某笔还款关联的手续费支出流水（备注前缀 + 还款 ID 精确匹配，同付款账户） */
+/** 查找某笔还款关联的手续费支出流水 */
 export async function findRepaymentFeeRows(
   db: SqlExecutor,
-  repaymentId: string,
-  sourceAccountId: string
+  repaymentId: string
 ): Promise<Transaction[]> {
   const rows = await db.getAll<TransactionRow>(
-    `SELECT * FROM transactions
-     WHERE type = 'expense' AND account_id = ? AND note LIKE '还款手续费%'
-     ORDER BY created_at ASC`,
-    [sourceAccountId]
+    'SELECT * FROM transactions WHERE fee_of_id = ? ORDER BY created_at ASC',
+    [repaymentId]
   );
-  return rows
-    .filter((row) => isRepaymentFeeNote(row.note, repaymentId))
-    .map(mapTransactionRow);
+  return rows.map(mapTransactionRow);
+}
+
+/** 按所还账期汇总某信用账户的指定账期还款（键为出账日） */
+export async function sumRepaymentsByCycle(
+  db: SqlExecutor,
+  accountId: string
+): Promise<Record<string, number>> {
+  const rows = await db.getAll<{ cycle_statement_date: string; total: number }>(
+    `SELECT cycle_statement_date, SUM(amount_cents) AS total
+     FROM transactions
+     WHERE type = 'repayment' AND account_id = ? AND cycle_statement_date IS NOT NULL
+     GROUP BY cycle_statement_date`,
+    [accountId]
+  );
+  return Object.fromEntries(rows.map((row) => [row.cycle_statement_date, row.total]));
+}
+
+/** 读取账户参与的全部流水（计息分段与对方子账只读聚合用） */
+export async function findRawTransactionsByAccountId(
+  db: SqlExecutor,
+  accountId: string
+): Promise<Transaction[]> {
+  const rows = await db.getAll<TransactionRow>(
+    'SELECT * FROM transactions WHERE account_id = ? OR to_account_id = ? ORDER BY occurred_on ASC',
+    [accountId, accountId]
+  );
+  return rows.map(mapTransactionRow);
 }
 
 export async function insertTransactionRow(
@@ -450,8 +480,8 @@ export async function insertTransactionRow(
   await db.run(
     `INSERT INTO transactions (
       id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
-      occurred_on, note, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      fee_of_id, cycle_statement_date, counterparty, occurred_on, note, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       txRecord.id,
       txRecord.type,
@@ -460,6 +490,9 @@ export async function insertTransactionRow(
       txRecord.accountId,
       txRecord.toAccountId,
       txRecord.refundOfId,
+      txRecord.feeOfId,
+      txRecord.cycleStatementDate,
+      txRecord.counterparty,
       txRecord.occurredOn,
       txRecord.note,
       txRecord.createdAt,
@@ -475,7 +508,8 @@ export async function updateTransactionRow(
   const res = await db.run(
     `UPDATE transactions
      SET type = ?, amount_cents = ?, category_id = ?, account_id = ?, to_account_id = ?,
-         refund_of_id = ?, occurred_on = ?, note = ?, updated_at = ?
+         refund_of_id = ?, fee_of_id = ?, cycle_statement_date = ?, counterparty = ?,
+         occurred_on = ?, note = ?, updated_at = ?
      WHERE id = ?`,
     [
       txRecord.type,
@@ -484,6 +518,9 @@ export async function updateTransactionRow(
       txRecord.accountId,
       txRecord.toAccountId,
       txRecord.refundOfId,
+      txRecord.feeOfId,
+      txRecord.cycleStatementDate,
+      txRecord.counterparty,
       txRecord.occurredOn,
       txRecord.note,
       txRecord.updatedAt,

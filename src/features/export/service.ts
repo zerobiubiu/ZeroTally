@@ -1,6 +1,6 @@
 import { markCategoriesSeeded } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
-import { traceWriteOperation } from '../../shared/diagnostics/logger';
+import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
 import type { ThemePreference } from '../../theme/theme-context';
 import { findAllAccounts, insertAccountRow } from '../accounts/repository';
 import { findCategories } from '../categories/repository';
@@ -26,13 +26,15 @@ import type { GeneratedExportArtifact, LedgerExportPayload, ValidatedLedgerImpor
  */
 export async function generateLedgerExport(
   db: SqlExecutor,
-  now: Date = new Date()
+  now: Date = new Date(),
+  options?: { mergeInto?: TraceStep }
 ): Promise<GeneratedExportArtifact> {
   let counts: Record<string, number> = {};
   return traceWriteOperation({
     module: 'export',
     event: 'ledger_export_generated',
     message: '生成全量账本导出',
+    mergeInto: options?.mergeInto,
     context: () => ({ after: counts }),
     run: async (step) => {
       const [accounts, categories, transactions, quickTemplates, themePreference, appSettings] =
@@ -225,15 +227,15 @@ export async function importFullLedgerBackup(
         }
         step('写入快捷模板', { count: payload.quickTemplates.length });
 
-        // 5. 写入交易（严格先普通交易后退款交易，满足 refund_of_id 自引用外键）
-        const baseTxs = payload.transactions.filter((t) => t.type !== 'refund');
-        const refundTxs = payload.transactions.filter((t) => t.type === 'refund');
-        for (const txRow of [...baseTxs, ...refundTxs]) {
+        // 5. 写入交易（普通交易 → 手续费 → 退款，满足自引用外键）
+        const rank = (t: { refundOfId: string | null; feeOfId: string | null }) =>
+          t.refundOfId ? 2 : t.feeOfId ? 1 : 0;
+        for (const txRow of [...payload.transactions].sort((a, b) => rank(a) - rank(b))) {
           await tx.run(
             `INSERT INTO transactions (
                id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
-               occurred_on, note, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               fee_of_id, cycle_statement_date, counterparty, occurred_on, note, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               txRow.id,
               txRow.type,
@@ -242,6 +244,9 @@ export async function importFullLedgerBackup(
               txRow.accountId,
               txRow.toAccountId,
               txRow.refundOfId,
+              txRow.feeOfId,
+              txRow.cycleStatementDate,
+              txRow.counterparty,
               txRow.occurredOn,
               txRow.note,
               txRow.createdAt,

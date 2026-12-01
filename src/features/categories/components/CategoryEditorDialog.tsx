@@ -145,14 +145,14 @@ export function CategoryEditorDialog({
     const showSub = Keyboard.addListener(showEvent, (e) => {
       const h = e.endCoordinates?.height ?? 0;
       setKeyboardHeight(h);
-      logDebug('ui', 'category_editor_keyboard_show', '分类编辑弹窗键盘弹出', {
+      logDebug('categories', 'category_editor_keyboard_show', '分类编辑弹窗键盘弹出', {
         keyboardHeight: h,
         windowHeight,
       });
     });
     const hideSub = Keyboard.addListener(hideEvent, () => {
       setKeyboardHeight(0);
-      logDebug('ui', 'category_editor_keyboard_hide', '分类编辑弹窗键盘收起');
+      logDebug('categories', 'category_editor_keyboard_hide', '分类编辑弹窗键盘收起');
     });
 
     return () => {

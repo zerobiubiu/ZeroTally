@@ -122,7 +122,7 @@ export default function DiagnosticsScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { db, revision, notifyChange } = useDatabase();
-  const appVersion = Constants.expoConfig?.version ?? '2.2.0';
+  const appVersion = Constants.expoConfig?.version ?? '2.3.0';
 
   const [config, setConfig] = useState<DiagnosticConfig>(DEFAULT_DIAGNOSTIC_CONFIG);
   const [entries, setEntries] = useState<readonly DiagnosticEntry[]>(() => getDiagnosticEntries());
@@ -304,7 +304,7 @@ export default function DiagnosticsScreen(): React.JSX.Element {
       >
         <InlineNotice
           tone="info"
-          text="此页面为隐藏诊断工具（连点版本号 5 次可随时唤出）。日志仅存本机，自动脱敏密码/凭据/卡号；包含操作前后状态与金额变化。"
+          text="此页面为隐藏诊断工具（连点版本号 5 次可随时唤出）。日志仅存本机，自动脱敏密码/凭据/卡号；包含操作前后状态、金额与备注。"
         />
 
         {copiedBanner ? (
@@ -659,7 +659,7 @@ export default function DiagnosticsScreen(): React.JSX.Element {
       <ActionSheet
         visible={exportSheetOpen}
         title="导出诊断日志包"
-        subtitle="日志仅存本机，自动脱敏密码/凭据/卡号；包含操作前后状态与金额变化"
+        subtitle="日志仅存本机，自动脱敏密码/凭据/卡号；包含操作前后状态、金额与备注"
         onClose={() => setExportSheetOpen(false)}
         options={[
           {

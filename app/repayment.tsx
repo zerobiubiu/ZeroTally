@@ -26,12 +26,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import { orderAccountsForRecording } from '../src/features/accounts/account-order-rules';
 import { countAccountUsage } from '../src/features/accounts/usage-query';
-import {
-  addMonthsClamped,
-  allocateRepaymentToCycles,
-  enumerateBillingCycles,
-  formatBillingCycleLabel,
-} from '../src/features/accounts/billing-cycle-rules';
+import { formatBillingCycleLabel } from '../src/features/accounts/billing-cycle-rules';
 import { describeAccountBalance } from '../src/features/accounts/rules';
 import { getAccountById, listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
@@ -44,16 +39,14 @@ import {
 import { DatePickerSheet } from '../src/features/transactions/components/DatePickerSheet';
 import { DeleteTransactionDialog } from '../src/features/transactions/components/DeleteTransactionDialog';
 import { RecordKeypad } from '../src/features/transactions/components/RecordKeypad';
-import {
-  findEarliestExpenseDate,
-  findRepaymentFeeRows,
-  summarizeAccountTransactionsByDateRange,
-} from '../src/features/transactions/repository';
+import { findRepaymentFeeRows } from '../src/features/transactions/repository';
 import {
   createRepaymentTransaction,
   deleteTransaction,
+  getCreditCycles,
   getTransactionById,
   updateRepaymentTransaction,
+  type CreditCycle,
 } from '../src/features/transactions/service';
 import type { TransactionListItem } from '../src/features/transactions/types';
 import { getTodayIsoDate, isValidIsoDate, shiftIsoDate } from '../src/shared/date/date';
@@ -214,9 +207,7 @@ export default function RepaymentScreen(): React.JSX.Element {
   const [feeInput, setFeeInput] = useState('');
   /** 还款方式：全额 / 按账期 / 提前还款（仅 credit 且已设出账日时展示选择） */
   const [repayMode, setRepayMode] = useState<'full' | 'cycle' | 'advance'>('full');
-  const [cycleOptions, setCycleOptions] = useState<
-    { statementDate: string; netCents: number; remainingCents: number; issued: boolean }[]
-  >([]);
+  const [cycleOptions, setCycleOptions] = useState<CreditCycle[]>([]);
   const [selectedCycleDate, setSelectedCycleDate] = useState<string | null>(null);
   const [usageCounts, setUsageCounts] = useState<Record<string, number>>({});
 
@@ -267,35 +258,13 @@ export default function RepaymentScreen(): React.JSX.Element {
       setEditingItem(loadedTx && loadedTx.type === 'repayment' ? loadedTx : null);
       setUsageCounts(usage);
 
-      // 信用账期选项：各期消费净额 + 按当前欠款就近抵扣后的剩余待还（最早账期优先）
-      if (
-        resolvedLiability &&
-        resolvedLiability.templateType === 'credit' &&
-        resolvedLiability.statementDay !== null
-      ) {
-        const day = resolvedLiability.statementDay;
-        const today = getTodayIsoDate();
-        const earliest = await findEarliestExpenseDate(db, resolvedLiability.id);
-        const cycles = enumerateBillingCycles(day, today, earliest);
-        const nets = await Promise.all(
-          cycles.map((c) =>
-            summarizeAccountTransactionsByDateRange(db, resolvedLiability.id, c.startDate, c.endDate)
-          )
-        );
-        const allocated = allocateRepaymentToCycles(
-          cycles.map((c, i) => ({ statementDate: c.statementDate, netCents: nets[i]!.netExpenseCents })),
-          resolvedLiability.balanceCents < 0 ? Math.abs(resolvedLiability.balanceCents) : 0
-        );
-        if (!active) {
-          return;
-        }
-        const options = cycles.map((c, i) => ({
-          statementDate: c.statementDate,
-          netCents: nets[i]!.netExpenseCents,
-          remainingCents: allocated[i]!.remainingCents,
-          issued: c.issued,
-        }));
-        setCycleOptions(options);
+      // 信用账期选项：各期剩余待还（与详情页同一口径）
+      const options = resolvedLiability ? await getCreditCycles(db, resolvedLiability) : [];
+      if (!active) {
+        return;
+      }
+      setCycleOptions(options);
+      if (options.length > 0) {
         if (isFirstInit) {
           const paramCycle = paramStatementDate
             ? options.find((o) => o.statementDate === paramStatementDate)
@@ -303,15 +272,13 @@ export default function RepaymentScreen(): React.JSX.Element {
           if (paramCycle) {
             setRepayMode('cycle');
             setSelectedCycleDate(paramCycle.statementDate);
-            setDefaultAmountCents(Math.max(0, paramCycle.netCents));
+            setDefaultAmountCents(paramCycle.remainingCents);
           } else {
             // 默认选中最近一期已出账账期（供「按账期还款」即点即用）
             const latestIssued = [...options].reverse().find((o) => o.issued);
             setSelectedCycleDate(latestIssued?.statementDate ?? options.at(-1)?.statementDate ?? null);
           }
         }
-      } else {
-        setCycleOptions([]);
       }
 
       if (isFirstInit) {
@@ -340,7 +307,7 @@ export default function RepaymentScreen(): React.JSX.Element {
         }
         // 编辑态回显关联手续费流水金额
         if (loadedTx && loadedTx.type === 'repayment' && loadedTx.toAccountId) {
-          const feeRows = await findRepaymentFeeRows(db, loadedTx.id, loadedTx.toAccountId);
+          const feeRows = await findRepaymentFeeRows(db, loadedTx.id);
           if (active) {
             const feeTotal = feeRows.reduce((sum, row) => sum + row.amountCents, 0);
             setFeeInput(feeTotal > 0 ? (feeTotal / 100).toFixed(2) : '');
@@ -389,11 +356,11 @@ export default function RepaymentScreen(): React.JSX.Element {
     if (mode === 'full') {
       setDefaultAmountCents(totalDebtCents);
     } else if (mode === 'cycle') {
-      setDefaultAmountCents(Math.max(0, selectedCycle?.netCents ?? 0));
+      setDefaultAmountCents(selectedCycle?.remainingCents ?? 0);
     } else {
-      // 提前还款：尚未出账的本期消费净额预填，允许任意金额（不超过当前总欠款）
+      // 提前还款：尚未出账本期的剩余待还预填，允许任意金额（不超过当前总欠款）
       const unissued = cycleOptions.find((o) => !o.issued);
-      setDefaultAmountCents(Math.max(0, unissued?.netCents ?? 0));
+      setDefaultAmountCents(unissued?.remainingCents ?? 0);
     }
   };
 
@@ -403,7 +370,7 @@ export default function RepaymentScreen(): React.JSX.Element {
     setAmountExpr('');
     const option = cycleOptions.find((o) => o.statementDate === statementDate);
     if (repayMode === 'cycle') {
-      setDefaultAmountCents(Math.max(0, option?.netCents ?? 0));
+      setDefaultAmountCents(option?.remainingCents ?? 0);
     }
   };
 
@@ -411,9 +378,10 @@ export default function RepaymentScreen(): React.JSX.Element {
     if (!selectedCycleDate || cycleOptions.length === 0) {
       return;
     }
-    const next = addMonthsClamped(selectedCycleDate, deltaMonths);
-    if (cycleOptions.some((o) => o.statementDate === next)) {
-      handleSelectCycle(next);
+    const index = cycleOptions.findIndex((o) => o.statementDate === selectedCycleDate);
+    const next = cycleOptions[index + deltaMonths];
+    if (next) {
+      handleSelectCycle(next.statementDate);
     }
   };
 
@@ -432,9 +400,9 @@ export default function RepaymentScreen(): React.JSX.Element {
       ? isEditing
         ? '留空保持原金额'
         : repayMode === 'cycle'
-          ? '留空默认该期消费净额'
+          ? '留空还清该期'
           : repayMode === 'advance'
-            ? '留空默认未出账消费净额'
+            ? '留空还清本期'
             : '留空默认全额还清'
       : null;
 
@@ -530,6 +498,14 @@ export default function RepaymentScreen(): React.JSX.Element {
       return;
     }
 
+    // 按账期 / 提前还款记录所还账期；全额还款不指定
+    const repaidCycleDate =
+      !hasBillingCycles || repayMode === 'full'
+        ? null
+        : repayMode === 'cycle'
+          ? selectedCycleDate
+          : (cycleOptions.find((o) => !o.issued)?.statementDate ?? null);
+
     setSaving(true);
     try {
       if (isEditing && editId) {
@@ -548,6 +524,7 @@ export default function RepaymentScreen(): React.JSX.Element {
           occurredOn,
           note,
           feeCents,
+          cycleStatementDate: repaidCycleDate,
         });
       }
 
@@ -736,10 +713,10 @@ export default function RepaymentScreen(): React.JSX.Element {
                   </View>
                 </View>
 
-                {/* 还款方式与手续费（仅新建；账期选择仅 credit 且已设出账日） */}
-                {!isEditing ? (
+                {/* 还款方式（仅新建且已设出账日）与手续费 */}
+                {liabilityAccount ? (
                   <View style={styles.optionsBlock}>
-                    {hasBillingCycles ? (
+                    {hasBillingCycles && !isEditing ? (
                       <View style={styles.modeRow}>
                         {(
                           [
@@ -787,7 +764,7 @@ export default function RepaymentScreen(): React.JSX.Element {
                       </View>
                     ) : null}
 
-                    {hasBillingCycles && repayMode === 'cycle' && selectedCycle ? (
+                    {hasBillingCycles && !isEditing && repayMode === 'cycle' && selectedCycle ? (
                       <View style={styles.cycleRow}>
                         <Pressable
                           accessibilityRole="button"
@@ -810,7 +787,7 @@ export default function RepaymentScreen(): React.JSX.Element {
                             fontSize: theme.fontSize.xs,
                           }}
                         >
-                          {`${formatBillingCycleLabel({ statementDate: selectedCycle.statementDate, startDate: '', endDate: selectedCycle.statementDate, issued: selectedCycle.issued })} · ${selectedCycle.issued ? '已出账' : '未出账'} · 剩余待还 ${formatCentsPlain(selectedCycle.remainingCents, false)}`}
+                          {`${formatBillingCycleLabel(selectedCycle)} · ${selectedCycle.issued ? '已出账' : '未出账'} · 剩余待还 ${formatCentsPlain(selectedCycle.remainingCents, false)}`}
                         </Text>
                         <Pressable
                           accessibilityRole="button"

@@ -1,5 +1,5 @@
 import type { SqlExecutor } from '../../db/types';
-import { getAppSetting, setAppSetting } from '../settings/repository';
+import { getAppSetting, setAppSetting, type SetAppSettingOptions } from '../settings/repository';
 import { isValidRetentionLimit } from './rules';
 import type { CloudBackupConfig, CloudSyncStatus } from './types';
 
@@ -109,7 +109,7 @@ export async function saveCloudBackupConfig(
   db: SqlExecutor,
   config: CloudBackupConfig,
   updatedAt?: string,
-  options?: { silent?: boolean }
+  options?: Pick<SetAppSettingOptions, 'silent' | 'mergeInto'>
 ): Promise<void> {
   await setAppSetting(db, CLOUD_BACKUP_CONFIG_KEY, JSON.stringify(config), updatedAt, {
     module: 'cloud-backup',

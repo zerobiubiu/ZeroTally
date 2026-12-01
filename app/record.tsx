@@ -28,6 +28,7 @@ import {
 } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import { isTransferOnlyTemplate } from '../src/features/accounts/rules';
 import { listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
 import {
@@ -52,6 +53,7 @@ import {
   TransferRoutePanel,
   type TransferSlot,
 } from '../src/features/transactions/components/TransferRoutePanel';
+import { CounterpartyField } from '../src/features/transactions/components/CounterpartyField';
 import {
   EMPTY_CATEGORY_ACCOUNT_MEMORY,
   isAccountSelectableForTxType,
@@ -62,6 +64,7 @@ import {
   createTransaction,
   deleteTransaction,
   getCategoryAccountMemory,
+  getCounterpartyBreakdown,
   getTransactionById,
   updateTransaction,
 } from '../src/features/transactions/service';
@@ -337,6 +340,9 @@ export default function RecordScreen(): React.JSX.Element {
   const [toAccountId, setToAccountId] = useState<string>('');
   const [occurredOn, setOccurredOn] = useState<string>(() => getTodayIsoDate());
   const [note, setNote] = useState('');
+  /** 转账对方（仅涉及欠款 / 借出账户时使用，空串沿用账户默认对方） */
+  const [counterparty, setCounterparty] = useState('');
+  const [counterpartyNames, setCounterpartyNames] = useState<readonly string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -427,6 +433,7 @@ export default function RecordScreen(): React.JSX.Element {
           setToAccountId(existingTx.toAccountId ?? '');
           setOccurredOn(existingTx.occurredOn);
           setNote(existingTx.note);
+          setCounterparty(existingTx.counterparty);
           setAccountLocked(true);
         } else if (
           templateTx &&
@@ -454,6 +461,7 @@ export default function RecordScreen(): React.JSX.Element {
           setToAccountId(copiedTarget);
           setOccurredOn(getTodayIsoDate());
           setNote(templateTx.note);
+          setCounterparty(templateTx.counterparty);
           setAccountLocked(true);
         } else {
           const initialType: RecordableTransactionType =
@@ -486,7 +494,19 @@ export default function RecordScreen(): React.JSX.Element {
           if (!initialSource) {
             initialSource = visibleAccounts[0]?.id ?? '';
           }
-          const initialTarget = visibleAccounts.find((a) => a.id !== initialSource)?.id ?? '';
+          let initialTarget = visibleAccounts.find((a) => a.id !== initialSource)?.id ?? '';
+          // 欠款账户「转账还款」：欠款是转入方，付款账户取首个可记支出的账户
+          const prefilledAccount = visibleAccounts.find((a) => a.id === prefilledUsable);
+          if (initialType === 'transfer' && prefilledAccount?.templateType === 'debt') {
+            const payer = visibleAccounts.find(
+              (a) => a.id !== prefilledAccount.id && isAccountSelectableForTxType(a, 'expense')
+            );
+            initialTarget = prefilledAccount.id;
+            initialSource = payer?.id ?? initialSource;
+            if (initialSource === initialTarget) {
+              initialSource = visibleAccounts.find((a) => a.id !== initialTarget)?.id ?? '';
+            }
+          }
 
           setAccountId(initialSource);
           setToAccountId(initialTarget);
@@ -754,6 +774,7 @@ export default function RecordScreen(): React.JSX.Element {
         toAccountId: txType === 'transfer' ? effectiveToAccountId : null,
         occurredOn,
         note,
+        counterparty: ledgerAccount ? counterparty : '',
       };
 
       if (editId) {
@@ -780,6 +801,7 @@ export default function RecordScreen(): React.JSX.Element {
         setAccountLocked(Boolean(prefilledAccountId));
         setAmountExpr('');
         setNote('');
+        setCounterparty('');
         setSavedNotice('已保存，继续记下一笔');
       } else {
         router.back();
@@ -834,6 +856,31 @@ export default function RecordScreen(): React.JSX.Element {
     outputRange: [0, 0.34, 0],
     extrapolate: 'clamp',
   });
+
+  // 转账涉及的欠款 / 借出账户（决定是否需要记录对方）
+  const ledgerAccount =
+    txType === 'transfer'
+      ? (accounts.find(
+          (acc) =>
+            (acc.id === accountId || acc.id === effectiveToAccountId) &&
+            isTransferOnlyTemplate(acc.templateType)
+        ) ?? null)
+      : null;
+
+  useEffect(() => {
+    if (!ledgerAccount) {
+      return;
+    }
+    let active = true;
+    void getCounterpartyBreakdown(db, ledgerAccount).then((items) => {
+      if (active) {
+        setCounterpartyNames(items.map((item) => item.counterparty).filter(Boolean));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [db, ledgerAccount]);
 
   const keypadSelectedAccountId =
     txType === 'transfer'
@@ -1051,6 +1098,15 @@ export default function RecordScreen(): React.JSX.Element {
                 </View>
               </GestureDetector>
             )}
+
+            {ledgerAccount ? (
+              <CounterpartyField
+                value={counterparty}
+                onChange={setCounterparty}
+                fallback={ledgerAccount.counterparty ?? ''}
+                suggestions={counterpartyNames}
+              />
+            ) : null}
 
             {/* 「再记」轻量保存反馈 */}
             {savedNotice ? (

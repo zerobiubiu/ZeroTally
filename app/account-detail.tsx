@@ -24,11 +24,7 @@ import {
   resolveFloatingActionVisibility,
 } from '../src/features/accounts/detail-scroll-rules';
 import {
-  addMonthsClamped,
-  allocateRepaymentToCycles,
-  billingCycleForStatementDate,
   billingStatementDateForOccurrence,
-  enumerateBillingCycles,
   formatBillingCycleLabel,
 } from '../src/features/accounts/billing-cycle-rules';
 import { nextDueDate } from '../src/features/accounts/due-reminder-rules';
@@ -38,6 +34,7 @@ import {
   depositMaturityDate,
   formatAnnualRatePercent,
   isFixedDeposit,
+  type BalanceFlow,
 } from '../src/features/accounts/interest-rules';
 import {
   describeAccountBalance,
@@ -57,12 +54,12 @@ import {
 } from '../src/features/transactions/pagination-rules';
 import { groupTransactionsByDay } from '../src/features/transactions/rules';
 import {
-  findEarliestExpenseDate,
-  summarizeAccountTransactionsByDateRange,
-} from '../src/features/transactions/repository';
-import {
   listAccountTransactionsPage,
   settleAccountBalance,
+  getAccountBalanceFlows,
+  getCounterpartyBreakdown,
+  getCreditCycles,
+  type CreditCycle,
 } from '../src/features/transactions/service';
 import type { TransactionListItem } from '../src/features/transactions/types';
 import { formatDaySectionTitle, getTodayIsoDate } from '../src/shared/date/date';
@@ -77,6 +74,10 @@ import { useTheme } from '../src/theme/theme-context';
 
 function firstParam(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
+}
+
+function formatCounterpartyBalance(balanceCents: number): string {
+  return `${balanceCents < 0 ? '欠' : '借出'} ${formatCentsToYuan(Math.abs(balanceCents))}`;
 }
 
 export default function AccountDetailScreen(): React.JSX.Element {
@@ -100,21 +101,16 @@ export default function AccountDetailScreen(): React.JSX.Element {
   const [fabVisible, setFabVisible] = useState(true);
   /** 平账弹窗预填目标（利息计入余额通道），null=常规空输入 */
   const [settlePrefillCents, setSettlePrefillCents] = useState<number | null>(null);
+  /** 本次平账是否为利息入账（提交后顺延计息起点） */
+  const [settleAsInterest, setSettleAsInterest] = useState(false);
   /** 信用账期：当前查看期出账日（null=本期未出账）与区间聚合 */
   const [cycleStatementDate, setCycleStatementDate] = useState<string | null>(null);
-  const [cycleData, setCycleData] = useState<{
+  const [cycles, setCycles] = useState<readonly CreditCycle[]>([]);
+  /** 欠款 / 借出：计息所需余额变动流、本账户对方子账、同名对方跨账户合并净额 */
+  const [ledger, setLedger] = useState<{
     accountId: string;
-    statementDate: string;
-    netExpenseCents: number;
-    remainingCents: number;
-    issued: boolean;
-  } | null>(null);
-  /** 同对方（counterparty）全部欠款/借出账户合并净额 */
-  const [counterpartyData, setCounterpartyData] = useState<{
-    accountId: string;
-    counterparty: string;
-    netCents: number;
-    count: number;
+    flows: readonly BalanceFlow[];
+    parties: readonly { counterparty: string; balanceCents: number; mergedCents: number }[];
   } | null>(null);
 
   const scrollViewRef = useRef<ComponentRef<typeof Animated.ScrollView>>(null);
@@ -320,83 +316,65 @@ export default function AccountDetailScreen(): React.JSX.Element {
     ? billingStatementDateForOccurrence(statementDay!, todayIso)
     : null;
   const viewedStatementDate = cycleStatementDate ?? currentCycleStatement;
-  // 派生展示值按账户与账期键控，账户切换后旧数据自然失效，无需在 effect 内同步清空
-  const activeCycleData =
-    cycleData && account && cycleData.accountId === account.id && cycleData.statementDate === viewedStatementDate
-      ? cycleData
-      : null;
-  const activeCounterpartyData =
-    counterpartyData && account && counterpartyData.accountId === account.id && counterpartyData.counterparty === account.counterparty
-      ? counterpartyData
-      : null;
+  const viewedCycle = cycles.find((cycle) => cycle.statementDate === viewedStatementDate) ?? null;
+  const activeLedger = ledger && account && ledger.accountId === account.id ? ledger : null;
 
-  // 信用账期区间聚合 + 还款就近抵扣展示（最早账期优先，纯展示口径）
+  // 信用账期：与还款页共用同一口径
   useEffect(() => {
-    if (!account || account.templateType !== 'credit' || account.statementDay === null || !viewedStatementDate) {
+    if (!account || account.templateType !== 'credit') {
       return;
     }
-    const day = account.statementDay;
-    const accId = account.id;
-    const balanceCents = account.balanceCents;
     let active = true;
-    void (async () => {
-      const cycle = billingCycleForStatementDate(day, viewedStatementDate, todayIso);
-      const [summary, earliest] = await Promise.all([
-        summarizeAccountTransactionsByDateRange(db, accId, cycle.startDate, cycle.endDate),
-        findEarliestExpenseDate(db, accId),
-      ]);
-      if (!active) {
-        return;
+    void getCreditCycles(db, account, todayIso).then((items) => {
+      if (active) {
+        setCycles(items);
       }
-      const cycles = enumerateBillingCycles(day, todayIso, earliest);
-      const nets = await Promise.all(
-        cycles.map((c) => summarizeAccountTransactionsByDateRange(db, accId, c.startDate, c.endDate))
-      );
-      const allocated = allocateRepaymentToCycles(
-        cycles.map((c, i) => ({ statementDate: c.statementDate, netCents: nets[i]!.netExpenseCents })),
-        balanceCents < 0 ? Math.abs(balanceCents) : 0
-      );
-      const mine = allocated.find((c) => c.statementDate === viewedStatementDate);
-      setCycleData({
-        accountId: accId,
-        statementDate: viewedStatementDate,
-        netExpenseCents: summary.netExpenseCents,
-        remainingCents: mine?.remainingCents ?? 0,
-        issued: cycle.issued,
-      });
-    })();
+    });
     return () => {
       active = false;
     };
-  }, [db, account, viewedStatementDate, todayIso, revision]);
+  }, [db, account, todayIso]);
 
-  // 同对方合并净额（debt / lent 且 counterparty 同名，含本账户）
+  // 欠款 / 借出：计息流水、对方子账与同名对方跨账户合并
   useEffect(() => {
-    if (!account?.counterparty || (account.templateType !== 'debt' && account.templateType !== 'lent')) {
+    if (!account || (account.templateType !== 'debt' && account.templateType !== 'lent')) {
       return;
     }
-    const name = account.counterparty;
     let active = true;
     void (async () => {
-      const all = await listAccounts(db, { includeArchived: false });
+      const [flows, all] = await Promise.all([
+        getAccountBalanceFlows(db, account.id),
+        listAccounts(db, { includeArchived: false }),
+      ]);
       const peers = all.filter(
-        (acc) =>
-          acc.counterparty === name &&
-          (acc.templateType === 'debt' || acc.templateType === 'lent')
+        (acc) => acc.templateType === 'debt' || acc.templateType === 'lent'
       );
+      const breakdowns = await Promise.all(
+        peers.map((acc) => getCounterpartyBreakdown(db, acc))
+      );
+      const merged = new Map<string, number>();
+      for (const item of breakdowns.flat()) {
+        merged.set(
+          item.counterparty,
+          (merged.get(item.counterparty) ?? 0) + item.balanceCents
+        );
+      }
+      const own = await getCounterpartyBreakdown(db, account);
       if (active) {
-        setCounterpartyData({
+        setLedger({
           accountId: account.id,
-          counterparty: name,
-          netCents: peers.reduce((sum, acc) => sum + acc.balanceCents, 0),
-          count: peers.length,
+          flows,
+          parties: own.map((item) => ({
+            ...item,
+            mergedCents: merged.get(item.counterparty) ?? item.balanceCents,
+          })),
         });
       }
     })();
     return () => {
       active = false;
     };
-  }, [db, account, revision]);
+  }, [db, account]);
 
   if (!account) {
     return (
@@ -424,9 +402,11 @@ export default function AccountDetailScreen(): React.JSX.Element {
       depositStartDate: account.depositStartDate,
       interestRateBp: account.interestRateBp,
     });
-  const dailyInterestCents = isDebtOrLent
+  const dailyInterestCents = isDebtOrLent && activeLedger
     ? computeDailySimpleInterestCents({
-        principalCents: account.balanceCents,
+        balanceCents: account.balanceCents,
+        kind: account.templateType === 'debt' ? 'debt' : 'lent',
+        flows: activeLedger.flows,
         interestRateBp: account.interestRateBp,
         interestStartDate: account.interestStartDate,
         asOfIso: todayIso,
@@ -454,11 +434,10 @@ export default function AccountDetailScreen(): React.JSX.Element {
     (account.templateType === 'credit' || isDebtOrLent)
       ? nextDueDate(account.repaymentDay, todayIso)
       : null;
-  const cycleSummary = activeCycleData ? { netExpenseCents: activeCycleData.netExpenseCents } : null;
-  const cycleRemainingCents = activeCycleData?.remainingCents ?? null;
-  const cycleIssued = activeCycleData?.issued ?? false;
-  const counterpartyNetCents = activeCounterpartyData?.netCents ?? null;
-  const counterpartyAccountCount = activeCounterpartyData?.count ?? 0;
+  const cycleRemainingCents = viewedCycle?.remainingCents ?? 0;
+  const cycleIssued = viewedCycle?.issued ?? false;
+  const depositMatured = maturityDate !== null && maturityDate <= todayIso;
+  const showParties = activeLedger !== null && activeLedger.parties.some((item) => item.counterparty);
 
   const metaParts = [categoryMeta.label];
   if (!account.includeInTotalAssets && !account.includeInNetWorth) {
@@ -567,8 +546,9 @@ export default function AccountDetailScreen(): React.JSX.Element {
     router.push({ pathname: '/record', params: { accountId: account.id } });
   };
 
-  const handleOpenSettle = (prefillCents: number | null = null) => {
+  const handleOpenSettle = (prefillCents: number | null = null, asInterest = false) => {
     hapticLight();
+    setSettleAsInterest(asInterest);
     setSettlePrefillCents(prefillCents);
     setSettleOpen(true);
   };
@@ -577,8 +557,9 @@ export default function AccountDetailScreen(): React.JSX.Element {
     if (!viewedStatementDate || !currentCycleStatement) {
       return;
     }
-    const next = addMonthsClamped(viewedStatementDate, deltaMonths);
-    if (next > currentCycleStatement) {
+    const index = cycles.findIndex((cycle) => cycle.statementDate === viewedStatementDate);
+    const next = cycles[index + deltaMonths]?.statementDate;
+    if (!next) {
       return;
     }
     hapticLight();
@@ -886,17 +867,54 @@ export default function AccountDetailScreen(): React.JSX.Element {
               </Text>
             ) : null}
 
-            {/* 同对方合并净额（一人多户合并计算，纯展示） */}
-            {counterpartyNetCents !== null && account.counterparty ? (
-              <Text
+            {/* 对方子账：一个账户可对应多人；同名对方在其他账户也有往来时追加合并净额 */}
+            {showParties ? (
+              <View
                 style={{
-                  color: theme.colors.textSecondary,
-                  fontSize: theme.fontSize.xs,
-                  marginTop: theme.spacing.sm,
+                  marginTop: theme.spacing.md,
+                  borderTopColor: theme.colors.border,
+                  borderTopWidth: theme.borderWidth.hairline,
+                  paddingTop: theme.spacing.sm,
                 }}
               >
-                {`${account.counterparty}：${counterpartyNetCents < 0 ? '净欠' : '净借出'} ${formatCentsToYuan(Math.abs(counterpartyNetCents))}（${counterpartyAccountCount} 个账户合并）`}
-              </Text>
+                <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
+                  对方
+                </Text>
+                {activeLedger!.parties.map((item) => (
+                  <View key={item.counterparty} style={styles.infoRow}>
+                    <View style={styles.flex}>
+                      <Text
+                        numberOfLines={1}
+                        style={{ color: theme.colors.text, fontSize: theme.fontSize.sm }}
+                      >
+                        {item.counterparty || '未归属'}
+                      </Text>
+                      {item.counterparty && item.mergedCents !== item.balanceCents ? (
+                        <Text
+                          style={[
+                            styles.tabular,
+                            { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
+                          ]}
+                        >
+                          {`全部账户合计 ${formatCounterpartyBalance(item.mergedCents)}`}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text
+                      style={[
+                        styles.tabular,
+                        {
+                          color: item.balanceCents < 0 ? theme.colors.expense : theme.colors.text,
+                          fontSize: theme.fontSize.sm,
+                          fontWeight: theme.fontWeight.semibold,
+                        },
+                      ]}
+                    >
+                      {formatCounterpartyBalance(item.balanceCents)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
             ) : null}
 
             {/* 欠款 / 借出按日单利头卡：应计利息 + 手动计入余额（平账通道） */}
@@ -931,7 +949,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                       label="利息计入余额"
                       size="sm"
                       variant="secondary"
-                      onPress={() => handleOpenSettle(interestTargetCents)}
+                      onPress={() => handleOpenSettle(interestTargetCents, true)}
                     />
                   ) : null}
                 </View>
@@ -965,20 +983,20 @@ export default function AccountDetailScreen(): React.JSX.Element {
                   >
                     {`到期利息 ${formatCentsToYuan(depositInterestCents)}`}
                   </Text>
-                  {!account.isArchived && depositInterestCents > 0 ? (
+                  {!account.isArchived && depositMatured && depositInterestCents > 0 ? (
                     <Button
                       label="利息计入余额"
                       size="sm"
                       variant="secondary"
-                      onPress={() => handleOpenSettle(interestTargetCents)}
+                      onPress={() => handleOpenSettle(interestTargetCents, true)}
                     />
                   ) : null}
                 </View>
               </View>
             ) : null}
 
-            {/* 信用账期头卡：本期消费净额 / 就近抵扣后剩余待还 + 上一期 / 下一期切换 + 去还这一期 */}
-            {isCreditWithCycle && viewedStatementDate && cycleSummary ? (
+            {/* 信用账期头卡：本期消费净额 / 抵扣后剩余待还 + 上一期 / 下一期切换 + 去还这一期 */}
+            {isCreditWithCycle && viewedStatementDate && viewedCycle ? (
               <View
                 style={{
                   marginTop: theme.spacing.md,
@@ -992,9 +1010,13 @@ export default function AccountDetailScreen(): React.JSX.Element {
                     accessibilityRole="button"
                     accessibilityLabel="上一期"
                     hitSlop={8}
+                    disabled={viewedStatementDate === cycles[0]?.statementDate}
                     onPress={() => handleShiftCycle(-1)}
                     style={({ pressed }) => [
                       styles.cycleNavBtn,
+                      viewedStatementDate === cycles[0]?.statementDate && {
+                        opacity: theme.opacity.disabled,
+                      },
                       pressed && { opacity: theme.opacity.pressed },
                     ]}
                   >
@@ -1009,7 +1031,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                       fontWeight: theme.fontWeight.semibold,
                     }}
                   >
-                    {`${formatBillingCycleLabel({ statementDate: viewedStatementDate, startDate: '', endDate: viewedStatementDate, issued: cycleIssued })} · ${cycleIssued ? '已出账' : '未出账（本期）'}`}
+                    {`${formatBillingCycleLabel(viewedCycle)} · ${cycleIssued ? '已出账' : '未出账（本期）'}`}
                   </Text>
                   <Pressable
                     accessibilityRole="button"
@@ -1039,7 +1061,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                         },
                       ]}
                     >
-                      {formatCentsToYuan(cycleSummary.netExpenseCents)}
+                      {formatCentsToYuan(viewedCycle.netCents)}
                     </Text>
                   </View>
                   <View style={styles.flex}>
@@ -1048,16 +1070,16 @@ export default function AccountDetailScreen(): React.JSX.Element {
                       style={[
                         styles.tabular,
                         {
-                          color: (cycleRemainingCents ?? 0) > 0 ? theme.colors.expense : theme.colors.text,
+                          color: cycleRemainingCents > 0 ? theme.colors.expense : theme.colors.text,
                           fontSize: theme.fontSize.base,
                           fontWeight: theme.fontWeight.semibold,
                         },
                       ]}
                     >
-                      {formatCentsToYuan(cycleRemainingCents ?? 0)}
+                      {formatCentsToYuan(cycleRemainingCents)}
                     </Text>
                   </View>
-                  {isActiveLiability && (cycleRemainingCents ?? 0) > 0 ? (
+                  {isActiveLiability && cycleRemainingCents > 0 ? (
                     <Button
                       label="去还这一期"
                       size="sm"
@@ -1067,7 +1089,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                   ) : null}
                 </View>
                 <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 6 }}>
-                  出账日当天消费计入下一期；还款按最早账期优先就近抵扣，账期仅为展示口径。
+                  出账日当天消费计入下一期
                 </Text>
               </View>
             ) : null}
@@ -1376,6 +1398,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
           await settleAccountBalance(db, account.id, targetBalanceCents, {
             generateRecord,
             categoryId,
+            interestPosting: settleAsInterest,
           });
           notifyChange();
         }}

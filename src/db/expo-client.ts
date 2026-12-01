@@ -49,13 +49,37 @@ function wrapTransactionExecutor(txn: ExpoQueryLike): SqlExecutor {
   return executor;
 }
 
-function wrapDatabaseExecutor(db: SQLiteDatabase): SqlExecutor {
+/** 连接级约束必须逐连接设置：新连接默认不启用外键，等待锁而不是立刻报 database is locked */
+async function configureConnection(conn: SQLiteDatabase): Promise<void> {
+  await conn.execAsync('PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;');
+}
+
+const CONNECTION_PRAGMA_RE = /^\s*PRAGMA\s+foreign_keys\b/i;
+
+/**
+ * 主连接负责常规读写，独立的事务连接负责串行事务。
+ * 不使用 withExclusiveTransactionAsync：它每次新开连接且不继承 foreign_keys，事务内外键约束会失效。
+ */
+export function wrapDatabaseExecutor(db: SQLiteDatabase, txDb: SQLiteDatabase): SqlExecutor {
+  // 写操作统一排队：两条连接不会互相争写锁；事务内只能使用传入的 tx，不可回头调用外层执行器
+  let queue: Promise<unknown> = Promise.resolve();
+  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+    const current = queue.then(task, task);
+    queue = current.catch(() => undefined);
+    return current;
+  };
+  const txExecutor = wrapTransactionExecutor(txDb);
+
   return {
     async exec(sql: string): Promise<void> {
       await db.execAsync(sql);
+      // 迁移重建表会临时开关外键，须同步到事务连接
+      if (CONNECTION_PRAGMA_RE.test(sql)) {
+        await txDb.execAsync(sql);
+      }
     },
     async run(sql: string, params: readonly SqlBindValue[] = []): Promise<SqlRunResult> {
-      const res = await db.runAsync(sql, [...params]);
+      const res = await enqueue(() => db.runAsync(sql, [...params]));
       return {
         changes: res.changes,
         lastInsertRowId: res.lastInsertRowId,
@@ -67,14 +91,32 @@ function wrapDatabaseExecutor(db: SQLiteDatabase): SqlExecutor {
     async getAll<T>(sql: string, params: readonly SqlBindValue[] = []): Promise<T[]> {
       return db.getAllAsync<T>(sql, [...params]);
     },
-    async withTransaction<T>(task: (tx: SqlExecutor) => Promise<T>): Promise<T> {
-      let result!: T;
-      await db.withExclusiveTransactionAsync(async (txn) => {
-        result = await task(wrapTransactionExecutor(txn));
+    withTransaction<T>(task: (tx: SqlExecutor) => Promise<T>): Promise<T> {
+      return enqueue(async () => {
+        await txDb.execAsync('BEGIN IMMEDIATE');
+        try {
+          const result = await task(txExecutor);
+          await txDb.execAsync('COMMIT');
+          return result;
+        } catch (error) {
+          try {
+            await txDb.execAsync('ROLLBACK');
+          } catch {
+            // SQLite 可能已自动回滚，保留原始错误
+          }
+          throw error;
+        }
       });
-      return result;
     },
   };
+}
+
+async function openDatabase(): Promise<SqlExecutor> {
+  const db = await SQLite.openDatabaseAsync(DATABASE_NAME);
+  const txDb = await SQLite.openDatabaseAsync(DATABASE_NAME, { useNewConnection: true });
+  await configureConnection(db);
+  await configureConnection(txDb);
+  return wrapDatabaseExecutor(db, txDb);
 }
 
 let cachedExecutorPromise: Promise<SqlExecutor> | null = null;
@@ -83,10 +125,6 @@ let cachedExecutorPromise: Promise<SqlExecutor> | null = null;
  * 打开或复用 Android/移动端本地 SQLite 数据库连接
  */
 export function getExpoDatabase(): Promise<SqlExecutor> {
-  if (!cachedExecutorPromise) {
-    cachedExecutorPromise = SQLite.openDatabaseAsync(DATABASE_NAME).then((db) =>
-      wrapDatabaseExecutor(db)
-    );
-  }
+  cachedExecutorPromise ??= openDatabase();
   return cachedExecutorPromise;
 }

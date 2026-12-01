@@ -1,6 +1,7 @@
 import type { AccountCategory, AccountKind } from '../features/accounts/types';
 import { PRESET_CATEGORIES } from '../features/categories/presets';
-import { logInfo, logWarn } from '../shared/diagnostics/logger';
+import { LEDGER_REFERENCING_SETTING_KEYS } from '../features/settings/repository';
+import { logInfo, traceWriteOperation, type TraceStep } from '../shared/diagnostics/logger';
 import { LEGACY_V2_BACKFILL_PENDING_KEY } from './schema';
 import type { SqlExecutor } from './types';
 
@@ -52,6 +53,8 @@ export interface DatabaseStats {
 export interface SeedOptions {
   /** 仅在「清空账本重置」时显式传入，强制恢复全部系统预设分类 */
   forcePresetCategories?: boolean;
+  /** 作为更大事件的一步执行时，结果并入外层步骤链而不单独发日志 */
+  mergeInto?: TraceStep;
 }
 
 async function upsertSetting(
@@ -162,7 +165,9 @@ export async function seedDefaultData(
     const afterCatRow = await tx.getFirst<CountRow>('SELECT COUNT(*) AS count FROM categories');
     const afterCategoryCount = afterCatRow?.count ?? existingCategoryCount;
 
-    if (seedAction === 'skipped') {
+    if (options?.mergeInto) {
+      options.mergeInto('恢复默认分类与账户', { seedAction, insertedPresetCount, seededDefaultAccount });
+    } else if (seedAction === 'skipped') {
       logInfo('db', 'seed_categories_skipped', '分类已初始化，启动跳过预设分类灌入', {
         existingCategoryCount,
         previousSeededVersion: seededVersion,
@@ -180,19 +185,35 @@ export async function seedDefaultData(
 }
 
 /**
- * 清空账本：删除全部明细与快捷模板，账户重置为唯一的「钱包（¥0.00）」，分类恢复为系统预设分类。
+ * 清空账本：删除全部明细与快捷模板，账户重置为唯一的「钱包（¥0.00）」，分类恢复为系统预设分类；
+ * 同时清除引用账户 / 分类 / 明细的预算、周期与报销配置，避免指向已删除的数据。
+ * 全程单事务，失败整体回滚。
  */
 export async function resetDatabase(db: SqlExecutor): Promise<void> {
-  logWarn('db', 'database_reset_start', '用户触发清空账本并重置默认数据');
-  await db.withTransaction(async (tx) => {
-    await tx.run('DELETE FROM transactions');
-    await tx.run('DELETE FROM quick_templates');
-    await tx.run('DELETE FROM accounts');
-    await tx.run('DELETE FROM categories');
-    await tx.run('DELETE FROM app_settings WHERE key = ?', [CATEGORIES_SEEDED_SETTING_KEY]);
+  let before: DatabaseStats | null = null;
+  let after: DatabaseStats | null = null;
+  await traceWriteOperation({
+    module: 'db',
+    event: 'database_reset',
+    message: '清空账本并重置默认数据',
+    level: 'warn',
+    context: () => ({ before, after }),
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        before = await getDatabaseStats(tx);
+        await tx.run('DELETE FROM transactions');
+        await tx.run('DELETE FROM quick_templates');
+        await tx.run('DELETE FROM accounts');
+        await tx.run('DELETE FROM categories');
+        step('清空账本数据');
+        for (const key of [CATEGORIES_SEEDED_SETTING_KEY, ...LEDGER_REFERENCING_SETTING_KEYS]) {
+          await tx.run('DELETE FROM app_settings WHERE key = ?', [key]);
+        }
+        step('清除引用账本的配置', { keys: LEDGER_REFERENCING_SETTING_KEYS });
+        await seedDefaultData(tx, { forcePresetCategories: true, mergeInto: step });
+        after = await getDatabaseStats(tx);
+      }),
   });
-  await seedDefaultData(db, { forcePresetCategories: true });
-  logWarn('db', 'database_reset_done', '清空账本与默认分类重置完成');
 }
 
 /**

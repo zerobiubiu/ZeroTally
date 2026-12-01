@@ -1,6 +1,11 @@
 import type { SqlExecutor } from '../../db/types';
-import { traceWriteOperation } from '../../shared/diagnostics/logger';
-import { getMonthDateRange, getTodayIsoDate, getYearDateRange } from '../../shared/date/date';
+import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
+import {
+  getMonthDateRange,
+  getTodayIsoDate,
+  getYearDateRange,
+  shiftIsoDate,
+} from '../../shared/date/date';
 import { createId } from '../../shared/id/id';
 import { formatCentsPlain } from '../../shared/money/money';
 import {
@@ -10,14 +15,22 @@ import {
   findAllAccounts,
   setAccountBalanceExact,
 } from '../accounts/repository';
-import { validateAccountBalanceCents } from '../accounts/rules';
+import {
+  allocateRepaymentToCycles,
+  enumerateBillingCycles,
+  type BillingCycle,
+} from '../accounts/billing-cycle-rules';
+import { depositMaturityDate } from '../accounts/interest-rules';
+import { assertSpendableAccountRemains, validateAccountBalanceCents } from '../accounts/rules';
+import { accountLogSnapshot } from '../accounts/service';
 import type { Account } from '../accounts/types';
 import { findCategories, findCategoryById } from '../categories/repository';
 import {
-  deleteRefundsByOriginalId,
   deleteTransactionRow,
   findAllTransactions,
   findCategoryAccountMemory,
+  findEarliestExpenseDate,
+  findRawTransactionsByAccountId,
   findRefundDetailsByOriginalId,
   findRefundRowsByOriginalId,
   findRepaymentFeeRows,
@@ -29,24 +42,29 @@ import {
   findTransactionsPageByDateRange,
   insertTransactionRow,
   searchTransactionsPage,
+  summarizeAccountTransactionsByDateRange,
+  sumRepaymentsByCycle,
   summarizeTransactionsByDateRange,
   sumRefundsByOriginalId,
   updateRefundsCategoryByOriginalId,
   updateTransactionRow,
 } from './repository';
 import {
-  buildRepaymentFeeNote,
   checkAccountTransactionRestriction,
+  collectCascadeRemovals,
+  splitBalanceByCounterparty,
+  type CounterpartyBalance,
   computeBalanceDeltas,
   computeMonthlySummary,
   groupTransactionsByDay,
   invertBalanceDeltas,
-  isRepaymentFeeNote,
   mergeBalanceDeltas,
   normalizeRefundInput,
   normalizeRepaymentInput,
   normalizeTransactionInput,
   normalizeUpdateRepaymentInput,
+  REPAYMENT_FEE_NOTE,
+  sortForDeletion,
 } from './rules';
 import type {
   AccountTransactionsPage,
@@ -84,12 +102,16 @@ async function verifyTransactionReferences(
   if (!sourceAccount.isSelectable && !keepingOldSource) {
     throw new Error(`账户「${sourceAccount.name}」已设为不可选，无法用于新账目`);
   }
-  const sourceRestriction = checkAccountTransactionRestriction({
-    templateType: sourceAccount.templateType,
-    accountName: sourceAccount.name,
-    txType: input.type,
-    role: 'account',
-  });
+  // 升级前已存在的限制外账目（如投资账户支出）允许原账户原类型继续编辑
+  const sourceRestriction =
+    keepingOldSource && existing.type === input.type
+      ? null
+      : checkAccountTransactionRestriction({
+          templateType: sourceAccount.templateType,
+          accountName: sourceAccount.name,
+          txType: input.type,
+          role: 'account',
+        });
   if (sourceRestriction) {
     throw new Error(sourceRestriction);
   }
@@ -131,7 +153,7 @@ async function verifyTransactionReferences(
   }
 }
 
-/** 诊断快照：账目写操作前后状态（单事件聚合日志的 before / after，金额与标识可记，备注不入日志） */
+/** 诊断快照：账目写操作前后状态（含备注，保证只改备注也能追溯；文本由诊断引擎遮罩敏感内容） */
 function transactionLogSnapshot(record: Transaction): Record<string, unknown> {
   return {
     id: record.id,
@@ -141,14 +163,17 @@ function transactionLogSnapshot(record: Transaction): Record<string, unknown> {
     accountId: record.accountId,
     toAccountId: record.toAccountId,
     refundOfId: record.refundOfId,
+    feeOfId: record.feeOfId,
+    cycleStatementDate: record.cycleStatementDate,
+    counterparty: record.counterparty,
     occurredOn: record.occurredOn,
+    note: record.note,
   };
 }
 
 /**
  * 事务内读取受影响账户余额快照（按增量顺序，供 before / after 成对入日志）。
  * 返回扁平原始值数组 [accountId, balanceCents, accountId, balanceCents, ...]：
- * 诊断脱敏深度上限为 3，嵌套对象数组会被截断，扁平数组保证余额完整可读。
  */
 async function readBalanceSnapshots(
   tx: SqlExecutor,
@@ -160,6 +185,78 @@ async function readBalanceSnapshots(
     snapshots.push(delta.accountId, account?.balanceCents ?? null);
   }
   return snapshots;
+}
+
+/** 手续费是一笔真实支出，付款账户须允许支出（投资理财账户不可） */
+function assertFeeSourceAllowed(source: Account): void {
+  const restriction = checkAccountTransactionRestriction({
+    templateType: source.templateType,
+    accountName: source.name,
+    txType: 'expense',
+    role: 'account',
+  });
+  if (restriction) {
+    throw new Error(`手续费无法从该账户支出：${restriction}`);
+  }
+}
+
+async function buildFeeRecord(
+  tx: SqlExecutor,
+  repayment: Transaction,
+  sourceAccountId: string,
+  feeCents: number,
+  now: string
+): Promise<Transaction> {
+  const categoryId = await resolveFeeCategoryId(tx);
+  if (!categoryId) {
+    throw new Error('缺少可用的支出分类，无法记录手续费');
+  }
+  return {
+    id: createId('tx'),
+    type: 'expense',
+    amountCents: feeCents,
+    categoryId,
+    accountId: sourceAccountId,
+    toAccountId: null,
+    refundOfId: null,
+    feeOfId: repayment.id,
+    cycleStatementDate: null,
+    counterparty: '',
+    occurredOn: repayment.occurredOn,
+    note: REPAYMENT_FEE_NOTE,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+/** 利息入账后顺延计息起点：欠款 / 借出到次日，固定存款到到期日（同条件续存） */
+async function advanceInterestStart(
+  tx: SqlExecutor,
+  account: Account,
+  now: string
+): Promise<{ before: string | null; after: string }> {
+  if (account.templateType === 'debt' || account.templateType === 'lent') {
+    const after = shiftIsoDate(getTodayIsoDate(), 1);
+    await tx.run('UPDATE accounts SET interest_start_date = ?, updated_at = ? WHERE id = ?', [
+      after,
+      now,
+      account.id,
+    ]);
+    return { before: account.interestStartDate, after };
+  }
+  if (account.depositStartDate && account.depositTermMonths) {
+    const after = depositMaturityDate(account.depositStartDate, account.depositTermMonths);
+    if (after > getTodayIsoDate()) {
+      throw new Error('存款尚未到期，不能入账到期利息');
+    }
+    await tx.run('UPDATE accounts SET deposit_start_date = ?, updated_at = ? WHERE id = ?', [
+      after,
+      now,
+      account.id,
+    ]);
+    return { before: account.depositStartDate, after };
+  }
+  throw new Error('该账户不支持利息入账');
 }
 
 /** 手续费流水归属分类：优先「其他支出」，缺省回落任意可用支出一级分类（与平账记录同口径） */
@@ -177,9 +274,9 @@ async function resolveFeeCategoryId(tx: SqlExecutor): Promise<string | null> {
  */
 export async function createTransaction(
   db: SqlExecutor,
-  rawInput: CreateTransactionInput
+  rawInput: CreateTransactionInput,
+  options?: { mergeInto?: TraceStep }
 ): Promise<Transaction> {
-  const input = normalizeTransactionInput(rawInput);
   const now = new Date().toISOString();
   let created: Transaction | null = null;
   let beforeBalances: (string | number | null)[] = [];
@@ -189,12 +286,15 @@ export async function createTransaction(
     module: 'transactions',
     event: 'transaction_created',
     message: '新增账目',
+    mergeInto: options?.mergeInto,
     context: () => ({
+      input: rawInput,
       ...(created ? { after: transactionLogSnapshot(created) } : {}),
       accountBalances: { before: beforeBalances, after: afterBalances },
     }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
+        const input = normalizeTransactionInput(rawInput);
         await verifyTransactionReferences(tx, input);
         step('校验引用', { accountId: input.accountId, toAccountId: input.toAccountId });
 
@@ -206,6 +306,9 @@ export async function createTransaction(
           accountId: input.accountId,
           toAccountId: input.toAccountId,
           refundOfId: null,
+          feeOfId: null,
+          cycleStatementDate: null,
+          counterparty: input.counterparty ?? '',
           occurredOn: input.occurredOn,
           note: input.note ?? '',
           createdAt: now,
@@ -237,7 +340,6 @@ export async function updateTransaction(
   id: string,
   rawInput: UpdateTransactionInput
 ): Promise<Transaction> {
-  const input = normalizeTransactionInput(rawInput);
   const now = new Date().toISOString();
   let before: Transaction | null = null;
   let after: Transaction | null = null;
@@ -249,12 +351,14 @@ export async function updateTransaction(
     event: 'transaction_updated',
     message: '编辑账目',
     context: () => ({
+      input: { id, ...rawInput },
       ...(before ? { before: transactionLogSnapshot(before) } : {}),
       ...(after ? { after: transactionLogSnapshot(after) } : {}),
       accountBalances: { before: beforeBalances, after: afterBalances },
     }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
+        const input = normalizeTransactionInput(rawInput);
         const existing = await findTransactionById(tx, id);
         if (!existing) {
           throw new Error('账目不存在或已被删除');
@@ -266,6 +370,10 @@ export async function updateTransaction(
         }
         if (existing.type === 'repayment') {
           throw new Error('还款记录请使用还款编辑入口修改');
+        }
+
+        if (existing.feeOfId && input.type !== 'expense') {
+          throw new Error('还款手续费不能更改类型，请在还款记录中修改');
         }
 
         if (existing.type === 'expense') {
@@ -286,6 +394,7 @@ export async function updateTransaction(
           accountId: input.accountId,
           toAccountId: input.toAccountId,
           refundOfId: null,
+          counterparty: input.counterparty ?? '',
           occurredOn: input.occurredOn,
           note: input.note ?? '',
           updatedAt: now,
@@ -321,9 +430,9 @@ export async function updateTransaction(
  */
 export async function createRefundTransaction(
   db: SqlExecutor,
-  rawInput: CreateRefundInput
+  rawInput: CreateRefundInput,
+  options?: { mergeInto?: TraceStep }
 ): Promise<Transaction> {
-  const normalized = normalizeRefundInput(rawInput);
   const now = new Date().toISOString();
   let originalSnapshot: Record<string, unknown> | null = null;
   let refundedBeforeCents = 0;
@@ -335,7 +444,9 @@ export async function createRefundTransaction(
     module: 'transactions',
     event: 'refund_created',
     message: '新增退款',
+    mergeInto: options?.mergeInto,
     context: () => ({
+      input: rawInput,
       original: originalSnapshot,
       refundedCents: {
         before: refundedBeforeCents,
@@ -346,6 +457,7 @@ export async function createRefundTransaction(
     }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
+        const normalized = normalizeRefundInput(rawInput);
         const original = await findTransactionById(tx, rawInput.originalTransactionId);
         if (!original) {
           throw new Error('原支出记录不存在或已被删除');
@@ -386,6 +498,9 @@ export async function createRefundTransaction(
           accountId: normalized.accountId,
           toAccountId: null,
           refundOfId: original.id,
+          feeOfId: null,
+          cycleStatementDate: null,
+          counterparty: '',
           occurredOn: normalized.occurredOn,
           note: normalized.note ?? '',
           createdAt: now,
@@ -416,7 +531,6 @@ export async function updateRefundTransaction(
   refundId: string,
   rawInput: UpdateRefundInput
 ): Promise<Transaction> {
-  const normalized = normalizeRefundInput(rawInput);
   const now = new Date().toISOString();
   let before: Transaction | null = null;
   let after: Transaction | null = null;
@@ -428,12 +542,14 @@ export async function updateRefundTransaction(
     event: 'refund_updated',
     message: '编辑退款',
     context: () => ({
+      input: { refundId, ...rawInput },
       ...(before ? { before: transactionLogSnapshot(before) } : {}),
       ...(after ? { after: transactionLogSnapshot(after) } : {}),
       accountBalances: { before: beforeBalances, after: afterBalances },
     }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
+        const normalized = normalizeRefundInput(rawInput);
         const existing = await findTransactionById(tx, refundId);
         if (!existing) {
           throw new Error('退款记录不存在或已被删除');
@@ -508,9 +624,9 @@ export async function createRepaymentTransaction(
   db: SqlExecutor,
   rawInput: CreateRepaymentInput
 ): Promise<Transaction> {
-  const input = normalizeRepaymentInput(rawInput);
   const now = new Date().toISOString();
   let created: Transaction | null = null;
+  let createdFee: Transaction | null = null;
   let beforeBalances: (string | number | null)[] = [];
   let afterBalances: (string | number | null)[] = [];
 
@@ -519,11 +635,14 @@ export async function createRepaymentTransaction(
     event: 'repayment_created',
     message: '新增还款',
     context: () => ({
+      input: rawInput,
       ...(created ? { after: transactionLogSnapshot(created) } : {}),
+      fee: createdFee ? transactionLogSnapshot(createdFee) : null,
       accountBalances: { before: beforeBalances, after: afterBalances },
     }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
+        const input = normalizeRepaymentInput(rawInput);
         const liabilityAccount = await findAccountById(tx, input.liabilityAccountId);
         if (!liabilityAccount) {
           throw new Error('所选负债账户不存在');
@@ -571,6 +690,9 @@ export async function createRepaymentTransaction(
           if (sourceRestriction) {
             throw new Error(sourceRestriction);
           }
+          if ((input.feeCents ?? 0) > 0) {
+            assertFeeSourceAllowed(sourceAccount);
+          }
           step('校验付款账户', {
             accountId: input.sourceAccountId,
             balanceCents: sourceAccount.balanceCents,
@@ -585,6 +707,9 @@ export async function createRepaymentTransaction(
           accountId: input.liabilityAccountId,
           toAccountId: input.sourceAccountId,
           refundOfId: null,
+          feeOfId: null,
+          cycleStatementDate: input.cycleStatementDate ?? null,
+          counterparty: '',
           occurredOn: input.occurredOn,
           note: input.note ?? '',
           createdAt: now,
@@ -598,20 +723,9 @@ export async function createRepaymentTransaction(
         const deltas = computeBalanceDeltas(record);
         const feeCents = input.feeCents ?? 0;
         if (feeCents > 0 && input.sourceAccountId) {
-          const feeRecord: Transaction = {
-            id: createId('tx'),
-            type: 'expense',
-            amountCents: feeCents,
-            categoryId: await resolveFeeCategoryId(tx),
-            accountId: input.sourceAccountId,
-            toAccountId: null,
-            refundOfId: null,
-            occurredOn: input.occurredOn,
-            note: buildRepaymentFeeNote(feeCents, record.id),
-            createdAt: now,
-            updatedAt: now,
-          };
+          const feeRecord = await buildFeeRecord(tx, record, input.sourceAccountId, feeCents, now);
           await insertTransactionRow(tx, feeRecord);
+          createdFee = feeRecord;
           deltas.push(...computeBalanceDeltas(feeRecord));
           step('写入手续费流水', {
             transactionId: feeRecord.id,
@@ -619,12 +733,13 @@ export async function createRepaymentTransaction(
             accountId: input.sourceAccountId,
           });
         }
-        beforeBalances = await readBalanceSnapshots(tx, deltas);
-        for (const delta of deltas) {
+        const netDeltas = mergeBalanceDeltas(deltas);
+        beforeBalances = await readBalanceSnapshots(tx, netDeltas);
+        for (const delta of netDeltas) {
           await applyAccountBalanceDelta(tx, delta.accountId, delta.deltaCents, now);
         }
-        afterBalances = await readBalanceSnapshots(tx, deltas);
-        step('应用余额增量', { deltas });
+        afterBalances = await readBalanceSnapshots(tx, netDeltas);
+        step('应用余额增量', { deltas: netDeltas });
         return record;
       }),
   });
@@ -642,6 +757,9 @@ export async function updateRepaymentTransaction(
   const now = new Date().toISOString();
   let before: Transaction | null = null;
   let after: Transaction | null = null;
+  let feesBefore: Transaction[] = [];
+  let feeAfter: Transaction | null = null;
+  let removedFeeRefunds: Transaction[] = [];
   let beforeBalances: (string | number | null)[] = [];
   let afterBalances: (string | number | null)[] = [];
 
@@ -650,8 +768,14 @@ export async function updateRepaymentTransaction(
     event: 'repayment_updated',
     message: '编辑还款',
     context: () => ({
+      input: { repaymentId, ...rawInput },
       ...(before ? { before: transactionLogSnapshot(before) } : {}),
       ...(after ? { after: transactionLogSnapshot(after) } : {}),
+      fee: {
+        before: feesBefore.map(transactionLogSnapshot),
+        after: feeAfter ? transactionLogSnapshot(feeAfter) : null,
+        removedRefunds: removedFeeRefunds.map(transactionLogSnapshot),
+      },
       accountBalances: { before: beforeBalances, after: afterBalances },
     }),
     run: async (step) =>
@@ -694,6 +818,9 @@ export async function updateRepaymentTransaction(
               throw new Error(sourceRestriction);
             }
           }
+          if ((input.feeCents ?? 0) > 0 && !keepingOldSource) {
+            assertFeeSourceAllowed(sourceAccount);
+          }
           step('校验付款账户', { accountId: input.sourceAccountId });
         }
 
@@ -701,6 +828,10 @@ export async function updateRepaymentTransaction(
           ...existing,
           amountCents: input.amountCents,
           toAccountId: input.sourceAccountId,
+          cycleStatementDate:
+            rawInput.cycleStatementDate === undefined
+              ? existing.cycleStatementDate
+              : (input.cycleStatementDate ?? null),
           occurredOn: input.occurredOn,
           note: input.note ?? '',
           updatedAt: now,
@@ -714,42 +845,39 @@ export async function updateRepaymentTransaction(
         const newDeltas = computeBalanceDeltas(updated);
         const rawDeltas: BalanceDelta[] = [...invertBalanceDeltas(oldDeltas), ...newDeltas];
 
-        // 手续费同步：先冲抵旧付款账户上的关联手续费流水，再按新金额/新账户重建
-        if (existing.toAccountId) {
-          const oldFeeRows = await findRepaymentFeeRows(tx, repaymentId, existing.toAccountId);
-          for (const feeRow of oldFeeRows) {
-            await deleteTransactionRow(tx, feeRow.id);
-            rawDeltas.push(...invertBalanceDeltas(computeBalanceDeltas(feeRow)));
-          }
-          if (oldFeeRows.length > 0) {
-            step('冲抵旧手续费流水', {
-              count: oldFeeRows.length,
-              ids: oldFeeRows.map((row) => row.id),
-            });
-          }
-        }
+        // 手续费同步：原地更新首条以保留其关联退款，多余或归零的连同退款一并清除
+        feesBefore = await findRepaymentFeeRows(tx, repaymentId);
         const feeCents = input.feeCents ?? 0;
+        const keptFee = feeCents > 0 && input.sourceAccountId ? feesBefore[0] : undefined;
+        for (const feeRow of feesBefore) {
+          if (feeRow === keptFee) {
+            continue;
+          }
+          const refunds = await findRefundRowsByOriginalId(tx, feeRow.id);
+          removedFeeRefunds.push(...refunds);
+          for (const row of [...refunds, feeRow]) {
+            await deleteTransactionRow(tx, row.id);
+            rawDeltas.push(...invertBalanceDeltas(computeBalanceDeltas(row)));
+          }
+          step('清除手续费流水', { transactionId: feeRow.id, refundCount: refunds.length });
+        }
         if (feeCents > 0 && input.sourceAccountId) {
-          const feeRecord: Transaction = {
-            id: createId('tx'),
-            type: 'expense',
-            amountCents: feeCents,
-            categoryId: await resolveFeeCategoryId(tx),
-            accountId: input.sourceAccountId,
-            toAccountId: null,
-            refundOfId: null,
-            occurredOn: input.occurredOn,
-            note: buildRepaymentFeeNote(feeCents, repaymentId),
-            createdAt: now,
-            updatedAt: now,
-          };
-          await insertTransactionRow(tx, feeRecord);
-          rawDeltas.push(...computeBalanceDeltas(feeRecord));
-          step('重建手续费流水', {
-            transactionId: feeRecord.id,
-            amountCents: feeCents,
-            accountId: input.sourceAccountId,
-          });
+          if (keptFee) {
+            feeAfter = {
+              ...keptFee,
+              amountCents: feeCents,
+              accountId: input.sourceAccountId,
+              occurredOn: input.occurredOn,
+              updatedAt: now,
+            };
+            await updateTransactionRow(tx, feeAfter);
+            rawDeltas.push(...invertBalanceDeltas(computeBalanceDeltas(keptFee)));
+          } else {
+            feeAfter = await buildFeeRecord(tx, updated, input.sourceAccountId, feeCents, now);
+            await insertTransactionRow(tx, feeAfter);
+          }
+          rawDeltas.push(...computeBalanceDeltas(feeAfter));
+          step('写入手续费流水', { transactionId: feeAfter.id, amountCents: feeCents });
         }
 
         const netDeltas = mergeBalanceDeltas(rawDeltas);
@@ -771,8 +899,7 @@ export async function updateRepaymentTransaction(
 export async function deleteTransaction(db: SqlExecutor, id: string): Promise<void> {
   const now = new Date().toISOString();
   let before: Transaction | null = null;
-  let cascadedRefunds: Transaction[] = [];
-  let cascadedFees: Transaction[] = [];
+  let cascaded: Transaction[] = [];
   let beforeBalances: (string | number | null)[] = [];
   let afterBalances: (string | number | null)[] = [];
 
@@ -782,11 +909,9 @@ export async function deleteTransaction(db: SqlExecutor, id: string): Promise<vo
     message: '删除账目',
     level: 'warn',
     context: () => ({
+      input: { id },
       ...(before ? { before: transactionLogSnapshot(before) } : {}),
-      cascadedRefundCount: cascadedRefunds.length,
-      cascadedRefundIds: cascadedRefunds.map((refund) => refund.id),
-      cascadedFeeCount: cascadedFees.length,
-      cascadedFeeIds: cascadedFees.map((feeRow) => feeRow.id),
+      cascaded: cascaded.map(transactionLogSnapshot),
       accountBalances: { before: beforeBalances, after: afterBalances },
     }),
     run: async (step) =>
@@ -796,41 +921,26 @@ export async function deleteTransaction(db: SqlExecutor, id: string): Promise<vo
           throw new Error('账目不存在或已被删除');
         }
         before = existing;
-        step('读取账目快照', { transactionId: id, type: existing.type, amountCents: existing.amountCents });
+        step('读取账目快照', { transactionId: id });
 
-        const linkedRefunds =
-          existing.type === 'expense' ? await findRefundRowsByOriginalId(tx, id) : [];
-        cascadedRefunds = linkedRefunds;
+        // 支出连带退款；还款连带手续费及手续费的退款
+        const fees = existing.type === 'repayment' ? await findRepaymentFeeRows(tx, id) : [];
+        const refunds: Transaction[] = [];
+        for (const parent of [existing, ...fees]) {
+          if (parent.type === 'expense') {
+            refunds.push(...(await findRefundRowsByOriginalId(tx, parent.id)));
+          }
+        }
+        cascaded = [...refunds, ...fees];
+        const removed = sortForDeletion([existing, ...cascaded]);
+        for (const row of removed) {
+          await deleteTransactionRow(tx, row.id);
+        }
+        step('删除流水行', { ids: removed.map((row) => row.id) });
 
-        // 还款记录连带清除其关联手续费流水（备注前缀 + 还款 ID 精确匹配）
-        const linkedFees =
-          existing.type === 'repayment' && existing.toAccountId
-            ? await findRepaymentFeeRows(tx, id, existing.toAccountId)
-            : [];
-        cascadedFees = linkedFees;
-        for (const feeRow of linkedFees) {
-          await deleteTransactionRow(tx, feeRow.id);
-        }
-        if (linkedFees.length > 0) {
-          step('连带删除手续费流水', { count: linkedFees.length });
-        }
-
-        if (linkedRefunds.length > 0) {
-          await deleteRefundsByOriginalId(tx, id);
-          step('连带删除关联退款', { count: linkedRefunds.length });
-        }
-        await deleteTransactionRow(tx, id);
-        step('删除流水行', { transactionId: id });
-
-        const rawDeltas: BalanceDelta[] = [...invertBalanceDeltas(computeBalanceDeltas(existing))];
-        for (const refund of linkedRefunds) {
-          rawDeltas.push(...invertBalanceDeltas(computeBalanceDeltas(refund)));
-        }
-        for (const feeRow of linkedFees) {
-          rawDeltas.push(...invertBalanceDeltas(computeBalanceDeltas(feeRow)));
-        }
-        const netDeltas = mergeBalanceDeltas(rawDeltas);
-
+        const netDeltas = mergeBalanceDeltas(
+          removed.flatMap((row) => invertBalanceDeltas(computeBalanceDeltas(row)))
+        );
         beforeBalances = await readBalanceSnapshots(tx, netDeltas);
         for (const delta of netDeltas) {
           await applyAccountBalanceDelta(tx, delta.accountId, delta.deltaCents, now);
@@ -846,6 +956,8 @@ export interface SettleAccountBalanceOptions {
   generateRecord?: boolean;
   /** 生成记录时的归属分类；缺省自动落到「其他收入 / 其他支出」 */
   categoryId?: string;
+  /** 本次平账为利息入账：同事务顺延计息起点，避免同一段利息重复入账 */
+  interestPosting?: boolean;
 }
 
 /**
@@ -858,26 +970,29 @@ export async function settleAccountBalance(
   targetBalanceCents: number,
   options?: SettleAccountBalanceOptions
 ): Promise<{ account: Account; deltaCents: number; record: Transaction | null }> {
-  const validated = validateAccountBalanceCents(targetBalanceCents);
   let beforeBalanceCents: number | null = null;
   let afterBalanceCents: number | null = null;
   let deltaCents = 0;
   let generatedRecord: Transaction | null = null;
+  let interestStart: { before: string | null; after: string } | null = null;
 
   return traceWriteOperation({
     module: 'transactions',
     event: 'balance_settled',
     message: '平账账户余额',
     context: () => ({
+      input: { accountId: id, targetBalanceCents, ...options },
       before: { accountId: id, balanceCents: beforeBalanceCents },
       after: { accountId: id, balanceCents: afterBalanceCents },
       deltaCents,
+      interestStart,
       generatedRecord: generatedRecord
         ? { id: generatedRecord.id, type: generatedRecord.type, amountCents: generatedRecord.amountCents }
         : null,
     }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
+        const validated = validateAccountBalanceCents(targetBalanceCents);
         const existing = await findAccountById(tx, id);
         if (!existing) {
           throw new Error('账户不存在');
@@ -919,6 +1034,9 @@ export async function settleAccountBalance(
             accountId: id,
             toAccountId: null,
             refundOfId: null,
+            feeOfId: null,
+            cycleStatementDate: null,
+            counterparty: '',
             occurredOn: getTodayIsoDate(),
             note: `平账(${formatCentsPlain(existing.balanceCents)} ~ ${formatCentsPlain(validated)})`,
             createdAt: now,
@@ -936,6 +1054,10 @@ export async function settleAccountBalance(
 
         await setAccountBalanceExact(tx, id, validated, now);
         step('写入目标余额', { targetBalanceCents: validated });
+        if (options?.interestPosting) {
+          interestStart = await advanceInterestStart(tx, existing, now);
+          step('顺延计息起点', interestStart);
+        }
         const updated = await findAccountById(tx, id);
         if (!updated) {
           throw new Error('平账后读取账户失败');
@@ -957,6 +1079,7 @@ export async function deleteAccountWithTransactions(
 ): Promise<{ removedTransactionCount: number }> {
   let beforeAccount: Account | null = null;
   let removed: Transaction[] = [];
+  let removedTemplates: Record<string, unknown>[] = [];
   let counterpartDeltas: BalanceDelta[] = [];
 
   return traceWriteOperation({
@@ -965,19 +1088,11 @@ export async function deleteAccountWithTransactions(
     message: '删除账户及关联账目',
     level: 'warn',
     context: () => ({
-      ...(beforeAccount
-        ? {
-            before: {
-              id: beforeAccount.id,
-              name: beforeAccount.name,
-              category: beforeAccount.category,
-              balanceCents: beforeAccount.balanceCents,
-              isArchived: beforeAccount.isArchived,
-            },
-          }
-        : {}),
+      input: { accountId: id },
+      ...(beforeAccount ? { before: accountLogSnapshot(beforeAccount) } : {}),
       removedTransactionCount: removed.length,
-      removedIds: removed.map((item) => item.id),
+      removedTransactions: removed.map(transactionLogSnapshot),
+      removedTemplates,
       counterpartDeltas,
     }),
     run: async (step) =>
@@ -992,46 +1107,16 @@ export async function deleteAccountWithTransactions(
         if (!existing.isArchived && activeAccounts.length <= 1) {
           throw new Error('至少需要保留一个可用账户');
         }
-        // 删除最后一个可选账户同样会让记一笔无账户可用
-        if (!existing.isArchived && existing.isSelectable) {
-          const remainingSelectable = activeAccounts.filter(
-            (acc) => acc.id !== id && acc.isSelectable
-          );
-          if (remainingSelectable.length === 0) {
-            throw new Error('至少需要保留一个可选账户');
-          }
-        }
+        assertSpendableAccountRemains(existing, activeAccounts);
         step('校验保留账户保护', { activeCount: activeAccounts.length });
 
         const now = new Date().toISOString();
         const all = await findAllTransactions(tx);
-        const related = all.filter((item) => item.accountId === id || item.toAccountId === id);
-        const removedIds = new Set(related.map((item) => item.id));
-
-        // 原支出被连带删除后，其退款若入账到其他账户则成为悬空记录，一并清除并回滚
-        const orphanRefunds = all.filter(
-          (item) =>
-            item.type === 'refund' &&
-            item.refundOfId !== null &&
-            removedIds.has(item.refundOfId) &&
-            !removedIds.has(item.id)
+        removed = collectCascadeRemovals(
+          all,
+          (item) => item.accountId === id || item.toAccountId === id
         );
-        // 被删还款若付款账户在本账户之外，其手续费流水挂在外部账户上，一并清除并回滚
-        const orphanFees = all.filter(
-          (item) =>
-            item.type === 'expense' &&
-            item.accountId !== id &&
-            !removedIds.has(item.id) &&
-            related.some(
-              (rel) => rel.type === 'repayment' && isRepaymentFeeNote(item.note, rel.id)
-            )
-        );
-        removed = [...related, ...orphanRefunds, ...orphanFees];
-        step('汇总连带清除范围', {
-          relatedCount: related.length,
-          orphanRefundCount: orphanRefunds.length,
-          orphanFeeCount: orphanFees.length,
-        });
+        step('汇总连带清除范围', { count: removed.length });
         const rawDeltas: BalanceDelta[] = [];
         for (const item of removed) {
           for (const delta of invertBalanceDeltas(computeBalanceDeltas(item))) {
@@ -1040,11 +1125,7 @@ export async function deleteAccountWithTransactions(
             }
           }
         }
-        // 先删退款再删原支出，满足 refund_of_id 自引用外键
-        for (const item of removed.filter((t) => t.type === 'refund')) {
-          await deleteTransactionRow(tx, item.id);
-        }
-        for (const item of removed.filter((t) => t.type !== 'refund')) {
+        for (const item of sortForDeletion(removed)) {
           await deleteTransactionRow(tx, item.id);
         }
         step('删除关联流水行', { count: removed.length });
@@ -1054,6 +1135,10 @@ export async function deleteAccountWithTransactions(
         }
         step('回滚对手方余额', { deltas: counterpartDeltas });
 
+        removedTemplates = await tx.getAll<Record<string, unknown>>(
+          'SELECT * FROM quick_templates WHERE account_id = ?',
+          [id]
+        );
         await tx.run('DELETE FROM quick_templates WHERE account_id = ?', [id]);
         await deleteAccountRow(tx, id);
         step('删除快捷模板与账户行', { accountId: id });
@@ -1062,26 +1147,11 @@ export async function deleteAccountWithTransactions(
   });
 }
 
-/** 统计账户关联流水笔数（含转账对手方、跨账户悬空退款与外部账户上的关联手续费），与删除实际清除笔数严格一致 */
+/** 统计删除账户时实际会清除的流水笔数（含连带退款与手续费），与删除口径严格一致 */
 export async function countAccountTransactions(db: SqlExecutor, id: string): Promise<number> {
   const all = await findAllTransactions(db);
-  const related = all.filter((item) => item.accountId === id || item.toAccountId === id);
-  const removedIds = new Set(related.map((item) => item.id));
-  const orphanRefunds = all.filter(
-    (item) =>
-      item.type === 'refund' &&
-      item.refundOfId !== null &&
-      removedIds.has(item.refundOfId) &&
-      !removedIds.has(item.id)
-  );
-  const orphanFees = all.filter(
-    (item) =>
-      item.type === 'expense' &&
-      item.accountId !== id &&
-      !removedIds.has(item.id) &&
-      related.some((rel) => rel.type === 'repayment' && isRepaymentFeeNote(item.note, rel.id))
-  );
-  return related.length + orphanRefunds.length + orphanFees.length;
+  return collectCascadeRemovals(all, (item) => item.accountId === id || item.toAccountId === id)
+    .length;
 }
 
 export async function getTransactionById(
@@ -1150,6 +1220,75 @@ export async function listAccountTransactions(
   limit = 100
 ): Promise<TransactionListItem[]> {
   return findTransactionsByAccountId(db, accountId, limit);
+}
+
+/** 信用账户单个账期的消费净额与剩余待还 */
+export interface CreditCycle extends BillingCycle {
+  /** 期内消费净额（分，支出 − 退款，可为负） */
+  netCents: number;
+  /** 抵扣还款后剩余待还（分，>= 0） */
+  remainingCents: number;
+}
+
+/**
+ * 信用账户全部账期（最早消费期 → 当前未出账期）及剩余待还，详情页与还款页共用同一口径。
+ * 未设出账日返回空数组。
+ */
+export async function getCreditCycles(
+  db: SqlExecutor,
+  account: Account,
+  todayIso: string = getTodayIsoDate()
+): Promise<CreditCycle[]> {
+  if (account.templateType !== 'credit' || account.statementDay === null) {
+    return [];
+  }
+  const [earliest, repaidByCycle] = await Promise.all([
+    findEarliestExpenseDate(db, account.id),
+    sumRepaymentsByCycle(db, account.id),
+  ]);
+  const cycles = enumerateBillingCycles(account.statementDay, todayIso, earliest);
+  const nets = await Promise.all(
+    cycles.map((cycle) =>
+      summarizeAccountTransactionsByDateRange(db, account.id, cycle.startDate, cycle.endDate)
+    )
+  );
+  const allocated = allocateRepaymentToCycles(
+    cycles.map((cycle, i) => ({
+      statementDate: cycle.statementDate,
+      netCents: nets[i]!.netExpenseCents,
+    })),
+    Math.max(0, -account.balanceCents),
+    repaidByCycle
+  );
+  return cycles.map((cycle, i) => ({
+    ...cycle,
+    netCents: allocated[i]!.netCents,
+    remainingCents: allocated[i]!.remainingCents,
+  }));
+}
+
+/** 读取账户余额变动流（计息分段用） */
+export async function getAccountBalanceFlows(
+  db: SqlExecutor,
+  accountId: string
+): Promise<{ occurredOn: string; deltaCents: number }[]> {
+  const rows = await findRawTransactionsByAccountId(db, accountId);
+  return rows.flatMap((row) =>
+    computeBalanceDeltas(row)
+      .filter((delta) => delta.accountId === accountId)
+      .map((delta) => ({ occurredOn: row.occurredOn, deltaCents: delta.deltaCents }))
+  );
+}
+
+/**
+ * 欠款 / 借出账户按对方拆分的子账（余额口径，合计恒等于账户余额）。
+ * 转账记录的对方优先，未填沿用账户默认对方；期初余额与平账差额归入默认对方。
+ */
+export async function getCounterpartyBreakdown(
+  db: SqlExecutor,
+  account: Account
+): Promise<CounterpartyBalance[]> {
+  return splitBalanceByCounterparty(account, await findRawTransactionsByAccountId(db, account.id));
 }
 
 /**
@@ -1239,10 +1378,6 @@ export async function createTransactionsBatch(
   db: SqlExecutor,
   rawInputs: readonly CreateTransactionInput[]
 ): Promise<Transaction[]> {
-  if (rawInputs.length === 0) {
-    throw new Error('请至少添加一笔有效账目');
-  }
-  const normalizedList = rawInputs.map((item) => normalizeTransactionInput(item));
   const now = new Date().toISOString();
   let records: Transaction[] = [];
   let beforeBalances: (string | number | null)[] = [];
@@ -1253,16 +1388,17 @@ export async function createTransactionsBatch(
     event: 'transactions_batched',
     message: '批量记账',
     context: () => ({
+      input: rawInputs,
       count: records.length,
-      entries: records.map((record) => ({
-        id: record.id,
-        type: record.type,
-        amountCents: record.amountCents,
-      })),
+      after: records.map(transactionLogSnapshot),
       accountBalances: { before: beforeBalances, after: afterBalances },
     }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
+        if (rawInputs.length === 0) {
+          throw new Error('请至少添加一笔有效账目');
+        }
+        const normalizedList = rawInputs.map((item) => normalizeTransactionInput(item));
         const allDeltas: BalanceDelta[] = [];
 
         for (const input of normalizedList) {
@@ -1275,6 +1411,9 @@ export async function createTransactionsBatch(
             accountId: input.accountId,
             toAccountId: input.toAccountId,
             refundOfId: null,
+            feeOfId: null,
+            cycleStatementDate: null,
+            counterparty: input.counterparty ?? '',
             occurredOn: input.occurredOn,
             note: input.note ?? '',
             createdAt: now,

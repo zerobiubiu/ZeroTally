@@ -433,7 +433,13 @@ describe('db 历史版本增量迁移', () => {
         [now, now]
       );
       // 回退到 v6 版本标记并还原旧 template_type 语义，重跑迁移验证幂等回填
-      await legacy.run('DELETE FROM schema_migrations WHERE version = 7');
+      await legacy.run('DELETE FROM schema_migrations WHERE version >= 7');
+      await legacy.exec(`
+        DROP INDEX idx_transactions_fee_of_id;
+        ALTER TABLE transactions DROP COLUMN fee_of_id;
+        ALTER TABLE transactions DROP COLUMN cycle_statement_date;
+        ALTER TABLE transactions DROP COLUMN counterparty;
+      `);
       await legacy.run('UPDATE accounts SET template_type = ? WHERE id = ?', ['funds', 'acc_loan_old']);
       // v7 重建按 category 回填：loan → debt
       await initializeSchema(legacy);
@@ -446,6 +452,58 @@ describe('db 历史版本增量迁移', () => {
         'SELECT MAX(version) AS version FROM schema_migrations'
       );
       expect(versionRow?.version).toBe(CURRENT_SCHEMA_VERSION);
+    } finally {
+      conn.close();
+    }
+  });
+
+  it('v7 → v8 升级：手续费按备注回填关联并清掉内部 ID，其余流水不受影响', async () => {
+    const conn = createNodeTestDatabase(':memory:');
+    const legacy = conn.db;
+    try {
+      const now = new Date().toISOString();
+      await initializeSchema(legacy);
+      await legacy.exec(`
+        DROP INDEX idx_transactions_fee_of_id;
+        ALTER TABLE transactions DROP COLUMN fee_of_id;
+        ALTER TABLE transactions DROP COLUMN cycle_statement_date;
+        ALTER TABLE transactions DROP COLUMN counterparty;
+        DELETE FROM schema_migrations WHERE version = 8;
+      `);
+      for (const [id, kind, category, template] of [
+        ['acc_c', 'liability', 'credit', 'credit'],
+        ['acc_b', 'asset', 'bank', 'funds'],
+      ]) {
+        await legacy.run(
+          `INSERT INTO accounts (id, name, kind, category, template_type, icon, color, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'card-outline', '#017853', ?, ?)`,
+          [id!, id!, kind!, category!, template!, now, now]
+        );
+      }
+      await legacy.run(
+        `INSERT INTO categories (id, name, type, icon, color, created_at) VALUES ('cat', '其他', 'expense', 'x', '#017853', ?)`,
+        [now]
+      );
+      const insert = (id: string, type: string, account: string, to: string | null, cat: string | null, note: string) =>
+        legacy.run(
+          `INSERT INTO transactions (id, type, amount_cents, category_id, account_id, to_account_id, occurred_on, note, created_at, updated_at)
+           VALUES (?, ?, 100, ?, ?, ?, '2026-11-20', ?, ?, ?)`,
+          [id, type, cat, account, to, note, now, now]
+        );
+      await insert('tx_1', 'repayment', 'acc_c', 'acc_b', null, '');
+      await insert('tx_12', 'repayment', 'acc_c', 'acc_b', null, '');
+      await insert('fee', 'expense', 'acc_b', null, 'cat', '还款手续费 1.00（还款#tx_12）');
+      await insert('plain', 'expense', 'acc_b', null, 'cat', '还款手续费 手工记的');
+
+      await initializeSchema(legacy);
+      const rows = await legacy.getAll(
+        'SELECT id, fee_of_id, note, counterparty FROM transactions WHERE type = ? ORDER BY id',
+        ['expense']
+      );
+      expect(rows).toEqual([
+        { id: 'fee', fee_of_id: 'tx_12', note: '还款手续费', counterparty: '' },
+        { id: 'plain', fee_of_id: null, note: '还款手续费 手工记的', counterparty: '' },
+      ]);
     } finally {
       conn.close();
     }

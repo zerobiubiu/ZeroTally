@@ -27,7 +27,7 @@ export default function AboutScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { db, notifyChange } = useDatabase();
-  const appVersion = Constants.expoConfig?.version ?? '2.2.0';
+  const appVersion = Constants.expoConfig?.version ?? '2.3.0';
   const tapCountRef = useRef(0);
   const lastTapMsRef = useRef(0);
   const [tapHint, setTapHint] = useState<string | null>(null);

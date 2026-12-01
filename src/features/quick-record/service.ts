@@ -70,6 +70,8 @@ async function verifyTemplateReferences(
   }
 }
 
+const MAX_RECOMMENDATIONS = 8;
+
 export async function listAllQuickTemplates(db: SqlExecutor): Promise<QuickTemplate[]> {
   return findAllQuickTemplates(db);
 }
@@ -84,17 +86,23 @@ export async function listQuickRecordButtons(
   db: SqlExecutor,
   todayIso: string = getTodayIsoDate()
 ): Promise<{ custom: QuickRecordButtonItem[]; recommendations: QuickRecordButtonItem[] }> {
-  const [custom, aggregated] = await Promise.all([
-    findActiveQuickTemplateButtons(db),
-    findRecommendedQuickButtons(db, shiftIsoDate(todayIso, -30), 8),
-  ]);
+  const custom = await findActiveQuickTemplateButtons(db);
+  const aggregated = await findRecommendedQuickButtons(
+    db,
+    shiftIsoDate(todayIso, -30),
+    // 先放宽候选再剔除已覆盖项，固化靠前的推荐后仍能补位
+    custom.length + MAX_RECOMMENDATIONS
+  );
   return {
     custom,
-    recommendations: filterUncoveredRecommendations(aggregated, custom),
+    recommendations: filterUncoveredRecommendations(aggregated, custom).slice(
+      0,
+      MAX_RECOMMENDATIONS
+    ),
   };
 }
 
-/** 诊断快照：快捷模板前后状态（金额可记，备注不入日志） */
+/** 诊断快照：快捷模板前后状态（含备注与排序） */
 function quickTemplateLogSnapshot(record: QuickTemplate): Record<string, unknown> {
   return {
     id: record.id,
@@ -103,6 +111,8 @@ function quickTemplateLogSnapshot(record: QuickTemplate): Record<string, unknown
     amountCents: record.amountCents,
     categoryId: record.categoryId,
     accountId: record.accountId,
+    note: record.note,
+    sortOrder: record.sortOrder,
   };
 }
 

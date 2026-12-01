@@ -113,6 +113,34 @@ export function isTransferOnlyTemplate(templateType: AccountTemplateType): boole
   return templateType === 'debt' || templateType === 'lent';
 }
 
+/** 可直接记支出的真实账户（排除欠款 / 借出虚拟账户与投资理财） */
+export function isSpendableTemplate(templateType: AccountTemplateType): boolean {
+  return !isTransferOnlyTemplate(templateType) && templateType !== 'investment';
+}
+
+/**
+ * 归档 / 删除 / 关闭可选前的保护：至少保留一个未归档、可选且能记支出的账户，否则无法再记账。
+ * 返回剩余可用账户数，不满足时抛错。
+ */
+export function assertSpendableAccountRemains(
+  target: Pick<Account, 'id' | 'isArchived' | 'isSelectable' | 'templateType'>,
+  activeAccounts: readonly Pick<Account, 'id' | 'isArchived' | 'isSelectable' | 'templateType'>[]
+): number {
+  const remaining = activeAccounts.filter(
+    (acc) =>
+      acc.id !== target.id &&
+      !acc.isArchived &&
+      acc.isSelectable &&
+      isSpendableTemplate(acc.templateType)
+  ).length;
+  const targetCounts =
+    !target.isArchived && target.isSelectable && isSpendableTemplate(target.templateType);
+  if (targetCounts && remaining === 0) {
+    throw new Error('至少需要保留一个可选账户用于记账');
+  }
+  return remaining;
+}
+
 export function getAccountCategoryMeta(category: AccountCategory): AccountCategoryMeta {
   return (
     ACCOUNT_CATEGORY_METAS.find((item) => item.value === category) ??

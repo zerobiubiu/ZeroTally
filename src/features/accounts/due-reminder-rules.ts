@@ -1,33 +1,9 @@
 /**
  * 账户到期（还款日 / 收款日）提前提醒纯规则。
- * 口径：提醒日 = 当月到期日 − 提前天数（到期日短月按当月最后一天钳制）；
- * 提醒日已过（< 今天）则滚动到下月；提前 0 天即到期日当天提醒。
+ * 口径：提醒日 = 到期日 − 提前天数（到期日短月按当月最后一天钳制）；提前 0 天表示不提醒。
  */
 import { isValidIsoDate, shiftIsoDate } from '../../shared/date/date';
-import { addMonthsClamped, statementDateForMonth } from './billing-cycle-rules';
-
-/** 下一个应提醒日期（YYYY-MM-DD）；reminderDaysBefore=0 表示到期日当天 */
-export function nextDueReminderDate(params: {
-  repaymentDay: number;
-  reminderDaysBefore: number;
-  todayIso: string;
-}): string {
-  const { repaymentDay, reminderDaysBefore, todayIso } = params;
-  if (!isValidIsoDate(todayIso)) {
-    throw new Error(`非法日期：${todayIso}`);
-  }
-  if (!Number.isInteger(reminderDaysBefore) || reminderDaysBefore < 0 || reminderDaysBefore > 7) {
-    throw new Error(`提前提醒天数须为 0-7：${reminderDaysBefore}`);
-  }
-  const year = Number(todayIso.slice(0, 4));
-  const monthIndex = Number(todayIso.slice(5, 7)) - 1;
-  const dueThisMonth = statementDateForMonth(year, monthIndex, repaymentDay);
-  let remindDate = shiftIsoDate(dueThisMonth, -reminderDaysBefore);
-  if (remindDate < todayIso) {
-    remindDate = shiftIsoDate(addMonthsClamped(dueThisMonth, 1), -reminderDaysBefore);
-  }
-  return remindDate;
-}
+import { shiftStatementDate, statementDateForMonth } from './billing-cycle-rules';
 
 /** 下一个到期日（YYYY-MM-DD，今天 <= 到期日则含今天） */
 export function nextDueDate(repaymentDay: number, todayIso: string): string {
@@ -37,7 +13,9 @@ export function nextDueDate(repaymentDay: number, todayIso: string): string {
   const year = Number(todayIso.slice(0, 4));
   const monthIndex = Number(todayIso.slice(5, 7)) - 1;
   const dueThisMonth = statementDateForMonth(year, monthIndex, repaymentDay);
-  return dueThisMonth >= todayIso ? dueThisMonth : addMonthsClamped(dueThisMonth, 1);
+  return dueThisMonth >= todayIso
+    ? dueThisMonth
+    : shiftStatementDate(repaymentDay, dueThisMonth, 1);
 }
 
 export interface DueReminderAccountInput {
@@ -56,37 +34,53 @@ export interface DueReminderHit {
   kind: 'repayment' | 'collection';
 }
 
-/** 扫描当日命中提醒的账户（debt/lent/credit 且配置了还款/收款日与提前天数>0，未归档） */
-export function collectDueRemindersForToday(
+export interface DueReminderGroup {
+  /** 应提醒日期（YYYY-MM-DD） */
+  remindDate: string;
+  hits: DueReminderHit[];
+}
+
+/** 预排的提醒月数：不打开 App 也能按期收到 */
+export const DUE_REMINDER_HORIZON_MONTHS = 3;
+
+/**
+ * 预排未来提醒：未归档且配置了还款 / 收款日与提前天数的 credit / debt / lent 账户，
+ * 按提醒日聚合（同日多账户合并一条），含今天，按日期升序。
+ */
+export function collectUpcomingDueReminders(
   accounts: readonly DueReminderAccountInput[],
   todayIso: string
-): DueReminderHit[] {
-  const hits: DueReminderHit[] = [];
+): DueReminderGroup[] {
+  const groups = new Map<string, DueReminderHit[]>();
   for (const acc of accounts) {
-    if (acc.isArchived || acc.repaymentDay === null) {
+    if (
+      acc.isArchived ||
+      acc.repaymentDay === null ||
+      !acc.reminderDaysBefore ||
+      (acc.templateType !== 'credit' && acc.templateType !== 'debt' && acc.templateType !== 'lent')
+    ) {
       continue;
     }
-    if (acc.templateType !== 'credit' && acc.templateType !== 'debt' && acc.templateType !== 'lent') {
-      continue;
-    }
-    if (!acc.reminderDaysBefore || acc.reminderDaysBefore <= 0) {
-      continue;
-    }
-    const remindDate = nextDueReminderDate({
-      repaymentDay: acc.repaymentDay,
-      reminderDaysBefore: acc.reminderDaysBefore,
-      todayIso,
-    });
-    if (remindDate === todayIso) {
+    const firstDue = nextDueDate(acc.repaymentDay, todayIso);
+    for (let i = 0; i < DUE_REMINDER_HORIZON_MONTHS; i += 1) {
+      const dueDate = shiftStatementDate(acc.repaymentDay, firstDue, i);
+      const remindDate = shiftIsoDate(dueDate, -acc.reminderDaysBefore);
+      if (remindDate < todayIso) {
+        continue;
+      }
+      const hits = groups.get(remindDate) ?? [];
       hits.push({
         accountId: acc.id,
         accountName: acc.name,
-        dueDate: nextDueDate(acc.repaymentDay, todayIso),
+        dueDate,
         kind: acc.templateType === 'lent' ? 'collection' : 'repayment',
       });
+      groups.set(remindDate, hits);
     }
   }
-  return hits;
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([remindDate, hits]) => ({ remindDate, hits }));
 }
 
 /** 聚合为单条通知文案（避免多账户 N 条通知轰炸），如「招行信用卡 还款日临近（12月10日）；张三借款 还款日临近（12月12日）」 */

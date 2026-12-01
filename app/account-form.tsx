@@ -19,6 +19,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import { requestDueReminderPermission } from '../src/features/reminders/native-reminder';
 import { AccountDeleteFlow } from '../src/features/accounts/components/AccountDeleteFlow';
 import { AccountIconPickerSheet } from '../src/features/accounts/components/AccountIconPickerSheet';
 import {
@@ -258,6 +259,7 @@ export default function AccountFormScreen(): React.JSX.Element {
     }
     hapticLight();
     setCategory(nextCat);
+    setIconOverride(null);
     const meta = ACCOUNT_CATEGORY_METAS.find((m) => m.value === nextCat);
     if (meta) {
       setIcon(meta.defaultIcon);
@@ -275,6 +277,7 @@ export default function AccountFormScreen(): React.JSX.Element {
     setTemplateType(nextTemplate);
     const nextCategory = getAccountTemplateMeta(nextTemplate).categories[0]!;
     setCategory(nextCategory);
+    setIconOverride(null);
     const meta = ACCOUNT_CATEGORY_METAS.find((m) => m.value === nextCategory);
     if (meta) {
       setIcon(meta.defaultIcon);
@@ -367,6 +370,19 @@ export default function AccountFormScreen(): React.JSX.Element {
     counterparty,
     reminderDaysBefore,
   ]);
+
+  /** 选择提前提醒时即申请通知权限，未授权则不允许开启，避免设置了却收不到 */
+  const handleSelectReminderDays = async (days: number) => {
+    hapticLight();
+    if (days > 0 && !(await requestDueReminderPermission())) {
+      hapticWarning();
+      setReminderDaysBefore(0);
+      setFormError('未获得通知权限，无法到期提醒');
+      return;
+    }
+    setFormError(null);
+    setReminderDaysBefore(days);
+  };
 
   const handleSave = useCallback(async () => {
     if (saving || (isEditing && !loadedAccount)) {
@@ -1352,10 +1368,7 @@ export default function AccountFormScreen(): React.JSX.Element {
                       key={days}
                       accessibilityRole="button"
                       accessibilityState={{ selected }}
-                      onPress={() => {
-                        hapticLight();
-                        setReminderDaysBefore(days);
-                      }}
+                      onPress={() => void handleSelectReminderDays(days)}
                       style={({ pressed }) => [
                         styles.reminderPill,
                         {

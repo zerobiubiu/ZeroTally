@@ -1,5 +1,6 @@
 import type { SqlExecutor } from '../../db/types';
 import { getTodayIsoDate } from '../../shared/date/date';
+import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
 import { listCategories } from '../categories/service';
 import {
   findTransactionDetailById,
@@ -65,7 +66,7 @@ export async function getReimbursementOverview(db: SqlExecutor): Promise<Reimbur
   }
 
   if (pruned) {
-    await saveRawReimbursementRecords(db, aliveRecords);
+    await saveRawReimbursementRecords(db, aliveRecords, { event: 'reimbursement_orphans_pruned' });
   }
 
   const pending = views
@@ -138,6 +139,16 @@ export async function unmarkExpenseReimbursement(
   await removeReimbursementRecord(db, transactionId);
 }
 
+export interface SettleReimbursementParams {
+  transactionId: string;
+  amountCents: number;
+  accountId: string;
+  mode: ReimbursementSettlementMode;
+  occurredOn?: string;
+  incomeCategoryId?: string | null;
+  note?: string;
+}
+
 /**
  * 执行报销到账核销：
  * - mode='refund'：调用 createRefundTransaction 生成关联退款，自动抵扣原支出统计且增加收款账户余额；
@@ -145,15 +156,47 @@ export async function unmarkExpenseReimbursement(
  */
 export async function settleReimbursement(
   db: SqlExecutor,
-  params: {
-    transactionId: string;
-    amountCents: number;
-    accountId: string;
-    mode: ReimbursementSettlementMode;
-    occurredOn?: string;
-    incomeCategoryId?: string | null;
-    note?: string;
+  params: SettleReimbursementParams
+): Promise<ReimbursementRecord> {
+  let before: ReimbursementRecord | null = null;
+  let after: ReimbursementRecord | null = null;
+  return traceWriteOperation({
+    module: 'reimbursement',
+    event: 'reimbursement_settled',
+    message: '报销到账核销',
+    context: () => ({ input: params, before, after }),
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const current = await findPendingRecord(tx, params.transactionId);
+        before = current;
+        after = await settleInTransaction(tx, params, current, step);
+        return after;
+      }),
+  });
+}
+
+async function findPendingRecord(
+  db: SqlExecutor,
+  transactionId: string
+): Promise<ReimbursementRecord> {
+  const current = (await listRawReimbursementRecords(db)).find(
+    (item) => item.transactionId === transactionId
+  );
+  if (!current) {
+    throw new Error('未找到对应的待报销条目');
   }
+  if (current.status === 'reimbursed') {
+    throw new Error('该条目已完成报销核销，请勿重复操作');
+  }
+  return current;
+}
+
+/** 到账流水与核销标记同事务提交，避免中断后重复入账 */
+async function settleInTransaction(
+  db: SqlExecutor,
+  params: SettleReimbursementParams,
+  current: ReimbursementRecord,
+  step: TraceStep
 ): Promise<ReimbursementRecord> {
   const occurredOn = params.occurredOn ?? getTodayIsoDate();
   validateReimbursementSettleInput({
@@ -162,16 +205,6 @@ export async function settleReimbursement(
     accountId: params.accountId,
     mode: params.mode,
   });
-
-  const records = await listRawReimbursementRecords(db);
-  const idx = records.findIndex((item) => item.transactionId === params.transactionId);
-  if (idx < 0) {
-    throw new Error('未找到对应的待报销条目');
-  }
-  const current = records[idx]!;
-  if (current.status === 'reimbursed') {
-    throw new Error('该条目已完成报销核销，请勿重复操作');
-  }
 
   const originalTx = await findTransactionDetailById(db, params.transactionId);
   if (!originalTx || originalTx.type !== 'expense') {
@@ -191,7 +224,7 @@ export async function settleReimbursement(
       accountId: params.accountId,
       occurredOn,
       note: settleNote,
-    });
+    }, { mergeInto: step });
     settlementTransactionId = refundTx.id;
   } else {
     let categoryId = params.incomeCategoryId ?? null;
@@ -216,7 +249,7 @@ export async function settleReimbursement(
       toAccountId: null,
       occurredOn,
       note: settleNote,
-    });
+    }, { mergeInto: step });
     settlementTransactionId = incomeTx.id;
   }
 
@@ -232,8 +265,11 @@ export async function settleReimbursement(
     updatedAt: now,
   };
 
-  const next = [...records];
-  next[idx] = updated;
-  await saveRawReimbursementRecords(db, next);
+  const records = await listRawReimbursementRecords(db);
+  await saveRawReimbursementRecords(
+    db,
+    records.map((item) => (item.transactionId === params.transactionId ? updated : item)),
+    { mergeInto: step }
+  );
   return updated;
 }

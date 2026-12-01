@@ -1,5 +1,5 @@
 import { isValidIsoDate } from '../../shared/date/date';
-import { formatCentsPlain, MAX_AMOUNT_CENTS } from '../../shared/money/money';
+import { MAX_AMOUNT_CENTS } from '../../shared/money/money';
 import { isTransferOnlyTemplate } from '../accounts/rules';
 import type { Account, AccountTemplateType } from '../accounts/types';
 import type { Category } from '../categories/types';
@@ -18,20 +18,78 @@ import type {
 
 export const MAX_TRANSACTION_NOTE_LENGTH = 120;
 
-/** 还款手续费流水备注前缀（独立支出流水，与还款记录以「还款#<id>」备注关联，不加表列） */
-export const REPAYMENT_FEE_NOTE_PREFIX = '还款手续费';
+/** 手续费支出流水的默认备注（与还款记录经 feeOfId 关联，备注可自由修改） */
+export const REPAYMENT_FEE_NOTE = '还款手续费';
 
-/** 手续费流水备注：还款手续费 ¥12.00（还款#tx_xxx） */
-export function buildRepaymentFeeNote(feeCents: number, repaymentId: string): string {
-  return `${REPAYMENT_FEE_NOTE_PREFIX} ${formatCentsPlain(feeCents, false)}（还款#${repaymentId}）`;
+export const MAX_COUNTERPARTY_LENGTH = 40;
+
+function normalizeCounterparty(value: string | undefined): string {
+  const counterparty = (value ?? '').trim();
+  if (counterparty.length > MAX_COUNTERPARTY_LENGTH) {
+    throw new Error(`对方名称不能超过 ${MAX_COUNTERPARTY_LENGTH} 个字符`);
+  }
+  return counterparty;
 }
 
-/** 按备注前缀识别某笔还款关联的手续费流水（同账户同日同前缀，含还款 ID 时精确匹配） */
-export function isRepaymentFeeNote(note: string, repaymentId?: string): boolean {
-  if (!note.startsWith(REPAYMENT_FEE_NOTE_PREFIX)) {
-    return false;
+/**
+ * 计算删除一批流水时必须连带清除的全部记录：
+ * 原支出的退款、还款的手续费，以及手续费自身的退款（逐层展开直到不再新增）。
+ */
+export function collectCascadeRemovals(
+  all: readonly Transaction[],
+  isSeed: (item: Transaction) => boolean
+): Transaction[] {
+  const removed = new Map(all.filter(isSeed).map((item) => [item.id, item]));
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const item of all) {
+      const parentId = item.refundOfId ?? item.feeOfId;
+      if (parentId !== null && removed.has(parentId) && !removed.has(item.id)) {
+        removed.set(item.id, item);
+        grew = true;
+      }
+    }
   }
-  return repaymentId === undefined || note.includes(`还款#${repaymentId}`);
+  return [...removed.values()];
+}
+
+export interface CounterpartyBalance {
+  /** 对方名称；空串表示未归属 */
+  counterparty: string;
+  balanceCents: number;
+}
+
+/** 按对方拆分欠款 / 借出账户余额：转账对方优先，余下差额（期初、平账）归入账户默认对方 */
+export function splitBalanceByCounterparty(
+  account: Pick<Account, 'id' | 'balanceCents' | 'counterparty'>,
+  transactions: readonly Transaction[]
+): CounterpartyBalance[] {
+  const fallback = account.counterparty ?? '';
+  const byName = new Map<string, number>();
+  let residual = account.balanceCents;
+  for (const item of transactions) {
+    for (const delta of computeBalanceDeltas(item)) {
+      if (delta.accountId === account.id) {
+        const name = item.counterparty || fallback;
+        byName.set(name, (byName.get(name) ?? 0) + delta.deltaCents);
+        residual -= delta.deltaCents;
+      }
+    }
+  }
+  if (residual !== 0) {
+    byName.set(fallback, (byName.get(fallback) ?? 0) + residual);
+  }
+  return [...byName.entries()]
+    .filter(([, balanceCents]) => balanceCents !== 0)
+    .map(([counterparty, balanceCents]) => ({ counterparty, balanceCents }))
+    .sort((a, b) => Math.abs(b.balanceCents) - Math.abs(a.balanceCents));
+}
+
+/** 物理删除顺序：先退款、再手续费、最后其余，满足自引用外键 */
+export function sortForDeletion(items: readonly Transaction[]): Transaction[] {
+  const rank = (item: Transaction) => (item.refundOfId ? 0 : item.feeOfId ? 1 : 2);
+  return [...items].sort((a, b) => rank(a) - rank(b));
 }
 
 /** 手续费校验：>= 0 整数分且不超上限；> 0 必须有付款来源账户（无账户直接还款无处扣费） */
@@ -52,7 +110,7 @@ export function validateRepaymentFeeCents(
 /**
  * 账户模板交易限制（服务边界强制，纯函数）：
  * - debt / lent 虚拟账户：只可转账（两端均可），禁支出 / 收入 / 退款入账 / 还款（目标与来源均禁）；
- * - investment：禁支出（理财本金只随转账 / 平账变动），收入 / 转账 / 退款 / 还款来源允许；
+ * - investment：禁支出（含还款手续费；理财本金只随转账 / 平账变动），收入 / 转账 / 退款 / 还款来源允许；
  * - 平账（settle / adjust）不受此限制——它是余额校准通道（利息入账走平账）。
  * 返回错误文案；null 表示允许。
  */
@@ -124,6 +182,11 @@ export function normalizeRepaymentInput(input: CreateRepaymentInput): CreateRepa
     throw new Error(`备注不能超过 ${MAX_TRANSACTION_NOTE_LENGTH} 个字符`);
   }
 
+  const cycleStatementDate = input.cycleStatementDate ?? null;
+  if (cycleStatementDate !== null && !isValidIsoDate(cycleStatementDate)) {
+    throw new Error('还款账期格式无效');
+  }
+
   return {
     liabilityAccountId,
     sourceAccountId,
@@ -131,6 +194,7 @@ export function normalizeRepaymentInput(input: CreateRepaymentInput): CreateRepa
     occurredOn: input.occurredOn,
     note,
     feeCents: validateRepaymentFeeCents(input.feeCents, sourceAccountId),
+    cycleStatementDate,
   };
 }
 
@@ -145,6 +209,7 @@ export function normalizeUpdateRepaymentInput(
     occurredOn: input.occurredOn,
     note: input.note,
     feeCents: input.feeCents,
+    cycleStatementDate: input.cycleStatementDate,
   });
 }
 
@@ -212,6 +277,7 @@ export function normalizeTransactionInput(input: CreateTransactionInput): Create
       categoryId: null,
       toAccountId: input.toAccountId,
       note,
+      counterparty: normalizeCounterparty(input.counterparty),
     };
   }
 
@@ -224,6 +290,7 @@ export function normalizeTransactionInput(input: CreateTransactionInput): Create
     categoryId: input.categoryId,
     toAccountId: null,
     note,
+    counterparty: '',
   };
 }
 

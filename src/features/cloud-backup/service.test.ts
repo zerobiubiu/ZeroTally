@@ -21,6 +21,8 @@ import {
   getCloudBackupOverview,
   listCloudSnapshots,
   restoreCloudSnapshot,
+  hasAutoBackupPending,
+  markAutoBackupPending,
   runAutoCloudBackupIfNeeded,
   saveWebDavSettings,
   testWebDavSettings,
@@ -488,7 +490,7 @@ describe('cloud-backup service (WebDAV & Google Drive)', () => {
       fetchFn: server.fetchFn,
       presetGoogleClientId: '',
     });
-    expect(idleRuns).toEqual([]);
+    expect(idleRuns).toEqual({ results: [], retryAfterMs: null });
 
     // 开启自动备份后正常触发
     await updateCloudBackupPolicy(db, { autoBackupEnabled: true });
@@ -498,17 +500,19 @@ describe('cloud-backup service (WebDAV & Google Drive)', () => {
       now: () => new Date('2026-11-27T11:00:00.000Z'),
       presetGoogleClientId: '',
     });
-    expect(firstRuns).toHaveLength(1);
-    expect(firstRuns[0]?.ok).toBe(true);
+    expect(firstRuns.results).toHaveLength(1);
+    expect(firstRuns.results[0]?.ok).toBe(true);
 
-    // 60 秒冷却期内再次触发应被跳过
+    // 60 秒冷却期内的变更不丢：返回剩余冷却时间供重试，待备份令牌保留
+    await markAutoBackupPending(db);
     const cooledRuns = await runAutoCloudBackupIfNeeded(db, {
       credentials,
       fetchFn: server.fetchFn,
       now: () => new Date('2026-11-27T11:00:20.000Z'),
       presetGoogleClientId: '',
     });
-    expect(cooledRuns).toEqual([]);
+    expect(cooledRuns).toEqual({ results: [], retryAfterMs: 40_000 });
+    expect(await hasAutoBackupPending(db)).toBe(true);
 
     // 网络失败时静默吞错并落库 error 状态
     const failingFetch: typeof fetch = async () => new Response('Unauthorized', { status: 401 });
@@ -518,14 +522,27 @@ describe('cloud-backup service (WebDAV & Google Drive)', () => {
       now: () => new Date('2026-11-27T11:05:00.000Z'),
       presetGoogleClientId: '',
     });
-    expect(failedRuns).toHaveLength(1);
-    expect(failedRuns[0]?.ok).toBe(false);
+    expect(failedRuns.results).toHaveLength(1);
+    expect(failedRuns.results[0]?.ok).toBe(false);
+    expect(failedRuns.retryAfterMs).toBe(300_000);
+    expect(await hasAutoBackupPending(db)).toBe(true);
     const overview = await getCloudBackupOverview(db, {
       credentials,
       presetGoogleClientId: '',
     });
     expect(overview.config.webdav.lastStatus).toBe('error');
     expect(overview.config.webdav.lastError).toContain('401');
+
+    // 重试成功后才清除令牌（App 被杀后下次启动据此补传）
+    const retried = await runAutoCloudBackupIfNeeded(db, {
+      credentials,
+      fetchFn: server.fetchFn,
+      now: () => new Date('2026-11-27T11:12:00.000Z'),
+      presetGoogleClientId: '',
+    });
+    expect(retried.results[0]?.ok).toBe(true);
+    expect(retried.retryAfterMs).toBeNull();
+    expect(await hasAutoBackupPending(db)).toBe(false);
   });
 
   it('云备份成功/失败各聚合一条日志：含通道前后状态与步骤链，失败为 warn 降级事件', async () => {
@@ -566,7 +583,7 @@ describe('cloud-backup service (WebDAV & Google Drive)', () => {
     });
     expect(
       (successEntries[0]!.data?.steps as { step: string }[]).map((s) => s.step)
-    ).toEqual(['生成账本快照', '上传快照', '裁剪历史快照', '落库备份状态']);
+    ).toEqual(['生成全量账本导出', '上传快照', '裁剪历史快照', '落库备份状态']);
     // 状态落库走静默写入，不重复发配置事件；导出产物事件由 export 模块单独记录
     expect(
       getDiagnosticEntries().filter((e) => e.event === 'cloud_backup_config_updated')

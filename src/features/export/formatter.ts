@@ -31,7 +31,7 @@ import type {
   ValidatedLedgerImport,
 } from './types';
 
-export const EXPORT_SCHEMA_VERSION = 6;
+export const EXPORT_SCHEMA_VERSION = 7;
 
 const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
   expense: '支出',
@@ -183,6 +183,9 @@ export function buildLedgerExportPayload(params: {
     toAccountId: tx.toAccountId,
     toAccountName: tx.toAccountName,
     refundOfId: tx.refundOfId,
+    feeOfId: tx.feeOfId,
+    cycleStatementDate: tx.cycleStatementDate,
+    counterparty: tx.counterparty,
     refundedCents: tx.refundedCents,
     note: tx.note,
     createdAt: tx.createdAt,
@@ -246,7 +249,7 @@ export function buildExportFilename(now: Date = new Date()): string {
 }
 
 /**
- * 严格校验全量账本与配置 JSON（兼容 v2 ~ v5，校验字段类型、引用外键、银行卡规范与完整性校验指纹）。
+ * 严格校验全量账本与配置 JSON（兼容 v1 ~ v6，校验字段类型、引用外键、银行卡规范与完整性校验指纹）。
  */
 export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport {
   let parsed: unknown;
@@ -513,6 +516,19 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
     const refundOfId =
       typeof t.refundOfId === 'string' && t.refundOfId.trim() ? t.refundOfId.trim() : null;
 
+    const feeOfId = typeof t.feeOfId === 'string' && t.feeOfId.trim() ? t.feeOfId.trim() : null;
+    const cycleStatementDate =
+      typeof t.cycleStatementDate === 'string' && t.cycleStatementDate
+        ? t.cycleStatementDate
+        : null;
+    const counterparty = typeof t.counterparty === 'string' ? t.counterparty.trim() : '';
+    if (feeOfId !== null && type !== 'expense') {
+      throw new Error(`交易 ${id} 不能携带手续费关联`);
+    }
+    if (cycleStatementDate !== null && (type !== 'repayment' || !isValidIsoDate(cycleStatementDate))) {
+      throw new Error(`交易 ${id} 的还款账期无效`);
+    }
+
     if (type === 'transfer') {
       if (!toAccountId || !accountIds.has(toAccountId) || toAccountId === accountId) {
         throw new Error(`转账交易 ${id} 的转入账户无效`);
@@ -559,6 +575,9 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
       toAccountId,
       toAccountName: typeof t.toAccountName === 'string' ? t.toAccountName : null,
       refundOfId,
+      feeOfId,
+      cycleStatementDate,
+      counterparty,
       refundedCents: typeof t.refundedCents === 'number' ? t.refundedCents : 0,
       note: typeof t.note === 'string' ? t.note : '',
       createdAt: typeof t.createdAt === 'string' && t.createdAt ? t.createdAt : fallbackNow,
@@ -575,6 +594,20 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
       if (!orig || orig.type !== 'expense') {
         throw new Error(`退款交易 ${tx.id} 指向的原支出记录不存在`);
       }
+    }
+  }
+
+  // 手续费关联：v7 起按字段校验；旧备份按备注中的「还款#id」补建关联并清掉内部 ID
+  for (const tx of transactions) {
+    if (tx.feeOfId !== null && txMap.get(tx.feeOfId)?.type !== 'repayment') {
+      throw new Error(`手续费交易 ${tx.id} 指向的还款记录不存在`);
+    }
+    const legacyFee = schemaVersion < 7 && tx.type === 'expense'
+      ? /^还款手续费.*（还款#(.+)）$/.exec(tx.note)
+      : null;
+    if (legacyFee && txMap.get(legacyFee[1]!)?.type === 'repayment') {
+      tx.feeOfId = legacyFee[1]!;
+      tx.note = '还款手续费';
     }
   }
 

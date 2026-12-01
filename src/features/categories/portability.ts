@@ -9,7 +9,7 @@
  */
 import { markCategoriesSeeded } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
-import { logDiagnostic } from '../../shared/diagnostics/logger';
+import { traceWriteOperation } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import { CHECKSUM_ALGORITHM, computeJsonChecksum } from '../../shared/integrity/checksum';
 import { findCategories } from './repository';
@@ -359,6 +359,31 @@ export async function importCategoriesFromValidated(
   validated: ValidatedCategoriesImport,
   mode: CategoryImportMode
 ): Promise<CategoryImportResult> {
+  let before: Category[] = [];
+  let after: Category[] = [];
+  let result: CategoryImportResult | null = null;
+  return traceWriteOperation({
+    module: 'categories',
+    event: 'categories_imported',
+    message: '导入分类配置',
+    level: mode === 'replace' ? 'warn' : 'info',
+    context: () => ({ input: { mode }, before, after, result }),
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        before = await findCategories(tx, { includeArchived: true });
+        step('读取现有分类', { count: before.length });
+        result = await importCategoriesInTransaction(tx, validated, mode);
+        after = await findCategories(tx, { includeArchived: true });
+        return result;
+      }),
+  });
+}
+
+async function importCategoriesInTransaction(
+  db: SqlExecutor,
+  validated: ValidatedCategoriesImport,
+  mode: CategoryImportMode
+): Promise<CategoryImportResult> {
   if (mode === 'replace') {
     if (!validated.expense.some((r) => !r.isArchived)) {
       throw new Error('覆盖导入至少需要包含 1 个启用的支出一级分类');
@@ -560,14 +585,6 @@ export async function importCategoriesFromValidated(
 
     // 导入分类后锁定预设种子完成标记，防止重启恢复被覆盖删除的默认分类
     await markCategoriesSeeded(tx, now);
-
-    logDiagnostic(mode === 'replace' ? 'warn' : 'info', 'categories', 'categories_imported', '分类配置 JSON 导入完成', {
-      mode,
-      createdCount,
-      updatedCount,
-      deletedCount,
-      preservedArchivedCount,
-    });
 
     return {
       mode,

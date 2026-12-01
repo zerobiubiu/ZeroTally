@@ -23,6 +23,23 @@ interface DatabaseContextValue {
 
 const DatabaseContext = createContext<DatabaseContextValue | null>(null);
 
+/** 读取并应用诊断日志配置；无配置或配置损坏时应用默认策略（同时宣告清理策略就绪） */
+async function applyDiagnosticConfig(database: SqlExecutor): Promise<void> {
+  const row = await database.getFirst<{ value: string }>(
+    'SELECT value FROM app_settings WHERE key = ?',
+    ['diagnostics_config']
+  );
+  let parsed: Partial<DiagnosticConfig> | null = null;
+  if (row?.value) {
+    try {
+      parsed = JSON.parse(row.value) as Partial<DiagnosticConfig>;
+    } catch {
+      // 损坏配置沿用默认值
+    }
+  }
+  setDiagnosticRuntimeOptions(normalizeDiagnosticConfig(parsed));
+}
+
 export function DatabaseProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const [db, setDb] = useState<SqlExecutor | null>(null);
   const [isReady, setIsReady] = useState(false);
@@ -38,19 +55,7 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }): R
         const database = await getExpoDatabase();
         await initializeSchema(database);
         // 先读取诊断日志运行时开关与清理策略，确保随后的历史日志水合按用户配置裁剪
-        const diagRow = await database.getFirst<{ value: string }>(
-          'SELECT value FROM app_settings WHERE key = ?',
-          ['diagnostics_config']
-        );
-        if (diagRow?.value) {
-          try {
-            const parsed = JSON.parse(diagRow.value) as Partial<DiagnosticConfig>;
-            const normalized = normalizeDiagnosticConfig(parsed);
-            setDiagnosticRuntimeOptions(normalized);
-          } catch {
-            // 忽略损坏配置，沿用默认值
-          }
-        }
+        await applyDiagnosticConfig(database);
         await hydrateDiagnosticLogs();
         await seedDefaultData(database);
         logInfo('app', 'db_bootstrap_ready', '本地数据库就绪');
@@ -61,6 +66,7 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }): R
       } catch (err) {
         logError('app', 'db_bootstrap_error', '初始化本地数据库失败', {
           error: err instanceof Error ? err.message : String(err),
+          stack: err instanceof Error ? (err.stack ?? null) : null,
         });
         if (active) {
           const message = err instanceof Error ? err.message : '初始化本地数据库失败';
@@ -75,13 +81,24 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }): R
     };
   }, []);
 
-  // 账户到期提醒：启动与每次账本变动后扫描当日命中账户，聚合单条本地通知（未授权静默跳过）
+  // 导入 / 恢复备份会直接改写配置表：随账本变动重新应用日志配置，无需重启即生效
+  useEffect(() => {
+    if (!db || revision === 0) {
+      return;
+    }
+    void applyDiagnosticConfig(db);
+  }, [db, revision]);
+
+  // 账户到期提醒：启动与每次账本变动后重排未来提醒日的系统定时通知（未授权不排程）
   useEffect(() => {
     if (!db) {
       return;
     }
-    void syncAccountDueReminders(db).catch(() => {
-      // 通知调度失败不影响账本功能
+    void syncAccountDueReminders(db).catch((err: unknown) => {
+      // 通知调度失败不影响账本功能，但须留痕
+      logError('reminders', 'account_due_schedule_failed', '重排账户到期提醒失败', {
+        error: err instanceof Error ? err.message : String(err),
+      });
     });
   }, [db, revision]);
 

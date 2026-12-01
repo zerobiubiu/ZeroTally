@@ -490,7 +490,7 @@ export default function CategoriesScreen(): React.JSX.Element {
       setDragState(next);
       startAutoScrollLoop();
 
-      logDebug('ui', 'category_drag_start', '开始拖拽一级分类排序', {
+      logDebug('categories', 'category_drag_start', '开始拖拽一级分类排序', {
         rootId,
         fromIndex,
         activeCount,

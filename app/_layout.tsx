@@ -1,17 +1,21 @@
 import { Stack, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import React, { useEffect, useRef } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useRef } from 'react';
+import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 import { DatabaseProvider, useDatabaseContext } from '../src/db/database-context';
-import { runAutoCloudBackupIfNeeded } from '../src/features/cloud-backup/service';
+import {
+  hasAutoBackupPending,
+  markAutoBackupPending,
+  runAutoCloudBackupIfNeeded,
+} from '../src/features/cloud-backup/service';
 import { processAutoDueRecurringPlans } from '../src/features/recurring/service';
 import { subscribeReminderNotificationTap } from '../src/features/reminders/native-reminder';
 import { AppLockOverlay } from '../src/features/security/components/AppLockOverlay';
 import { SecurityProvider } from '../src/features/security/security-context';
 import { getThemePreferenceSetting } from '../src/features/settings/repository';
-import { logError, logInfo } from '../src/shared/diagnostics/logger';
+import { flushDiagnosticLogsSync, logError } from '../src/shared/diagnostics/logger';
 import { AppErrorBoundary } from '../src/shared/ui/AppErrorBoundary';
 import { ThemeProvider, useTheme } from '../src/theme/theme-context';
 
@@ -40,7 +44,9 @@ function installGlobalDiagnosticErrorHandler(): void {
     logError('app', 'global_unhandled_error', errObj?.message ?? String(error), {
       name: errObj?.name ?? 'UnknownError',
       isFatal: Boolean(isFatal),
+      stack: errObj?.stack ?? null,
     });
+    flushDiagnosticLogsSync();
     previousHandler?.(error, isFatal);
   });
 }
@@ -51,16 +57,17 @@ function RootNavigator(): React.JSX.Element {
   const { db, isReady, error, revision, notifyChange } = useDatabaseContext();
   const lastObservedRevisionRef = useRef(0);
   const autoRecurringCheckedRef = useRef(false);
+  const autoBackupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     installGlobalDiagnosticErrorHandler();
   }, []);
 
-  // 点击每日记账本地通知时直达记一笔页（零权限弹窗、零性能开销）
+  // 点击本地通知直达对应页（每日提醒 → 记一笔，到期提醒 → 资产）（零权限弹窗、零性能开销）
   useEffect(() => {
     return subscribeReminderNotificationTap((route) => {
-      if (route === '/record') {
-        router.push('/record');
+      if (route === '/record' || route === '/assets') {
+        router.push(route);
       }
     });
   }, [router]);
@@ -74,9 +81,6 @@ function RootNavigator(): React.JSX.Element {
     void processAutoDueRecurringPlans(db)
       .then((res) => {
         if (res.postedCount > 0) {
-          logInfo('recurring', 'auto_posted', '启动自动入账到期周期账单', {
-            postedCount: res.postedCount,
-          });
           notifyChange();
         }
       })
@@ -100,19 +104,66 @@ function RootNavigator(): React.JSX.Element {
     };
   }, [db, isReady, revision, setPreference]);
 
+  /** 安排一次自动备份；未备份完的变更按返回的间隔继续重试 */
+  const scheduleAutoBackup = useCallback(
+    (delayMs: number) => {
+      if (!db) {
+        return;
+      }
+      const arm = (ms: number): void => {
+        if (autoBackupTimerRef.current !== null) {
+          clearTimeout(autoBackupTimerRef.current);
+        }
+        autoBackupTimerRef.current = setTimeout(() => {
+          autoBackupTimerRef.current = null;
+          void runAutoCloudBackupIfNeeded(db).then((outcome) => {
+            if (outcome.retryAfterMs !== null && autoBackupTimerRef.current === null) {
+              arm(outcome.retryAfterMs);
+            }
+          });
+        }, ms);
+      };
+      arm(delayMs);
+    },
+    [db]
+  );
+
   // 账本数据变更后防抖静默触发自动云备份（跳过首次启动 revision=0，不影响记账交互）
   useEffect(() => {
     if (!isReady || !db || revision === 0 || revision === lastObservedRevisionRef.current) {
       return;
     }
     lastObservedRevisionRef.current = revision;
-    const timer = setTimeout(() => {
-      void runAutoCloudBackupIfNeeded(db);
-    }, AUTO_CLOUD_BACKUP_DEBOUNCE_MS);
+    void markAutoBackupPending(db).catch(() => {});
+    scheduleAutoBackup(AUTO_CLOUD_BACKUP_DEBOUNCE_MS);
+  }, [db, isReady, revision, scheduleAutoBackup]);
+
+  // 启动时补传上次未完成的自动备份；退到后台时立即尝试，不等防抖
+  useEffect(() => {
+    if (!isReady || !db) {
+      return;
+    }
+    void hasAutoBackupPending(db).then((pending) => {
+      if (pending) {
+        scheduleAutoBackup(AUTO_CLOUD_BACKUP_DEBOUNCE_MS);
+      }
+    });
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background') {
+        flushDiagnosticLogsSync();
+        if (autoBackupTimerRef.current !== null) {
+          scheduleAutoBackup(0);
+        }
+      }
+    });
     return () => {
-      clearTimeout(timer);
+      sub.remove();
+      if (autoBackupTimerRef.current !== null) {
+        clearTimeout(autoBackupTimerRef.current);
+        autoBackupTimerRef.current = null;
+      }
     };
-  }, [db, isReady, revision]);
+  }, [db, isReady, scheduleAutoBackup]);
 
   if (error) {
     return (
