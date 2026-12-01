@@ -9,6 +9,7 @@
  */
 import React, { useMemo, useRef, useState } from 'react';
 import {
+  FlatList,
   Keyboard,
   Pressable,
   ScrollView,
@@ -40,6 +41,8 @@ export interface AccountIconPickerSheetProps {
 }
 
 const GRID_COLUMNS = 4;
+/** 搜索结果上限：「银行」这类宽泛词会命中数百个矢量图标 */
+const MAX_SEARCH_RESULTS = 120;
 
 function chunkIntoRows(items: readonly string[], columns: number): string[][] {
   const rows: string[][] = [];
@@ -81,7 +84,11 @@ export function AccountIconPickerSheet({
     () => (isSearching ? searchIconsInGroups(ACCOUNT_ICON_GROUPS, searchQuery) : []),
     [isSearching, searchQuery]
   );
-  const searchRows = useMemo(() => chunkIntoRows(searchResults, GRID_COLUMNS), [searchResults]);
+  const searchRows = useMemo(
+    () => chunkIntoRows(searchResults.slice(0, MAX_SEARCH_RESULTS), GRID_COLUMNS),
+    [searchResults]
+  );
+  const activeGroupIndex = ACCOUNT_ICON_GROUPS.findIndex((group) => group.key === activeGroupKey);
 
   /** 分组条选中态跟随：把对应胶囊平滑滚入可视区 */
   const revealChip = (groupKey: string) => {
@@ -183,17 +190,16 @@ export function AccountIconPickerSheet({
     );
   };
 
-  const renderRows = (rows: readonly string[][]) =>
-    rows.map((row, rowIdx) => (
-      <View key={rowIdx} style={styles.row}>
-        {row.map(renderIconCell)}
-        {row.length < GRID_COLUMNS
-          ? Array.from({ length: GRID_COLUMNS - row.length }).map((_, padIdx) => (
-              <View key={`pad_${padIdx}`} style={styles.cellPlaceholder} />
-            ))
-          : null}
-      </View>
-    ));
+  const renderRow = (row: readonly string[]) => (
+    <View key={row[0]} style={styles.row}>
+      {row.map(renderIconCell)}
+      {row.length < GRID_COLUMNS
+        ? Array.from({ length: GRID_COLUMNS - row.length }).map((_, padIdx) => (
+            <View key={`pad_${padIdx}`} style={styles.cellPlaceholder} />
+          ))
+        : null}
+    </View>
+  );
 
   const sheetHeader = (
     <View
@@ -368,7 +374,7 @@ export function AccountIconPickerSheet({
               </Text>
             </View>
           ) : (
-            renderRows(searchRows)
+            searchRows.map(renderRow)
           )
         ) : (
           /* 分组横向分页：每组一页 4 列网格，页内独立纵向滚动；
@@ -396,11 +402,18 @@ export function AccountIconPickerSheet({
               handlePagerSettled(e);
             }}
           >
-            {ACCOUNT_ICON_GROUPS.map((group) => {
+            {ACCOUNT_ICON_GROUPS.map((group, index) => {
+              // 银行图标数量多：只渲染当前页与左右相邻页，页内再按可视区虚拟化
+              const mounted = Math.abs(index - activeGroupIndex) <= 1;
               const rows = chunkIntoRows(group.icons, GRID_COLUMNS);
               return (
                 <View key={group.key} style={styles.page}>
-                  <ScrollView
+                  <FlatList
+                    data={mounted ? rows : []}
+                    keyExtractor={(row) => row[0] ?? ''}
+                    renderItem={({ item }) => renderRow(item)}
+                    initialNumToRender={8}
+                    windowSize={5}
                     style={styles.pageScroll}
                     scrollEnabled={expanded}
                     bounces={false}
@@ -414,9 +427,7 @@ export function AccountIconPickerSheet({
                         paddingBottom: theme.spacing.xl,
                       },
                     ]}
-                  >
-                    {renderRows(rows)}
-                  </ScrollView>
+                  />
                 </View>
               );
             })}

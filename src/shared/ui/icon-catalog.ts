@@ -4,6 +4,7 @@
  * - 账户图标覆盖 9 个分组（通用、支付与App/国内银行/国际卡/专户各分全彩与线框两组，组内纯净），双模式品牌图标以两种变体分组罗列；
  * - 统一提供中英文关键词检索、展示名查询与兼容 `brand:` / `brand-line:` 的分组定位。
  */
+import { IFONT_BANK_SEEDS, type IfontBankSeed } from './icongo-vectors';
 import { getBrandIconSpec, toBrandIconVariant } from './brand-icons';
 
 export interface IconCatalogGroup {
@@ -489,6 +490,13 @@ const ACCOUNT_GENERAL_GROUP: IconCatalogGroup = {
     'mci:currency-eur',
     'mci:currency-jpy',
     'mci:currency-gbp',
+    'mci:gold',
+    'ant:stock',
+    'ant:fund',
+    'ant:insurance',
+    'ant:property-safety',
+    'mci:chart-areaspline',
+    'mci:briefcase-outline',
   ],
 };
 
@@ -526,44 +534,27 @@ const ACCOUNT_PAYMENT_GROUP: IconCatalogGroup = {
   ],
 };
 
+/** 境内银行：国有与股份制（含互联网银行）、城商行、农商与农信三组 */
+function bankIconNames(group: IfontBankSeed['group']): string[] {
+  return IFONT_BANK_SEEDS.filter((seed) => seed.group === group).map((seed) => `brand:${seed.id}`);
+}
+
 const ACCOUNT_BANKS_CN_GROUP: IconCatalogGroup = {
   key: 'banks_cn',
-  label: '国内银行',
-  icons: [
-    'brand:bank-icbc',
-    'brand:bank-ccb',
-    'brand:bank-abc',
-    'brand:bank-boc',
-    'brand:bank-bocom',
-    'brand:bank-psbc',
-    'brand:bank-cmb',
-    'brand:bank-spdb',
-    'brand:bank-cib',
-    'brand:bank-citic',
-    'brand:bank-ceb',
-    'brand:bank-cmbc',
-    'brand:bank-pab',
-    'brand:bank-cgb',
-    'brand:bank-hxb',
-    'brand:bank-czb',
-    'brand:bank-egb',
-    'brand:bank-cbhb',
-    'brand:bank-bob',
-    'brand:bank-bos',
-    'brand:bank-nbcb',
-    'brand:bank-jsb',
-    'brand:bank-njcb',
-    'brand:bank-hsb',
-    'brand:bank-hzb',
-    'brand:bank-bocd',
-    'brand:bank-cqcb',
-    'brand:bank-gzcb',
-    'brand:bank-szb',
-    'brand:bank-rcb',
-    'brand:bank-srcb',
-    'brand:bank-webank',
-    'brand:bank-mybank',
-  ],
+  label: '银行',
+  icons: [...bankIconNames('national'), 'brand:bank-webank', 'brand:bank-mybank'],
+};
+
+const ACCOUNT_BANKS_CITY_GROUP: IconCatalogGroup = {
+  key: 'banks_city',
+  label: '城商行',
+  icons: bankIconNames('city'),
+};
+
+const ACCOUNT_BANKS_RURAL_GROUP: IconCatalogGroup = {
+  key: 'banks_rural',
+  label: '农商农信',
+  icons: bankIconNames('rural'),
 };
 
 const ACCOUNT_GLOBAL_CARDS_GROUP: IconCatalogGroup = {
@@ -601,13 +592,6 @@ const ACCOUNT_SPECIAL_GROUP: IconCatalogGroup = {
     'brand:fund-account',
     'brand:campus-card',
     'brand:transit-card',
-    'mci:gold',
-    'ant:stock',
-    'ant:fund',
-    'ant:insurance',
-    'ant:property-safety',
-    'mci:chart-areaspline',
-    'mci:briefcase-outline',
   ],
 };
 
@@ -615,6 +599,8 @@ export const ACCOUNT_ICON_GROUPS: readonly IconCatalogGroup[] = [
   ACCOUNT_GENERAL_GROUP,
   ...splitBrandGroupByMode(ACCOUNT_PAYMENT_GROUP),
   ...splitBrandGroupByMode(ACCOUNT_BANKS_CN_GROUP),
+  ...splitBrandGroupByMode(ACCOUNT_BANKS_CITY_GROUP),
+  ...splitBrandGroupByMode(ACCOUNT_BANKS_RURAL_GROUP),
   ...splitBrandGroupByMode(ACCOUNT_GLOBAL_CARDS_GROUP),
   ...splitBrandGroupByMode(ACCOUNT_SPECIAL_GROUP),
 ];

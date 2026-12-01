@@ -1,12 +1,12 @@
 /**
  * 商业 App、主流电子支付、国内商业银行、国际卡组织与专户双模式矢量品牌扩展包。
- * - 全部 117 项品牌图标均由真实 SVG 矢量路径驱动（来源：jaywcjlove/icongo 的 @icongo/bl、@icongo/lg、@icongo/ccp、@icongo/si 以及 24×24 原生双模式几何矢量），彻底杜绝单字文字替代；
+ * - 境内银行全彩 logo 采用 iconfont 合集 23316，其余真实 SVG 矢量路径驱动（来源：jaywcjlove/icongo 的 @icongo/bl、@icongo/lg、@icongo/ccp、@icongo/si 以及 24×24 原生双模式几何矢量），彻底杜绝单字文字替代；
  * - 支持双前缀存储与渲染：
  *   1. `brand:<id>`：全彩官方矢量风格；
  *   2. `brand-line:<id>`：与 ZeroTally 默认 UI 一致的透明极简线框风格；
  * - 分类图标恒以线框展示（存量 `brand:` 数据由 `toCategoryLineIcon` 仅在分类渲染语境映射，不改存储）；账户图标按各自选择的全彩/线框渲染。
  */
-import { BRAND_VECTOR_ASSETS, type BrandVectorAsset } from './icongo-vectors';
+import { BRAND_VECTOR_ASSETS, IFONT_BANK_SEEDS, type BrandVectorAsset } from './icongo-vectors';
 
 export const BRAND_ICON_PREFIX = 'brand:';
 export const BRAND_LINE_ICON_PREFIX = 'brand-line:';
@@ -157,7 +157,18 @@ const BRAND_SEEDS: readonly BrandSeed[] = [
   { id: 'tesla', label: 'Tesla', keywords: '特斯拉 充电 新能源 汽车 tesla' },
 ];
 
-export const BRAND_ICONS: readonly BrandIconSpec[] = BRAND_SEEDS.map((seed) => ({
+/** 手工维护的主流银行保留既有名称与关键词，其余境内银行由 iconfont 目录补齐 */
+const CURATED_IDS = new Set(BRAND_SEEDS.map((seed) => seed.id));
+const ALL_BRAND_SEEDS: readonly BrandSeed[] = [
+  ...BRAND_SEEDS,
+  ...IFONT_BANK_SEEDS.filter((seed) => !CURATED_IDS.has(seed.id)).map((seed) => ({
+    id: seed.id,
+    label: seed.label,
+    keywords: [seed.label, ...seed.aliases, '银行 储蓄卡 信用卡 bank'].join(' '),
+  })),
+];
+
+export const BRAND_ICONS: readonly BrandIconSpec[] = ALL_BRAND_SEEDS.map((seed) => ({
   ...seed,
   name: `${BRAND_ICON_PREFIX}${seed.id}`,
   lineName: `${BRAND_LINE_ICON_PREFIX}${seed.id}`,

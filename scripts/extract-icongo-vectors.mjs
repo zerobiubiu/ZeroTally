@@ -2,6 +2,7 @@
 /**
  * 从已安装的 jaywcjlove/icongo 图标包（@icongo/bl、@icongo/ccp、@icongo/lg、@icongo/si）
  * 精选提取真实 SVG 矢量路径，并与本土高频金融/民生服务的双模式几何矢量图标合并，
+ * 境内银行采用 iconfont 合集 23316（scripts/vendor/iconfont-23316）的全彩 logo 覆盖，
  * 生成离线静态注册表 src/shared/ui/icongo-vectors.ts（全彩 + 线框双模式，零运行期外部依赖）。
  *
  * 运行方式：node scripts/extract-icongo-vectors.mjs
@@ -269,25 +270,41 @@ function computeSquareViewBoxFromElements(elements, fallbackViewBox, paddingRati
  * - 自动拟合正方形紧凑 viewBox，使全彩与线框模式下银行标视觉尺度与默认图标一致。
  */
 function extractBankRect(exportName) {
-  const tree = loadIcongoSvgTree('@icongo/bl', exportName);
-  const all = flattenElements(tree);
-  // 第 0 条为 #FFF 圆角底块
+  return buildBankAsset(flattenElements(loadIcongoSvgTree('@icongo/bl', exportName)), exportName);
+}
+
+const IFONT_DIR = path.join(ROOT_DIR, 'scripts/vendor/iconfont-23316');
+const IFONT_BANKS = JSON.parse(fs.readFileSync(path.join(IFONT_DIR, 'banks.json'), 'utf8'));
+
+/** 读取 iconfont 银行 SVG（入库时已校验只含 path 的 d 与 fill） */
+function extractIconfontBank(bank) {
+  const svg = fs.readFileSync(path.join(IFONT_DIR, `${bank.iconfontId}.svg`), 'utf8');
+  const elements = [...svg.matchAll(/<path d="([^"]+)"(?: fill="([^"]+)")?\/>/g)].map(
+    ([, d, fill]) => ({ tag: 'path', d, ...(fill ? { fill } : {}) })
+  );
+  return buildBankAsset(elements, bank.label);
+}
+
+function buildBankAsset(all, exportName) {
+  // 第 0 条为铺满 1024 画布的圆角底块：白色剥离，彩色底块属于官方图形则保留并满幅展示
   const first = all[0];
+  const bounds = first?.tag === 'path' && first.d ? estimatePathBounds(first.d) : null;
+  const isFullPlate = bounds !== null && bounds.maxX - bounds.minX >= 1000;
   const isWhiteBackdrop =
-    first &&
-    first.tag === 'path' &&
-    first.fill &&
-    first.fill.toUpperCase() === '#FFF' &&
-    first.d &&
-    /^M22[45]/.test(first.d);
+    Boolean(first?.fill) &&
+    ['#FFF', '#FFFFFF'].includes(first.fill.toUpperCase()) &&
+    (isFullPlate || /^M22[45]/.test(first.d));
   const emblem = (isWhiteBackdrop ? all.slice(1) : all).map((el) => ({
     ...el,
     fill: el.fill ?? '#111827',
   }));
+  const isColorPlate = isFullPlate && !isWhiteBackdrop;
   if (emblem.length === 0) {
     throw new Error(`银行图标剥离底块后为空: ${exportName}`);
   }
-  const colorVb = computeSquareViewBoxFromElements(emblem, '140 140 744 744', 0.06);
+  const colorVb = isColorPlate
+    ? '0 0 1024 1024'
+    : computeSquareViewBoxFromElements(emblem, '140 140 744 744', 0.06);
   const outlineVb = computeSquareViewBoxFromElements(emblem, '110 110 804 804', 0.11);
   const vbSide = Number(outlineVb.split(' ')[2]) || 800;
   // 按 22px 渲染约 1.15px 视觉线宽精确归一化
@@ -301,8 +318,8 @@ function extractBankRect(exportName) {
       outlineStrokeWidth,
       outlineViewBox: outlineVb,
     },
-    colorPlateBg: '#FFFFFF',
-    colorPlateBorder: true,
+    colorPlateBg: isColorPlate ? emblem[0].fill : '#FFFFFF',
+    colorPlateBorder: !isColorPlate,
     colorPlatePadding: 0.12,
   };
 }
@@ -951,11 +968,16 @@ const ASSETS = {
   tesla: extractSimpleIcon('SITesla', '#CC0000', '#FFFFFF'),
 };
 
+for (const bank of IFONT_BANKS) {
+  ASSETS[bank.id] = extractIconfontBank(bank);
+}
+
 const totalIcons = Object.keys(ASSETS).length;
 const header = `/**
  * 自动生成的离线矢量图标注册表（由 scripts/extract-icongo-vectors.mjs 生成）。
  * 数据来源：
  * - jaywcjlove/icongo（@icongo/bl 银行行徽、@icongo/lg 多色品牌标、@icongo/ccp 卡面线框、@icongo/si Simple Icons）
+ * - iconfont 合集 23316（境内银行全彩 logo）
  * - 本土高频金融/民生服务 24x24 原生双模式几何矢量（全彩 + 线框）
  *
  * 请勿手工编辑本文件；如需新增图标，请更新 scripts/extract-icongo-vectors.mjs 并重新运行。
@@ -1003,7 +1025,25 @@ export interface BrandVectorAsset {
   outline?: SvgIconGraphic;
 }
 
-export const BRAND_VECTOR_ASSETS: Readonly<Record<string, BrandVectorAsset>> = ${JSON.stringify(ASSETS, null, 2)};
+export interface IfontBankSeed {
+  id: string;
+  label: string;
+  group: 'national' | 'city' | 'rural';
+  aliases: readonly string[];
+}
+
+export const BRAND_VECTOR_ASSETS: Readonly<Record<string, BrandVectorAsset>> = {
+${Object.entries(ASSETS)
+  .map(([id, asset]) => `  ${JSON.stringify(id)}: ${JSON.stringify(asset)},`)
+  .join('\n')}
+};
+
+/** iconfont 合集 23316 的境内银行目录（展示名、分组与同图别名） */
+export const IFONT_BANK_SEEDS: readonly IfontBankSeed[] = ${JSON.stringify(
+  IFONT_BANKS.map(({ id, label, group, aliases }) => ({ id, label, group, aliases: aliases ?? [] })),
+  null,
+  2
+)};
 `;
 
 fs.writeFileSync(OUTPUT_FILE, header, 'utf8');

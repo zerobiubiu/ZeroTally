@@ -88,6 +88,7 @@
 | [changes/0068-docs-tutorial-and-rules-sync.md](changes/0068-docs-tutorial-and-rules-sync.md) | 变更记录 | 已执行 | 同步首启教程与手势技巧页至 v2.2.0 交互、AGENTS 写入用户向文案同步规则、修复变更索引缺列断表并补齐用例导航与 README 亮点（v2.2.0） |
 | [changes/0065-account-dashboard.md](changes/0065-account-dashboard.md) | 变更记录 | 已执行 | 新增单账户统计看板（账户视角累计收支 / 30 天与 12 月趋势 / 分类构成 / 月度对照）与账户详情标题栏「看板 / 编辑」双按钮（v2.2.0） |
 | [changes/0069-ledger-integrity-logging-and-backup-fixes.md](changes/0069-ledger-integrity-logging-and-backup-fixes.md) | 变更记录 | 已执行 | 修复账期归属与还款抵扣、重复计息与重复入账、日志丢失与截断、自动备份漏传、真机外键失效、到期提醒；新增还款归属账期与对方子账 |
+| [changes/0070-iconfont-domestic-bank-icons.md](changes/0070-iconfont-domestic-bank-icons.md) | 变更记录 | 已执行 | 境内银行改用 iconfont 合集 23316 全彩 logo（219 家），选择器按页按需渲染 |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 
 ## 文档规范

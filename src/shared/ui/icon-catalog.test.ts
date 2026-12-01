@@ -25,7 +25,7 @@ import {
   getIconDisplayLabel,
   searchIconsInGroups,
 } from './icon-catalog';
-import { BRAND_VECTOR_ASSETS } from './icongo-vectors';
+import { BRAND_VECTOR_ASSETS, IFONT_BANK_SEEDS } from './icongo-vectors';
 
 function isKnownVectorGlyph(icon: string): boolean {
   if (icon.startsWith('mci:')) {
@@ -115,7 +115,7 @@ describe('icon-catalog 分类与账户扩展图标库及 icongo 双模式矢量�
     expect(toCategoryLineIcon('mci:gold')).toBe('mci:gold');
   });
 
-  it('全彩/线框配对一一对应：117 项品牌两侧 id 一致、线框图形非空、无单变体幽灵配对', () => {
+  it('全彩/线框配对一一对应：全部品牌两侧 id 一致、线框图形非空、无单变体幽灵配对', () => {
     // 注册表与矢量资产一一对齐（无孤儿、无缺失），每个 id 同时具备 brand: 与 brand-line: 两个名字
     expect(BRAND_ICONS.length).toBe(Object.keys(BRAND_VECTOR_ASSETS).length);
     const unpaired: string[] = [];
@@ -137,6 +137,20 @@ describe('icon-catalog 分类与账户扩展图标库及 icongo 双模式矢量�
     expect(unpaired).toEqual([]);
   });
 
+  it('境内银行全部采用 iconfont 合集 23316，均可在账户选择器中选到', () => {
+    expect(IFONT_BANK_SEEDS.length).toBe(219);
+    const selectable = new Set(ALL_ACCOUNT_CATALOG_ICONS);
+    for (const seed of IFONT_BANK_SEEDS) {
+      expect(selectable.has(`brand:${seed.id}`)).toBe(true);
+      expect(selectable.has(`brand-line:${seed.id}`)).toBe(true);
+      const asset = getBrandVectorAsset(`brand:${seed.id}`);
+      // 白色底板已剥离，且每条路径都有颜色
+      expect(asset!.color.elements.length).toBeGreaterThan(0);
+      expect(asset!.color.elements.every((el) => Boolean(el.d && el.fill))).toBe(true);
+      expect(asset!.color.elements[0]!.fill!.toUpperCase()).not.toBe('#FFFFFF');
+    }
+  });
+
   it('全部分类图标均有效且无同组重复，规模覆盖 340+ 项', () => {
     expect(CATEGORY_ICON_GROUPS.length).toBeGreaterThanOrEqual(13);
     expect(ALL_CATALOG_ICONS.length).toBeGreaterThanOrEqual(340);
@@ -156,8 +170,8 @@ describe('icon-catalog 分类与账户扩展图标库及 icongo 双模式矢量�
     expect(missing).toEqual([]);
   });
 
-  it('账户图标按全彩/线框拆分纯净分组（通用 + 4 组双模式），全部有效且无同组重复', () => {
-    expect(ACCOUNT_ICON_GROUPS.length).toBe(9);
+  it('账户图标按全彩/线框拆分纯净分组（通用 + 6 组双模式），全部有效且无同组重复', () => {
+    expect(ACCOUNT_ICON_GROUPS.length).toBe(13);
     expect(ALL_ACCOUNT_CATALOG_ICONS.length).toBeGreaterThanOrEqual(180);
 
     // 品牌分组组内纯净：全彩组只含 brand:，线框组只含 brand-line:，绝不混排
@@ -176,7 +190,7 @@ describe('icon-catalog 分类与账户扩展图标库及 icongo 双模式矢量�
     }
 
     // 每个全彩品牌分组都有同序对应的线框分组
-    for (const key of ['payment_apps', 'banks_cn', 'global_cards', 'special']) {
+    for (const key of ['payment_apps', 'banks_cn', 'banks_city', 'banks_rural', 'global_cards', 'special']) {
       const colorGroup = ACCOUNT_ICON_GROUPS.find((g) => g.key === key);
       const lineGroup = ACCOUNT_ICON_GROUPS.find((g) => g.key === `${key}_line`);
       expect(colorGroup).toBeDefined();

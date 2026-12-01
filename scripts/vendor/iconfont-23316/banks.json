@@ -1,0 +1,1330 @@
+[
+ {
+  "id": "bank-psbc",
+  "iconfontId": 15123586,
+  "label": "邮政储蓄银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-icbc",
+  "iconfontId": 15132946,
+  "label": "工商银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-abc",
+  "iconfontId": 15133167,
+  "label": "农业银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-boc",
+  "iconfontId": 15133316,
+  "label": "中国银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-ccb",
+  "iconfontId": 15133351,
+  "label": "建设银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-bocom",
+  "iconfontId": 15134408,
+  "label": "交通银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-citic",
+  "iconfontId": 15134462,
+  "label": "中信银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-ceb",
+  "iconfontId": 15135017,
+  "label": "光大银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-hxb",
+  "iconfontId": 15135076,
+  "label": "华夏银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-cmbc",
+  "iconfontId": 15135113,
+  "label": "民生银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-cgb",
+  "iconfontId": 15135134,
+  "label": "广发银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-cmb",
+  "iconfontId": 15135205,
+  "label": "招商银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-cib",
+  "iconfontId": 15135214,
+  "label": "兴业银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-spdb",
+  "iconfontId": 15135264,
+  "label": "浦发银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-pab",
+  "iconfontId": 15148804,
+  "label": "平安银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-egb",
+  "iconfontId": 15148855,
+  "label": "恒丰银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-cbhb",
+  "iconfontId": 15148881,
+  "label": "渤海银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-czb",
+  "iconfontId": 15148946,
+  "label": "浙商银行",
+  "group": "national"
+ },
+ {
+  "id": "bank-bob",
+  "iconfontId": 15152025,
+  "label": "北京银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15152031",
+  "iconfontId": 15152031,
+  "label": "秦皇岛银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15152034",
+  "iconfontId": 15152034,
+  "label": "承德银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15152035",
+  "iconfontId": 15152035,
+  "label": "唐山银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15152036",
+  "iconfontId": 15152036,
+  "label": "沧州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15152037",
+  "iconfontId": 15152037,
+  "label": "廊坊银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15152038",
+  "iconfontId": 15152038,
+  "label": "天津银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15152039",
+  "iconfontId": 15152039,
+  "label": "河北银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15152040",
+  "iconfontId": 15152040,
+  "label": "邯郸市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15152041",
+  "iconfontId": 15152041,
+  "label": "保定银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15152043",
+  "iconfontId": 15152043,
+  "label": "邢台银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178153",
+  "iconfontId": 15178153,
+  "label": "湖州市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178154",
+  "iconfontId": 15178154,
+  "label": "锦州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178155",
+  "iconfontId": 15178155,
+  "label": "阜新银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178156",
+  "iconfontId": 15178156,
+  "label": "大连银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178157",
+  "iconfontId": 15178157,
+  "label": "张家口银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178158",
+  "iconfontId": 15178158,
+  "label": "鞍山银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178159",
+  "iconfontId": 15178159,
+  "label": "铁岭银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178160",
+  "iconfontId": 15178160,
+  "label": "吉林银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178161",
+  "iconfontId": 15178161,
+  "label": "宁波通商银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178162",
+  "iconfontId": 15178162,
+  "label": "大同银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178163",
+  "iconfontId": 15178163,
+  "label": "乌海银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178164",
+  "iconfontId": 15178164,
+  "label": "盛京银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178165",
+  "iconfontId": 15178165,
+  "label": "金华银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178166",
+  "iconfontId": 15178166,
+  "label": "包商银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-jsb",
+  "iconfontId": 15178167,
+  "label": "江苏银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178168",
+  "iconfontId": 15178168,
+  "label": "泰隆银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178169",
+  "iconfontId": 15178169,
+  "label": "大庆市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178170",
+  "iconfontId": 15178170,
+  "label": "台州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178171",
+  "iconfontId": 15178171,
+  "label": "抚顺银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178172",
+  "iconfontId": 15178172,
+  "label": "阳泉市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178174",
+  "iconfontId": 15178174,
+  "label": "盘锦银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178175",
+  "iconfontId": 15178175,
+  "label": "营口银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178176",
+  "iconfontId": 15178176,
+  "label": "长治银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178177",
+  "iconfontId": 15178177,
+  "label": "浙江稠州商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178178",
+  "iconfontId": 15178178,
+  "label": "湖州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-hzb",
+  "iconfontId": 15178179,
+  "label": "杭州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178180",
+  "iconfontId": 15178180,
+  "label": "朝阳银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178181",
+  "iconfontId": 15178181,
+  "label": "葫芦岛银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178183",
+  "iconfontId": 15178183,
+  "label": "浙江民泰商行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178187",
+  "iconfontId": 15178187,
+  "label": "辽阳银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178189",
+  "iconfontId": 15178189,
+  "label": "晋商银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178191",
+  "iconfontId": 15178191,
+  "label": "丹东银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178195",
+  "iconfontId": 15178195,
+  "label": "晋城银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178197",
+  "iconfontId": 15178197,
+  "label": "龙江银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178198",
+  "iconfontId": 15178198,
+  "label": "鄂尔多斯银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178200",
+  "iconfontId": 15178200,
+  "label": "温州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-szb",
+  "iconfontId": 15178201,
+  "label": "苏州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-njcb",
+  "iconfontId": 15178205,
+  "label": "南京银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178225",
+  "iconfontId": 15178225,
+  "label": "哈尔滨银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178306",
+  "iconfontId": 15178306,
+  "label": "绍兴银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-nbcb",
+  "iconfontId": 15178499,
+  "label": "宁波银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15178500",
+  "iconfontId": 15178500,
+  "label": "江苏长江商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-bos",
+  "iconfontId": 15178598,
+  "label": "上海银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742173",
+  "iconfontId": 15742173,
+  "label": "安顺市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-bocd",
+  "iconfontId": 15742174,
+  "label": "成都银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742177",
+  "iconfontId": 15742177,
+  "label": "重庆三峡银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742179",
+  "iconfontId": 15742179,
+  "label": "达州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-cqcb",
+  "iconfontId": 15742182,
+  "label": "重庆银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742183",
+  "iconfontId": 15742183,
+  "label": "富滇银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742185",
+  "iconfontId": 15742185,
+  "label": "甘肃银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742186",
+  "iconfontId": 15742186,
+  "label": "贵阳银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742187",
+  "iconfontId": 15742187,
+  "label": "贵州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742188",
+  "iconfontId": 15742188,
+  "label": "兰州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742189",
+  "iconfontId": 15742189,
+  "label": "凉山商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742192",
+  "iconfontId": 15742192,
+  "label": "泸州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742193",
+  "iconfontId": 15742193,
+  "label": "绵阳商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742194",
+  "iconfontId": 15742194,
+  "label": "宁夏银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742195",
+  "iconfontId": 15742195,
+  "label": "攀枝花市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742196",
+  "iconfontId": 15742196,
+  "label": "乐山市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742197",
+  "iconfontId": 15742197,
+  "label": "青海银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742198",
+  "iconfontId": 15742198,
+  "label": "石嘴山银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742199",
+  "iconfontId": 15742199,
+  "label": "四川天府银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742200",
+  "iconfontId": 15742200,
+  "label": "西安银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742201",
+  "iconfontId": 15742201,
+  "label": "遂宁银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742202",
+  "iconfontId": 15742202,
+  "label": "雅安市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742203",
+  "iconfontId": 15742203,
+  "label": "宜宾商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742204",
+  "iconfontId": 15742204,
+  "label": "云南红塔银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742205",
+  "iconfontId": 15742205,
+  "label": "长安银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742206",
+  "iconfontId": 15742206,
+  "label": "自贡银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742207",
+  "iconfontId": 15742207,
+  "label": "曲靖市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742208",
+  "iconfontId": 15742208,
+  "label": "长城华西银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742455",
+  "iconfontId": 15742455,
+  "label": "安阳银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742456",
+  "iconfontId": 15742456,
+  "label": "广东华兴银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742457",
+  "iconfontId": 15742457,
+  "label": "广西北部湾银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742458",
+  "iconfontId": 15742458,
+  "label": "华融湘江银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-gzcb",
+  "iconfontId": 15742459,
+  "label": "广州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742460",
+  "iconfontId": 15742460,
+  "label": "汉口银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742463",
+  "iconfontId": 15742463,
+  "label": "鹤壁银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742464",
+  "iconfontId": 15742464,
+  "label": "湖北银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742465",
+  "iconfontId": 15742465,
+  "label": "焦作市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742467",
+  "iconfontId": 15742467,
+  "label": "开封市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742468",
+  "iconfontId": 15742468,
+  "label": "洛阳银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742469",
+  "iconfontId": 15742469,
+  "label": "华润银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742470",
+  "iconfontId": 15742470,
+  "label": "广东南粤银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742472",
+  "iconfontId": 15742472,
+  "label": "三湘银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742473",
+  "iconfontId": 15742473,
+  "label": "柳州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742474",
+  "iconfontId": 15742474,
+  "label": "长沙银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-hsb",
+  "iconfontId": 15742475,
+  "label": "徽商银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742476",
+  "iconfontId": 15742476,
+  "label": "桂林银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742477",
+  "iconfontId": 15742477,
+  "label": "商丘市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742479",
+  "iconfontId": 15742479,
+  "label": "中原银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742480",
+  "iconfontId": 15742480,
+  "label": "平顶山银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742481",
+  "iconfontId": 15742481,
+  "label": "周口银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742483",
+  "iconfontId": 15742483,
+  "label": "郑州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742485",
+  "iconfontId": 15742485,
+  "label": "许昌银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742489",
+  "iconfontId": 15742489,
+  "label": "新乡银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742493",
+  "iconfontId": 15742493,
+  "label": "信阳银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742498",
+  "iconfontId": 15742498,
+  "label": "东莞银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15742500",
+  "iconfontId": 15742500,
+  "label": "南阳银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744633",
+  "iconfontId": 15744633,
+  "label": "德州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744634",
+  "iconfontId": 15744634,
+  "label": "东营银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744637",
+  "iconfontId": 15744637,
+  "label": "福建海峡银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744640",
+  "iconfontId": 15744640,
+  "label": "赣州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744641",
+  "iconfontId": 15744641,
+  "label": "哈密市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744644",
+  "iconfontId": 15744644,
+  "label": "汇和银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744645",
+  "iconfontId": 15744645,
+  "label": "济宁银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744646",
+  "iconfontId": 15744646,
+  "label": "江西银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744648",
+  "iconfontId": 15744648,
+  "label": "九江银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744649",
+  "iconfontId": 15744649,
+  "label": "景德镇商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744650",
+  "iconfontId": 15744650,
+  "label": "库尔勒市商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744651",
+  "iconfontId": 15744651,
+  "label": "昆仑银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744652",
+  "iconfontId": 15744652,
+  "label": "莱商银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744654",
+  "iconfontId": 15744654,
+  "label": "临商银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744655",
+  "iconfontId": 15744655,
+  "label": "齐商银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744656",
+  "iconfontId": 15744656,
+  "label": "青岛银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744657",
+  "iconfontId": 15744657,
+  "label": "日照银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744658",
+  "iconfontId": 15744658,
+  "label": "厦门银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744659",
+  "iconfontId": 15744659,
+  "label": "威海商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744660",
+  "iconfontId": 15744660,
+  "label": "齐鲁银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744661",
+  "iconfontId": 15744661,
+  "label": "潍坊银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744662",
+  "iconfontId": 15744662,
+  "label": "泰安银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744663",
+  "iconfontId": 15744663,
+  "label": "乌鲁木齐商业银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744664",
+  "iconfontId": 15744664,
+  "label": "西藏银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744665",
+  "iconfontId": 15744665,
+  "label": "枣庄银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744666",
+  "iconfontId": 15744666,
+  "label": "烟台银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744679",
+  "iconfontId": 15744679,
+  "label": "上饶银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15744692",
+  "iconfontId": 15744692,
+  "label": "泉州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15746231",
+  "iconfontId": 15746231,
+  "label": "安徽舒城农村商业银行",
+  "group": "rural"
+ },
+ {
+  "id": "bank-rcb",
+  "iconfontId": 15746232,
+  "label": "北京农商银行",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746234",
+  "iconfontId": 15746234,
+  "label": "北京顺义银座村镇银行",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746235",
+  "iconfontId": 15746235,
+  "label": "常熟农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746236",
+  "iconfontId": 15746236,
+  "label": "沧州融信农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746238",
+  "iconfontId": 15746238,
+  "label": "池州九华农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746239",
+  "iconfontId": 15746239,
+  "label": "重庆农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746240",
+  "iconfontId": 15746240,
+  "label": "东莞农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746241",
+  "iconfontId": 15746241,
+  "label": "佛山农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746243",
+  "iconfontId": 15746243,
+  "label": "高明农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746244",
+  "iconfontId": 15746244,
+  "label": "杭州联合银行",
+  "group": "city",
+  "aliases": [
+   "路程农村合作银行",
+   "路桥农村合作银行",
+   "台州农村合作银行",
+   "浙江农村信用社联合社"
+  ]
+ },
+ {
+  "id": "bank-if-15746245",
+  "iconfontId": 15746245,
+  "label": "广东农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746246",
+  "iconfontId": 15746246,
+  "label": "广东揭阳农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746247",
+  "iconfontId": 15746247,
+  "label": "合肥科技农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746248",
+  "iconfontId": 15746248,
+  "label": "广西农村信用社",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746250",
+  "iconfontId": 15746250,
+  "label": "洪都农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746252",
+  "iconfontId": 15746252,
+  "label": "惠州农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746253",
+  "iconfontId": 15746253,
+  "label": "建湖农商",
+  "group": "rural",
+  "aliases": [
+   "江苏句容农商",
+   "连云港东方农商"
+  ]
+ },
+ {
+  "id": "bank-if-15746254",
+  "iconfontId": 15746254,
+  "label": "江门农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746256",
+  "iconfontId": 15746256,
+  "label": "江南农村商业银行",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746257",
+  "iconfontId": 15746257,
+  "label": "江苏靖江农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746258",
+  "iconfontId": 15746258,
+  "label": "江苏兴化农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746259",
+  "iconfontId": 15746259,
+  "label": "江苏如皋农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746260",
+  "iconfontId": 15746260,
+  "label": "江苏扬州农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746261",
+  "iconfontId": 15746261,
+  "label": "黄河农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746262",
+  "iconfontId": 15746262,
+  "label": "江阴农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746263",
+  "iconfontId": 15746263,
+  "label": "江苏宜兴农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746264",
+  "iconfontId": 15746264,
+  "label": "九台农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746267",
+  "iconfontId": 15746267,
+  "label": "昆山农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746268",
+  "iconfontId": 15746268,
+  "label": "陆丰农村信用社",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746271",
+  "iconfontId": 15746271,
+  "label": "马鞍山农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746272",
+  "iconfontId": 15746272,
+  "label": "南海农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746273",
+  "iconfontId": 15746273,
+  "label": "江苏射阳农商银行",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746274",
+  "iconfontId": 15746274,
+  "label": "南通农商银行",
+  "group": "rural"
+ },
+ {
+  "id": "bank-srcb",
+  "iconfontId": 15746276,
+  "label": "上海农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746277",
+  "iconfontId": 15746277,
+  "label": "顺德农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746278",
+  "iconfontId": 15746278,
+  "label": "深圳农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746280",
+  "iconfontId": 15746280,
+  "label": "泰州农村商业银行",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746281",
+  "iconfontId": 15746281,
+  "label": "天津农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746282",
+  "iconfontId": 15746282,
+  "label": "吴江农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746283",
+  "iconfontId": 15746283,
+  "label": "湖滨农商",
+  "group": "rural",
+  "aliases": [
+   "栾川农商",
+   "许昌魏都农商"
+  ]
+ },
+ {
+  "id": "bank-if-15746284",
+  "iconfontId": 15746284,
+  "label": "无锡农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746285",
+  "iconfontId": 15746285,
+  "label": "芜湖扬子农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746286",
+  "iconfontId": 15746286,
+  "label": "新会农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746287",
+  "iconfontId": 15746287,
+  "label": "江门融合农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746288",
+  "iconfontId": 15746288,
+  "label": "新沂农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746289",
+  "iconfontId": 15746289,
+  "label": "伊川农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746290",
+  "iconfontId": 15746290,
+  "label": "湖南华容农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746291",
+  "iconfontId": 15746291,
+  "label": "湖南省农村信用社",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746292",
+  "iconfontId": 15746292,
+  "label": "山东省农村信用社",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746293",
+  "iconfontId": 15746293,
+  "label": "中山农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746294",
+  "iconfontId": 15746294,
+  "label": "珠海农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746295",
+  "iconfontId": 15746295,
+  "label": "紫金农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746296",
+  "iconfontId": 15746296,
+  "label": "太仓农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746297",
+  "iconfontId": 15746297,
+  "label": "武汉农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746300",
+  "iconfontId": 15746300,
+  "label": "清远农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746301",
+  "iconfontId": 15746301,
+  "label": "张家港农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746311",
+  "iconfontId": 15746311,
+  "label": "长春农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746319",
+  "iconfontId": 15746319,
+  "label": "天津滨海农商",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15746861",
+  "iconfontId": 15746861,
+  "label": "中德住房储蓄银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15748015",
+  "iconfontId": 15748015,
+  "label": "萧山农村合作银行",
+  "group": "rural"
+ },
+ {
+  "id": "bank-if-15748018",
+  "iconfontId": 15748018,
+  "label": "鄞州银行",
+  "group": "city"
+ },
+ {
+  "id": "bank-if-15748023",
+  "iconfontId": 15748023,
+  "label": "武汉众邦银行",
+  "group": "city"
+ }
+]
