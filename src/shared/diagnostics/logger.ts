@@ -104,6 +104,7 @@ interface FileSystemModuleLike {
 }
 
 let entries: DiagnosticEntry[] = [];
+let unlocked = false;
 let enabled = true;
 let cleanup: DiagnosticCleanupPolicy = { ...DEFAULT_DIAGNOSTIC_CLEANUP_POLICY };
 let hydrated = false;
@@ -320,19 +321,26 @@ function schedulePersist(): void {
   }, 600);
 }
 
-async function readHistoryFromDisk(): Promise<void> {
+async function readHistoryFromDisk(): Promise<boolean> {
   const fsMod = await loadFileSystemModule();
   if (!fsMod) {
-    return;
+    return true;
   }
   try {
     const file = new fsMod.File(fsMod.Paths.document, DIAGNOSTICS_FILENAME);
     if (!file.exists) {
-      return;
+      return true;
     }
-    const parsed: unknown = JSON.parse(await file.text());
+    const rawText = await file.text();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(rawText);
+    } catch {
+      // 损坏或旧格式日志文件忽略，允许后续写入覆盖恢复
+      return true;
+    }
     if (!Array.isArray(parsed)) {
-      return;
+      return true;
     }
     const diskEntries = parsed.filter(
       (item): item is DiagnosticEntry =>
@@ -346,10 +354,18 @@ async function readHistoryFromDisk(): Promise<void> {
         typeof (item as DiagnosticEntry).message === 'string'
     );
     const seen = new Set(diskEntries.map((e) => e.id));
-    entries = trimEntries([...diskEntries, ...entries.filter((e) => !seen.has(e.id))]);
+    const merged = [...diskEntries, ...entries.filter((e) => !seen.has(e.id))];
+    const trimmed = trimEntries(merged);
+    entries = trimmed;
     notifyListeners();
+    // 启动裁剪掉历史过期/超限日志后主动调度落盘瘦身
+    if (trimmed.length < diskEntries.length) {
+      schedulePersist();
+    }
+    return true;
   } catch {
-    // 损坏或旧格式日志文件忽略，待下次写入自然覆盖
+    // 瞬时文件 I/O 错误不标记 hydrated=true，避免随后写入冲掉历史日志
+    return false;
   }
 }
 
@@ -357,17 +373,32 @@ async function readHistoryFromDisk(): Promise<void> {
  * 从本地文档目录恢复历史诊断日志（与启动早期内存日志去重合并）；并发调用共享同一次读取。
  */
 export function hydrateDiagnosticLogs(): Promise<void> {
-  hydratePromise ??= readHistoryFromDisk().then(() => {
-    hydrated = true;
-  });
+  if (hydrated) {
+    return Promise.resolve();
+  }
+  hydratePromise ??= readHistoryFromDisk()
+    .then((ok) => {
+      if (ok) {
+        hydrated = true;
+      } else {
+        hydratePromise = null;
+      }
+    })
+    .catch(() => {
+      hydratePromise = null;
+    });
   return hydratePromise;
 }
 
 export function setDiagnosticRuntimeOptions(options: Partial<DiagnosticConfig>): void {
+  if (typeof options.unlocked === 'boolean') {
+    unlocked = options.unlocked;
+  }
   if (typeof options.enabled === 'boolean') {
     enabled = options.enabled;
   }
   const next = normalizeDiagnosticConfig({
+    unlocked,
     enabled,
     maxEntries: options.maxEntries ?? cleanup.maxEntries,
     retentionDays: options.retentionDays ?? cleanup.retentionDays,
@@ -379,13 +410,18 @@ export function setDiagnosticRuntimeOptions(options: Partial<DiagnosticConfig>):
     maxBytes: next.maxBytes,
   };
   policyReady = true;
+  const prevLen = entries.length;
   entries = trimEntries(entries);
   notifyListeners();
+  // 即使采集已关闭，清理策略收紧后仍需调度落盘瘦身磁盘旧日志
+  if (entries.length < prevLen) {
+    schedulePersist();
+  }
 }
 
 export function getDiagnosticRuntimeOptions(): DiagnosticConfig {
   return {
-    unlocked: false,
+    unlocked,
     enabled,
     ...cleanup,
   };

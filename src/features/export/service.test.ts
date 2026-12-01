@@ -116,10 +116,14 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
     // 清空账本并切回浅色，模拟新机或清空后恢复
     await resetDatabase(db);
     await setThemePreferenceSetting(db, 'light');
-    // 模拟本机残留指向旧账本实体的配置，导入后必须被清理
+    // 模拟本机残留的旧账本实体配置与独立功能配置（导入备份中未包含），覆盖恢复后必须一并清理
     await db.run(
       `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)`,
       ['budget_config_v1', '{"enabled":true}', new Date().toISOString()]
+    );
+    await db.run(
+      `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)`,
+      ['daily_reminder_config_v1', '{"enabled":true,"hour":20,"minute":0,"body":"旧提醒"}', new Date().toISOString()]
     );
     expect((await getAllLedger(db)).summary.transactionCount).toBe(0);
 
@@ -134,6 +138,7 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
 
     expect(await getThemePreferenceSetting(db)).toBe('dark');
     expect(await getAppSetting(db, 'budget_config_v1')).toBeNull();
+    expect(await getAppSetting(db, 'daily_reminder_config_v1')).toBeNull();
     expect((await getAccountById(db, DEFAULT_WALLET_ACCOUNT_ID))?.balanceCents).toBe(80000);
     const restoredBank = await getAccountById(db, bank.id);
     expect(restoredBank?.balanceCents).toBe(60000);

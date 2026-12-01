@@ -40,6 +40,8 @@ export interface SettleBalanceSheetProps {
   categories: readonly Category[];
   /** 打开时预填目标金额（分，内部净余额口径：负债为负）；如「利息计入余额」预填当前±应计利息 */
   initialTargetCents?: number | null;
+  /** 是否为「利息计入余额」通道（确认后将同步更新计息起点） */
+  interestPosting?: boolean;
   onClose: () => void;
   onSubmit: (params: {
     targetBalanceCents: number;
@@ -53,6 +55,7 @@ export function SettleBalanceSheet({
   account,
   categories,
   initialTargetCents,
+  interestPosting = false,
   onClose,
   onSubmit,
 }: SettleBalanceSheetProps): React.JSX.Element {
@@ -119,6 +122,14 @@ export function SettleBalanceSheet({
     parsedTargetCents !== null ? parsedTargetCents - account.balanceCents : null;
   const recordType: 'income' | 'expense' | null =
     deltaCents === null || deltaCents === 0 ? null : deltaCents > 0 ? 'income' : 'expense';
+
+  // 与后端模板交易限制对齐：debt/lent 仅支持转账，禁止生成收支平账记录；investment 仅允许收入记录，余额减少（支出方向）禁止生成支出记录
+  const isVirtualTransferOnly =
+    account.templateType === 'debt' || account.templateType === 'lent';
+  const recordDisallowedByDirection =
+    account.templateType === 'investment' && recordType === 'expense';
+  const canGenerateRecord = !isVirtualTransferOnly && !recordDisallowedByDirection;
+  const effectiveGenerateRecord = canGenerateRecord && generateRecord;
 
   const incomeCategories = useMemo(
     () => categories.filter((c) => !c.isArchived && c.type === 'income' && c.parentId === null),
@@ -229,8 +240,9 @@ export function SettleBalanceSheet({
     try {
       await onSubmit({
         targetBalanceCents: parsedTargetCents,
-        generateRecord,
-        categoryId: generateRecord && effectiveCategoryId ? effectiveCategoryId : undefined,
+        generateRecord: effectiveGenerateRecord,
+        categoryId:
+          effectiveGenerateRecord && effectiveCategoryId ? effectiveCategoryId : undefined,
       });
       hapticSuccess();
       sheetRef.current?.dismiss();
@@ -323,8 +335,12 @@ export function SettleBalanceSheet({
       ref={sheetRef}
       visible={visible}
       onClose={onClose}
-      title="平账"
-      subtitle={`${account.name} · 当前${isLiability ? '待还' : '余额'} ${formatCentsToYuan(currentDisplayCents)}`}
+      title={interestPosting ? '利息计入余额' : '平账'}
+      subtitle={
+        interestPosting
+          ? `${account.name} · 确认后将更新余额并顺延计息起点`
+          : `${account.name} · 当前${isLiability ? '待还' : '余额'} ${formatCentsToYuan(currentDisplayCents)}`
+      }
       backdropLabel="关闭平账弹窗"
       expandable={false}
       avoidKeyboard={false}
@@ -434,40 +450,49 @@ export function SettleBalanceSheet({
             ) : null}
           </View>
 
-          {/* 可选生成平账记录 */}
-          <Pressable
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: generateRecord }}
-            onPress={() => {
-              hapticLight();
-              setGenerateRecord((prev) => !prev);
-            }}
-            style={({ pressed }) => [
-              styles.toggleRow,
-              { marginTop: theme.spacing.md },
-              pressed && { opacity: theme.opacity.pressed },
-            ]}
-          >
-            <AppIcon
-              name={generateRecord ? 'checkbox' : 'square-outline'}
-              size={20}
-              color={generateRecord ? theme.colors.action : theme.colors.textMuted}
-            />
-            <Text
-              style={{
-                flex: 1,
-                color: theme.colors.text,
-                fontSize: theme.fontSize.sm,
-                fontWeight: theme.fontWeight.regular,
-                marginLeft: theme.spacing.sm,
+          {/* 可选生成平账记录（debt/lent 仅可转账不展示；investment 余额减少时禁选支出记录） */}
+          {!isVirtualTransferOnly ? (
+            <Pressable
+              accessibilityRole="checkbox"
+              accessibilityState={{
+                checked: effectiveGenerateRecord,
+                disabled: recordDisallowedByDirection,
               }}
+              disabled={recordDisallowedByDirection}
+              onPress={() => {
+                hapticLight();
+                setGenerateRecord((prev) => !prev);
+              }}
+              style={({ pressed }) => [
+                styles.toggleRow,
+                { marginTop: theme.spacing.md },
+                recordDisallowedByDirection && { opacity: theme.opacity.disabled },
+                pressed && !recordDisallowedByDirection && { opacity: theme.opacity.pressed },
+              ]}
             >
-              生成平账记录（计入明细收支）
-            </Text>
-          </Pressable>
+              <AppIcon
+                name={effectiveGenerateRecord ? 'checkbox' : 'square-outline'}
+                size={20}
+                color={effectiveGenerateRecord ? theme.colors.action : theme.colors.textMuted}
+              />
+              <Text
+                style={{
+                  flex: 1,
+                  color: theme.colors.text,
+                  fontSize: theme.fontSize.sm,
+                  fontWeight: theme.fontWeight.regular,
+                  marginLeft: theme.spacing.sm,
+                }}
+              >
+                {recordDisallowedByDirection
+                  ? '投资理财不支持支出记录，本次仅调整余额'
+                  : '生成平账记录（计入明细收支）'}
+              </Text>
+            </Pressable>
+          ) : null}
 
           {/* 勾选生成记录且存在差额时：紧凑选择归属分类并预览备注 */}
-          {generateRecord && recordType && parsedTargetCents !== null && deltaCents !== null ? (
+          {effectiveGenerateRecord && recordType && parsedTargetCents !== null && deltaCents !== null ? (
             <View
               style={[
                 styles.previewCard,

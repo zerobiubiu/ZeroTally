@@ -83,7 +83,7 @@ export function FirstLaunchGuideSheet({
                   marginTop: 2,
                 }}
               >
-                全部数据默认仅存本机，这 5 个手势让日常记账更轻快
+                全部数据默认仅存本机，这 {tips.length} 个手势让日常记账更轻快
               </Text>
             </View>
           </View>

@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import type { Category } from '../types';
 
@@ -247,7 +248,7 @@ export function CategoryDeleteDialog({
                           ]}
                         >
                           <AppIcon
-                            name={cand.category.icon}
+                            name={toCategoryLineIcon(cand.category.icon)}
                             size={16}
                             color={cand.category.color}
                           />

@@ -83,6 +83,8 @@ export async function findActiveQuickTemplateButtons(
      FROM quick_templates q
      INNER JOIN categories c ON c.id = q.category_id AND c.is_archived = 0
      INNER JOIN accounts a ON a.id = q.account_id AND a.is_archived = 0 AND a.is_selectable = 1
+     WHERE a.template_type NOT IN ('debt', 'lent')
+       AND (q.type = 'income' OR a.template_type != 'investment')
      ORDER BY q.sort_order ASC, q.created_at ASC`
   );
   return rows.map((row) => ({

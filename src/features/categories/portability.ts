@@ -9,7 +9,7 @@
  */
 import { markCategoriesSeeded } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
-import { traceWriteOperation } from '../../shared/diagnostics/logger';
+import { logInfo, traceWriteOperation } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import { CHECKSUM_ALGORITHM, computeJsonChecksum } from '../../shared/integrity/checksum';
 import { findCategories } from './repository';
@@ -159,8 +159,15 @@ export async function generateCategoriesExport(
 }> {
   const categories = await findCategories(db, { includeArchived: true });
   const payload = buildCategoriesExportPayload(categories, now.toISOString());
+  const filename = buildCategoriesExportFilename(now);
+  logInfo('categories', 'categories_exported', '生成分类 JSON 导出', {
+    filename,
+    categoryCount: categories.length,
+    expenseRootCount: payload.expense.length,
+    incomeRootCount: payload.income.length,
+  });
   return {
-    filename: buildCategoriesExportFilename(now),
+    filename,
     mimeType: 'application/json',
     content: `${JSON.stringify(payload, null, 2)}\n`,
     categoryCount: categories.length,

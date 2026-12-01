@@ -186,4 +186,29 @@ describe('长按滑选浮层布局与命中几何', () => {
     const layout = computePressMenuLayout(row, screenW, screenH, 0);
     expect(hitTestPressMenuOption(row.left + 40, row.top - 60, layout, 200, 330)).toBeNull();
   });
+
+  it('回归：computePressMenuLayout 遵守 safeInsets 顶部与底部安全区约束', () => {
+    const nearHeaderRow: PressMenuRowRect = { left: 16, top: 130, right: 377, bottom: 192 };
+    // 若无 top inset，130px 上方足够放下浮层；带 top: 96 后上方空间不足应翻到行下方
+    const withoutInset = computePressMenuLayout(nearHeaderRow, screenW, screenH, 4);
+    expect(withoutInset.placement).toBe('above');
+
+    const withInset = computePressMenuLayout(nearHeaderRow, screenW, screenH, 4, {
+      top: 96,
+      bottom: 84,
+    });
+    expect(withInset.placement).toBe('below');
+    expect(withInset.top).toBe(nearHeaderRow.bottom + PRESS_MENU_ROW_GAP);
+
+    // 行贴近底栏时，浮层底部不得侵入底部安全区
+    const bottomRow: PressMenuRowRect = { left: 16, top: 720, right: 377, bottom: 782 };
+    const bottomLayout = computePressMenuLayout(bottomRow, screenW, screenH, 4, {
+      top: 96,
+      bottom: 84,
+    });
+    expect(bottomLayout.placement).toBe('above');
+    expect(bottomLayout.top + bottomLayout.height).toBeLessThanOrEqual(
+      screenH - 84 - PRESS_MENU_EDGE_MARGIN
+    );
+  });
 });

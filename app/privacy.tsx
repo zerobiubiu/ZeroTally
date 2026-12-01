@@ -26,12 +26,17 @@ const PRIVACY_ITEMS: readonly { icon: string; title: string; body: string }[] = 
   {
     icon: 'key-outline',
     title: '敏感凭据硬件级隔离存储',
-    body: 'WebDAV 密码与 Google Drive OAuth 令牌均通过系统安全存储（Android Keystore / iOS Keychain）加密保存，绝不写入本地 SQLite、导出的备份 JSON 或调试日志。',
+    body: '应用锁 PIN 哈希、WebDAV 密码与 Google Drive OAuth 令牌均通过系统安全存储（Android Keystore / iOS Keychain）加密保存，绝不写入本地 SQLite、导出的备份 JSON 或诊断日志。',
+  },
+  {
+    icon: 'terminal-outline',
+    title: '本地诊断日志留痕与自动脱敏',
+    body: '为便于在异常时排查复现问题，应用默认在本机私有目录记录操作前后状态、金额、备注与耗时日志，但会自动遮罩密码、Token、PIN 与银行卡号；日志条目绝不上传云端、也不随账本备份导出，你可在诊断日志页随时调整清理策略、关闭采集或一键清空。',
   },
   {
     icon: 'document-text-outline',
     title: '完全的数据导出与销毁控制权',
-    body: '你可以随时在「高级设置」中将全部数据导出为开放可读的 JSON 文件，或通过 4 位随机安全验证码一键彻底清空本机全部记录。',
+    body: '你可以随时在「高级设置」中将全部账本与设置导出为开放可读的 JSON 文件，或通过 4 位随机安全验证码一键彻底清空本机全部记录。',
   },
 ];
 

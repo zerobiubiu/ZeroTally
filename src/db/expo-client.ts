@@ -72,11 +72,13 @@ export function wrapDatabaseExecutor(db: SQLiteDatabase, txDb: SQLiteDatabase): 
 
   return {
     async exec(sql: string): Promise<void> {
-      await db.execAsync(sql);
-      // 迁移重建表会临时开关外键，须同步到事务连接
-      if (CONNECTION_PRAGMA_RE.test(sql)) {
-        await txDb.execAsync(sql);
-      }
+      await enqueue(async () => {
+        await db.execAsync(sql);
+        // 迁移重建表会临时开关外键，须同步到事务连接
+        if (CONNECTION_PRAGMA_RE.test(sql)) {
+          await txDb.execAsync(sql);
+        }
+      });
     },
     async run(sql: string, params: readonly SqlBindValue[] = []): Promise<SqlRunResult> {
       const res = await enqueue(() => db.runAsync(sql, [...params]));
@@ -125,6 +127,11 @@ let cachedExecutorPromise: Promise<SqlExecutor> | null = null;
  * 打开或复用 Android/移动端本地 SQLite 数据库连接
  */
 export function getExpoDatabase(): Promise<SqlExecutor> {
-  cachedExecutorPromise ??= openDatabase();
+  if (!cachedExecutorPromise) {
+    cachedExecutorPromise = openDatabase().catch((error: unknown) => {
+      cachedExecutorPromise = null;
+      throw error;
+    });
+  }
   return cachedExecutorPromise;
 }

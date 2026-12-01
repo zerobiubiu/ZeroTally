@@ -8,6 +8,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { formatDaySectionTitle } from '../../../shared/date/date';
 import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog';
 import { useTheme } from '../../../theme/theme-context';
 import type { TransactionListItem } from '../types';
@@ -83,7 +84,7 @@ export function DeleteTransactionDialog({
       ? 'cash-outline'
       : isRefund
         ? 'return-down-back-outline'
-        : (item.categoryIcon ?? 'ellipsis-horizontal-outline');
+        : toCategoryLineIcon(item.categoryIcon ?? 'ellipsis-horizontal-outline');
 
   const subtitleParts = [formatDaySectionTitle(item.occurredOn)];
   if (isRepayment) {
@@ -101,8 +102,8 @@ export function DeleteTransactionDialog({
     ? '删除后将从入账账户扣回对应金额，无法撤销。'
     : isRepayment
       ? item.toAccountName
-        ? `删除后将恢复负债欠款并退回「${item.toAccountName}」转出金额，无法撤销。`
-        : '删除后将恢复该负债账户对应欠款，无法撤销。'
+        ? `删除后将恢复信用账户欠款并退回「${item.toAccountName}」转出金额，无法撤销。`
+        : '删除后将恢复该信用账户对应欠款，无法撤销。'
       : '删除后将自动回滚关联账户余额，无法撤销。';
 
   return (

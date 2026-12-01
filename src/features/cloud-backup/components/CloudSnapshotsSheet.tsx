@@ -136,7 +136,16 @@ export function CloudSnapshotsSheet({
         />
       ) : (
         <View style={{ gap: theme.spacing.sm }}>
-          {snapshots.map((item, idx) => {
+          {[...snapshots]
+            .sort((a, b) => {
+              const aAutoNoTime = isAutoCloudSnapshotFilename(a.filename) && !a.modifiedAt;
+              const bAutoNoTime = isAutoCloudSnapshotFilename(b.filename) && !b.modifiedAt;
+              if (aAutoNoTime !== bAutoNoTime) {
+                return aAutoNoTime ? -1 : 1;
+              }
+              return 0;
+            })
+            .map((item, idx) => {
             const isAuto = isAutoCloudSnapshotFilename(item.filename);
             return (
             <View
@@ -215,7 +224,9 @@ export function CloudSnapshotsSheet({
                     marginTop: 2,
                   }}
                 >
-                  {item.filename} · {formatSnapshotSize(item.sizeBytes)}
+                  {isAuto && item.modifiedAt
+                    ? `${formatCloudTimestamp(item.modifiedAt)} · ${item.filename} · ${formatSnapshotSize(item.sizeBytes)}`
+                    : `${item.filename} · ${formatSnapshotSize(item.sizeBytes)}`}
                 </Text>
               </View>
 

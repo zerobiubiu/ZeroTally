@@ -99,7 +99,11 @@ async function verifyTransactionReferences(
   if (sourceAccount.isArchived && !keepingOldSource) {
     throw new Error(`账户「${sourceAccount.name}」已归档，无法用于新账目`);
   }
-  if (!sourceAccount.isSelectable && !keepingOldSource) {
+  const allowUnselectableLentCollect =
+    input.type === 'transfer' &&
+    sourceAccount.templateType === 'lent' &&
+    sourceAccount.balanceCents > 0;
+  if (!sourceAccount.isSelectable && !keepingOldSource && !allowUnselectableLentCollect) {
     throw new Error(`账户「${sourceAccount.name}」已设为不可选，无法用于新账目`);
   }
   // 升级前已存在的限制外账目（如投资账户支出）允许原账户原类型继续编辑
@@ -125,7 +129,9 @@ async function verifyTransactionReferences(
     if (targetAccount.isArchived && !keepingOldTarget) {
       throw new Error(`转入账户「${targetAccount.name}」已归档，无法转入`);
     }
-    if (!targetAccount.isSelectable && !keepingOldTarget) {
+    const allowUnselectableDebtRepay =
+      targetAccount.templateType === 'debt' && targetAccount.balanceCents < 0;
+    if (!targetAccount.isSelectable && !keepingOldTarget && !allowUnselectableDebtRepay) {
       throw new Error(`转入账户「${targetAccount.name}」已设为不可选，无法转入`);
     }
     const targetRestriction = checkAccountTransactionRestriction({
@@ -818,7 +824,7 @@ export async function updateRepaymentTransaction(
               throw new Error(sourceRestriction);
             }
           }
-          if ((input.feeCents ?? 0) > 0 && !keepingOldSource) {
+          if ((input.feeCents ?? 0) > 0) {
             assertFeeSourceAllowed(sourceAccount);
           }
           step('校验付款账户', { accountId: input.sourceAccountId });
@@ -977,7 +983,7 @@ export async function settleAccountBalance(
   let interestStart: { before: string | null; after: string } | null = null;
 
   return traceWriteOperation({
-    module: 'transactions',
+    module: 'accounts',
     event: 'balance_settled',
     message: '平账账户余额',
     context: () => ({
@@ -1008,6 +1014,15 @@ export async function settleAccountBalance(
         let record: Transaction | null = null;
         if (options?.generateRecord && deltaCents !== 0) {
           const type = deltaCents > 0 ? 'income' : 'expense';
+          const restriction = checkAccountTransactionRestriction({
+            templateType: existing.templateType,
+            accountName: existing.name,
+            txType: type,
+            role: 'account',
+          });
+          if (restriction) {
+            throw new Error(restriction);
+          }
           let categoryId = options.categoryId ?? null;
           if (categoryId) {
             const category = await findCategoryById(tx, categoryId);
@@ -1081,9 +1096,11 @@ export async function deleteAccountWithTransactions(
   let removed: Transaction[] = [];
   let removedTemplates: Record<string, unknown>[] = [];
   let counterpartDeltas: BalanceDelta[] = [];
+  let counterpartBeforeBalances: (string | number | null)[] = [];
+  let counterpartAfterBalances: (string | number | null)[] = [];
 
   return traceWriteOperation({
-    module: 'transactions',
+    module: 'accounts',
     event: 'account_deleted',
     message: '删除账户及关联账目',
     level: 'warn',
@@ -1094,6 +1111,7 @@ export async function deleteAccountWithTransactions(
       removedTransactions: removed.map(transactionLogSnapshot),
       removedTemplates,
       counterpartDeltas,
+      counterpartBalances: { before: counterpartBeforeBalances, after: counterpartAfterBalances },
     }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
@@ -1130,9 +1148,11 @@ export async function deleteAccountWithTransactions(
         }
         step('删除关联流水行', { count: removed.length });
         counterpartDeltas = mergeBalanceDeltas(rawDeltas);
+        counterpartBeforeBalances = await readBalanceSnapshots(tx, counterpartDeltas);
         for (const delta of counterpartDeltas) {
           await applyAccountBalanceDelta(tx, delta.accountId, delta.deltaCents, now);
         }
+        counterpartAfterBalances = await readBalanceSnapshots(tx, counterpartDeltas);
         step('回滚对手方余额', { deltas: counterpartDeltas });
 
         removedTemplates = await tx.getAll<Record<string, unknown>>(
@@ -1380,6 +1400,7 @@ export async function createTransactionsBatch(
 ): Promise<Transaction[]> {
   const now = new Date().toISOString();
   let records: Transaction[] = [];
+  let committed = false;
   let beforeBalances: (string | number | null)[] = [];
   let afterBalances: (string | number | null)[] = [];
 
@@ -1389,12 +1410,13 @@ export async function createTransactionsBatch(
     message: '批量记账',
     context: () => ({
       input: rawInputs,
-      count: records.length,
+      count: committed ? records.length : 0,
+      ...(committed ? {} : { attemptedCount: records.length }),
       after: records.map(transactionLogSnapshot),
       accountBalances: { before: beforeBalances, after: afterBalances },
     }),
-    run: async (step) =>
-      db.withTransaction(async (tx) => {
+    run: async (step) => {
+      const result = await db.withTransaction(async (tx) => {
         if (rawInputs.length === 0) {
           throw new Error('请至少添加一笔有效账目');
         }
@@ -1433,6 +1455,9 @@ export async function createTransactionsBatch(
         afterBalances = await readBalanceSnapshots(tx, mergedDeltas);
         step('合并应用余额增量', { deltas: mergedDeltas });
         return records;
-      }),
+      });
+      committed = true;
+      return result;
+    },
   });
 }

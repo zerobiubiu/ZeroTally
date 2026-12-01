@@ -3,7 +3,9 @@ import { getTodayIsoDate } from '../../shared/date/date';
 import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import { formatCentsToYuan } from '../../shared/money/money';
+import { findAccountById } from '../accounts/repository';
 import { getAppSetting, setAppSetting } from '../settings/repository';
+import { checkAccountTransactionRestriction } from '../transactions/rules';
 import { createTransaction } from '../transactions/service';
 import type { CreateTransactionInput, Transaction } from '../transactions/types';
 import {
@@ -90,47 +92,111 @@ export async function upsertRecurringPlan(
   db: SqlExecutor,
   input: Omit<RecurringPlan, 'id' | 'createdAt' | 'updatedAt'> & { id?: string }
 ): Promise<RecurringPlan> {
-  const trimmedName = input.name.trim();
-  if (!trimmedName) {
-    throw new Error('请输入计划名称');
-  }
-  const existing = await listRecurringPlans(db);
-  const now = new Date().toISOString();
+  let before: RecurringPlan | null = null;
+  let after: RecurringPlan | null = null;
+  return traceWriteOperation({
+    module: 'recurring',
+    event: input.id ? 'plan_updated' : 'plan_created',
+    message: input.id ? '更新周期账单计划' : '新增周期账单计划',
+    context: () => ({
+      input: {
+        id: input.id ?? null,
+        kind: input.kind,
+        name: input.name,
+        accountId: input.accountId,
+        amountCents: input.amountCents,
+        autoPost: input.autoPost,
+      },
+      ...(before ? { before } : {}),
+      ...(after ? { after } : {}),
+    }),
+    run: async (step) => {
+      const trimmedName = input.name.trim();
+      if (!trimmedName) {
+        throw new Error('请输入计划名称');
+      }
+      const account = await findAccountById(db, input.accountId);
+      if (!account || account.isArchived) {
+        throw new Error('所选账户不存在或已归档');
+      }
+      if (input.kind === 'credit_card') {
+        if (account.templateType !== 'credit') {
+          throw new Error('信用卡账单日历仅支持绑定信用账户');
+        }
+      } else {
+        if (!account.isSelectable) {
+          throw new Error('所选账户不可用于记账');
+        }
+        const txType = input.kind === 'salary' ? 'income' : 'expense';
+        const restriction = checkAccountTransactionRestriction({
+          templateType: account.templateType,
+          accountName: account.name,
+          txType,
+          role: 'account',
+        });
+        if (restriction) {
+          throw new Error(restriction);
+        }
+      }
+      step('校验计划名称与账户约束', { kind: input.kind, accountId: account.id });
 
-  if (input.id) {
-    const idx = existing.findIndex((p) => p.id === input.id);
-    if (idx >= 0) {
-      const updated: RecurringPlan = {
-        ...existing[idx]!,
+      const existing = await listRecurringPlans(db);
+      const now = new Date().toISOString();
+
+      if (input.id) {
+        const idx = existing.findIndex((p) => p.id === input.id);
+        if (idx >= 0) {
+          before = existing[idx]!;
+          const updated: RecurringPlan = {
+            ...existing[idx]!,
+            ...input,
+            name: trimmedName,
+            updatedAt: now,
+          };
+          const next = [...existing];
+          next[idx] = updated;
+          after = updated;
+          await saveRecurringPlans(db, next, { event: 'plan_updated', mergeInto: step });
+          return updated;
+        }
+      }
+
+      const created: RecurringPlan = {
         ...input,
+        id: input.id ?? createId('rec'),
         name: trimmedName,
+        createdAt: now,
         updatedAt: now,
       };
-      const next = [...existing];
-      next[idx] = updated;
-      await saveRecurringPlans(db, next, { event: 'plan_updated' });
-      return updated;
-    }
-  }
-
-  const created: RecurringPlan = {
-    ...input,
-    id: input.id ?? createId('rec'),
-    name: trimmedName,
-    createdAt: now,
-    updatedAt: now,
-  };
-  await saveRecurringPlans(db, [created, ...existing], { event: 'plan_created' });
-  return created;
+      after = created;
+      await saveRecurringPlans(db, [created, ...existing], {
+        event: 'plan_created',
+        mergeInto: step,
+      });
+      return created;
+    },
+  });
 }
 
 export async function deleteRecurringPlan(db: SqlExecutor, id: string): Promise<void> {
-  const existing = await listRecurringPlans(db);
-  await saveRecurringPlans(
-    db,
-    existing.filter((p) => p.id !== id),
-    { event: 'plan_deleted' }
-  );
+  let before: RecurringPlan | null = null;
+  await traceWriteOperation({
+    module: 'recurring',
+    event: 'plan_deleted',
+    message: '删除周期账单计划',
+    level: 'warn',
+    context: () => ({ input: { id }, ...(before ? { before } : {}) }),
+    run: async (step) => {
+      const existing = await listRecurringPlans(db);
+      before = existing.find((p) => p.id === id) ?? null;
+      step('读取计划快照', { existed: before !== null });
+      await saveRecurringPlans(
+        db,
+        existing.filter((p) => p.id !== id),
+        { event: 'plan_deleted', mergeInto: step }
+      );
+    },
+  });
 }
 
 /**
@@ -140,12 +206,13 @@ export async function postFixedExpensePlan(
   db: SqlExecutor,
   planId: string,
   occurredOn: string = getTodayIsoDate(),
-  overrideAmountCents?: number
+  overrideAmountCents?: number,
+  trigger: 'manual' | 'auto' = 'manual'
 ): Promise<{ plan: RecurringPlan; transaction: Transaction }> {
   return postPlanAtomically(db, planId, {
     event: 'fixed_expense_posted',
-    message: '固定支出入账',
-    input: { occurredOn, overrideAmountCents: overrideAmountCents ?? null },
+    message: trigger === 'auto' ? '固定支出自动入账' : '固定支出入账',
+    input: { occurredOn, overrideAmountCents: overrideAmountCents ?? null, trigger },
     missingMessage: '周期计划不存在',
     build: (plan) => {
       if (plan.kind !== 'fixed_expense') {
@@ -178,12 +245,13 @@ export async function postFixedExpensePlan(
 export async function postSalaryPlan(
   db: SqlExecutor,
   planId: string,
-  adjustment: SalaryAdjustmentInput
+  adjustment: SalaryAdjustmentInput,
+  trigger: 'manual' | 'auto' = 'manual'
 ): Promise<{ plan: RecurringPlan; transaction: Transaction }> {
   return postPlanAtomically(db, planId, {
     event: 'salary_posted',
-    message: '月薪入账',
-    input: { ...adjustment },
+    message: trigger === 'auto' ? '月薪自动入账' : '月薪入账',
+    input: { ...adjustment, trigger },
     missingMessage: '薪资计划不存在',
     build: (plan) => {
       if (plan.kind !== 'salary') {
@@ -217,12 +285,13 @@ export async function postSalaryPlan(
 export async function postMortgageInstallment(
   db: SqlExecutor,
   planId: string,
-  occurredOn: string = getTodayIsoDate()
+  occurredOn: string = getTodayIsoDate(),
+  trigger: 'manual' | 'auto' = 'manual'
 ): Promise<{ plan: RecurringPlan; transaction: Transaction }> {
   return postPlanAtomically(db, planId, {
     event: 'mortgage_posted',
-    message: '房贷月供入账',
-    input: { occurredOn },
+    message: trigger === 'auto' ? '房贷月供自动入账' : '房贷月供入账',
+    input: { occurredOn, trigger },
     missingMessage: '房贷计划不存在',
     build: (plan) => {
       if (plan.kind !== 'mortgage' || !plan.mortgage) {
@@ -354,17 +423,22 @@ export async function processAutoDueRecurringPlans(
     }
     try {
       if (plan.kind === 'fixed_expense') {
-        await postFixedExpensePlan(db, plan.id, todayIso);
+        await postFixedExpensePlan(db, plan.id, todayIso, undefined, 'auto');
         postedCount += 1;
       } else if (plan.kind === 'salary') {
-        await postSalaryPlan(db, plan.id, {
-          occurredOn: todayIso,
-          deductionCents: 0,
-          bonusCents: 0,
-        });
+        await postSalaryPlan(
+          db,
+          plan.id,
+          {
+            occurredOn: todayIso,
+            deductionCents: 0,
+            bonusCents: 0,
+          },
+          'auto'
+        );
         postedCount += 1;
       } else if (plan.kind === 'mortgage') {
-        await postMortgageInstallment(db, plan.id, todayIso);
+        await postMortgageInstallment(db, plan.id, todayIso, 'auto');
         postedCount += 1;
       }
     } catch {

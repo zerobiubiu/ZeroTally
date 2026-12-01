@@ -40,6 +40,7 @@ import {
   clearDiagnosticLogs,
   formatDiagnosticsPlainText,
   getDiagnosticEntries,
+  getDiagnosticStats,
   setDiagnosticRuntimeOptions,
   subscribeDiagnosticLogs,
 } from '../src/shared/diagnostics/logger';
@@ -115,14 +116,17 @@ function formatBytes(bytes: number): string {
     const mb = bytes / (1024 * 1024);
     return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
   }
-  return `${Math.round(bytes / 1024)} KB`;
+  if (bytes >= 1024) {
+    return `${Math.round(bytes / 1024)} KB`;
+  }
+  return `${bytes} B`;
 }
 
 export default function DiagnosticsScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { db, revision, notifyChange } = useDatabase();
-  const appVersion = Constants.expoConfig?.version ?? '2.3.0';
+  const appVersion = Constants.expoConfig?.version ?? '2.3.1';
 
   const [config, setConfig] = useState<DiagnosticConfig>(DEFAULT_DIAGNOSTIC_CONFIG);
   const [entries, setEntries] = useState<readonly DiagnosticEntry[]>(() => getDiagnosticEntries());
@@ -261,20 +265,18 @@ export default function DiagnosticsScreen(): React.JSX.Element {
   };
 
   const stats = useMemo(() => {
-    let errorCount = 0;
-    let warnCount = 0;
-    for (const item of entries) {
-      if (item.level === 'error') errorCount += 1;
-      else if (item.level === 'warn') warnCount += 1;
-    }
-    return { total: entries.length, errorCount, warnCount };
+    void entries;
+    return getDiagnosticStats();
   }, [entries]);
 
   const moduleOptions = useMemo(() => listPresentDiagnosticModules(entries), [entries]);
 
-  const filteredEntries = useMemo(() => {
+  const { filteredEntries, totalMatchedCount } = useMemo(() => {
     const list = filterDiagnosticEntries(entries, filterLevel, filterModule);
-    return [...list].reverse().slice(0, MAX_PREVIEW_ENTRIES);
+    return {
+      totalMatchedCount: list.length,
+      filteredEntries: [...list].reverse().slice(0, MAX_PREVIEW_ENTRIES),
+    };
   }, [entries, filterLevel, filterModule]);
 
   const getLevelPalette = (level: DiagnosticLevel) => {
@@ -317,6 +319,16 @@ export default function DiagnosticsScreen(): React.JSX.Element {
             <View style={styles.statCell}>
               <Text style={[styles.statValue, { color: theme.colors.text }]}>{stats.total}</Text>
               <Text style={[styles.statLabel, { color: theme.colors.textMuted }]}>日志总数</Text>
+            </View>
+            <View style={styles.statCell}>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[styles.statValue, { color: theme.colors.text }]}
+              >
+                {formatBytes(stats.bytes)}
+              </Text>
+              <Text style={[styles.statLabel, { color: theme.colors.textMuted }]}>占用容量</Text>
             </View>
             <View style={styles.statCell}>
               <Text
@@ -382,7 +394,7 @@ export default function DiagnosticsScreen(): React.JSX.Element {
             />
             <SettingSwitchRow
               title="在高级设置显示入口"
-              subtitle="关闭后将隐藏入口，仍可在「关于」页连点版本号 5 次重新打开"
+              subtitle="默认关闭；关闭后仍可在「关于」页或设置侧栏底部连点版本号 5 次重新打开"
               value={config.unlocked}
               onValueChange={(next) => void updateConfig({ unlocked: next })}
               showDivider
@@ -490,7 +502,13 @@ export default function DiagnosticsScreen(): React.JSX.Element {
 
         {/* 日志时间线预览 */}
         <View>
-          <SectionHeader title={`最近日志（展示 ${filteredEntries.length} 条）`} />
+          <SectionHeader
+            title={
+              totalMatchedCount > filteredEntries.length
+                ? `最近日志（共 ${totalMatchedCount} 条，展示最新 ${filteredEntries.length} 条）`
+                : `最近日志（共 ${totalMatchedCount} 条）`
+            }
+          />
 
           <ScrollView
             horizontal

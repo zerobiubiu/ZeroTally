@@ -64,15 +64,16 @@
 | [0056-ledger-daily-balance-toggle.md](0056-ledger-daily-balance-toggle.md) | 变更记录 | 已执行 | v2.2.0 | 明细页单日汇总点按切换「收支 / 结余」显示：逐日独立、默认收支模式、仅内存态不持久化 |
 | [0057-remove-global-icon-style.md](0057-remove-global-icon-style.md) | 变更记录 | 已执行 | v2.2.0 | 移除全局图标风格偏好（导出 settings 去字段、旧备份宽容忽略）；分类恒线框（存量 brand: 仅渲染映射）；账户选择器全彩/线框纯净分组罗列 + 横滑切组；全彩图标满幅去壳；浮窗键盘避让高度夹紧修复 |
 | [0058-quick-record-recommendation-promotion.md](0058-quick-record-recommendation-promotion.md) | 变更记录 | 已执行 | v2.2.0 | 快捷记账常用推荐不再被自定义模板屏蔽：四元组覆盖判定与去重、推荐点按即记账/「常驻」一键固化、扇形模板优先推荐补位 |
+| [0059-detailed-operation-state-logging.md](0059-detailed-operation-state-logging.md) | 变更记录 | 已执行 | v2.2.0 | 诊断日志升级为单事件聚合操作流水：before/after 状态 + steps 步骤链 + 耗时一条终态、失败 error 终态、模块枚举 × 级别组合筛选、steps 截断放宽 50 项与默认 5 MiB；隐私口径替代 0055「不含金额」 |
 | [0060-account-name-smart-default.md](0060-account-name-smart-default.md) | 变更记录 | 已执行 | v2.2.0 | 新增账户名称智能默认：占位「账户名称：xx」跟随类型 / 手动切换图标显示名，空输入保存直接落默认名，编辑态不变 |
 | [0061-ledger-swipe-page-haptic.md](0061-ledger-swipe-page-haptic.md) | 变更记录 | 已执行 | v2.2.0 | 主界面页面主体与底栏横滑翻页成功时补选择震动，收口 `navigateToIndex` 并去除 Tab 点按双震 |
-| [0066-batch-record-redesign.md](0066-batch-record-redesign.md) | 变更记录 | 已执行 | v2.2.0 | 快捷批量记账重做：收支与分类融合弹选（记一笔同款层级浮窗）、复制行/下一笔继承、内置 4×4 计算键盘、实时合计与单事务原子入账 |
-| [0063-transaction-row-press-menu-and-copy.md](0063-transaction-row-press-menu-and-copy.md) | 变更记录 | 已执行 | v2.2.0 | 明细行长按滑选动作菜单（照 0027 配方 minDistance 99999、顶层胶囊浮层、42px 取消死区）、左滑菜单补复制、三处菜单统一类型感知固定全序「修改→复制→删除→退款」 |
 | [0062-assets-drag-sort-and-recording-order.md](0062-assets-drag-sort-and-recording-order.md) | 变更记录 | 已执行 | v2.2.0 | 资产页组内长按拖拽排序（照分类配方）、四分组信用置顶、记账账户条近 90 天常用度+手动排序双口径（默认选中机制不动）、净资产卡直达新增资产变化趋势分析页（锚点逆推按月回放） |
-| [0059-detailed-operation-state-logging.md](0059-detailed-operation-state-logging.md) | 变更记录 | 已执行 | v2.2.0 | 诊断日志升级为单事件聚合操作流水：before/after 状态 + steps 步骤链 + 耗时一条终态、失败 error 终态、模块枚举 × 级别组合筛选、steps 截断放宽 50 项与默认 5 MiB；隐私口径替代 0055「不含金额」 |
+| [0063-transaction-row-press-menu-and-copy.md](0063-transaction-row-press-menu-and-copy.md) | 变更记录 | 已执行 | v2.2.0 | 明细行长按滑选动作菜单（照 0027 配方 minDistance 99999、顶层胶囊浮层、42px 取消死区）、左滑菜单补复制、三处菜单统一类型感知固定全序「修改→复制→删除→退款」 |
 | [0064-account-templates-billing-and-fees.md](0064-account-templates-billing-and-fees.md) | 变更记录 | 已执行 | v2.2.0 | 账户六模板类型（创建后锁定）与四分组权威映射、账户信息全模板扩展、信用账期（出账日当天归下期）与分账期还款、还款手续费同事务独立流水、欠款/借出虚拟账户交易限制与按日单利、投资理财固定存款整期计息、到期提前提醒、三开关层级（净资产⊆总资产）、schema v7 迁移 |
-| [0068-docs-tutorial-and-rules-sync.md](0068-docs-tutorial-and-rules-sync.md) | 变更记录 | 已执行 | v2.2.0 | 同步首启教程与手势技巧页至 v2.2.0 交互（5 项首启精选 + 16 条分组技巧）、AGENTS 写入用户向文案同步规则、修复变更索引缺列断表并补齐用例导航与 README 亮点 |
-| [0067-module-state-logging.md](0067-module-state-logging.md) | 变更记录 | 已执行 | v2.2.0 | 其余模块诊断日志补齐单事件聚合前后状态：settings 按键摘要、导出/覆盖导入、快捷模板、云备份通道状态与五类配置写入按模块归属，批量写入静默防重复 |
 | [0065-account-dashboard.md](0065-account-dashboard.md) | 变更记录 | 已执行 | v2.2.0 | 新增单账户统计看板（身份卡 + 累计流入流出净流水 KPI + 近 30 天/近 12 月双柱趋势 + 支出分类 Top 5 占比 + 近 6 月收支对照，账户视角口径纯规则 + 只读聚合）；账户详情标题栏右上角「看板 / 编辑」双按钮，页内次级编辑位改「查看看板」 |
+| [0066-batch-record-redesign.md](0066-batch-record-redesign.md) | 变更记录 | 已执行 | v2.2.0 | 快捷批量记账重做：收支与分类融合弹选（记一笔同款层级浮窗）、复制行/下一笔继承、内置 4×4 计算键盘、实时合计与单事务原子入账 |
+| [0067-module-state-logging.md](0067-module-state-logging.md) | 变更记录 | 已执行 | v2.2.0 | 其余模块诊断日志补齐单事件聚合前后状态：settings 按键摘要、导出/覆盖导入、快捷模板、云备份通道状态与五类配置写入按模块归属，批量写入静默防重复 |
+| [0068-docs-tutorial-and-rules-sync.md](0068-docs-tutorial-and-rules-sync.md) | 变更记录 | 已执行 | v2.2.0 | 同步首启教程与手势技巧页至 v2.2.0 交互（5 项首启精选 + 16 条分组技巧）、AGENTS 写入用户向文案同步规则、修复变更索引缺列断表并补齐用例导航与 README 亮点 |
 | [0069-ledger-integrity-logging-and-backup-fixes.md](0069-ledger-integrity-logging-and-backup-fixes.md) | 变更记录 | 已执行 | v2.3.0 | 修复账期归属与还款抵扣、重复计息与重复入账、日志丢失与截断、自动备份漏传、真机外键失效、到期提醒；新增还款归属账期与对方子账 |
 | [0070-iconfont-domestic-bank-icons.md](0070-iconfont-domestic-bank-icons.md) | 变更记录 | 已执行 | v2.3.0 | 境内银行改用 iconfont 合集 23316 全彩 logo（219 家），选择器按页按需渲染 |
+| [0071-full-audit-fixes-and-polish.md](0071-full-audit-fixes-and-polish.md) | 变更记录 | 已执行 | v2.3.1 | 全量 36 项历史需求与代码健康度审计整改：修复快捷卡片点击/长按菜单坐标/拖拽竞态/图标分页/看板隐私/边界校验等 P0-P2 缺陷，补齐回归测试并同步教程文档 |

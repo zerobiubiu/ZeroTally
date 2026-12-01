@@ -24,14 +24,26 @@ export function NetWorthCard({ summary, onPressTrend }: NetWorthCardProps): Reac
   const { config, amountsHidden, toggleAmountsHidden } = useSecurity();
 
   return (
-    <View
-      style={[
+    <Pressable
+      accessibilityRole={onPressTrend ? 'button' : 'none'}
+      accessibilityLabel={onPressTrend ? '进入资产变化趋势分析' : undefined}
+      disabled={!onPressTrend}
+      onPress={
+        onPressTrend
+          ? () => {
+              hapticLight();
+              onPressTrend();
+            }
+          : undefined
+      }
+      style={({ pressed }) => [
         styles.card,
         {
           backgroundColor: theme.colors.heroBg,
           borderRadius: theme.radius.lg,
           padding: theme.spacing.lg,
         },
+        pressed && onPressTrend ? { opacity: theme.opacity.pressed } : null,
       ]}
     >
       <View style={styles.topRow}>
@@ -49,7 +61,8 @@ export function NetWorthCard({ summary, onPressTrend }: NetWorthCardProps): Reac
               accessibilityRole="button"
               accessibilityLabel={amountsHidden ? '显示金额' : '隐藏金额'}
               hitSlop={10}
-              onPress={() => {
+              onPress={(e) => {
+                e.stopPropagation();
                 hapticLight();
                 toggleAmountsHidden();
               }}
@@ -80,22 +93,7 @@ export function NetWorthCard({ summary, onPressTrend }: NetWorthCardProps): Reac
           ) : null}
         </View>
       </View>
-      <Pressable
-        accessibilityRole={onPressTrend ? 'button' : 'none'}
-        accessibilityLabel={onPressTrend ? '进入资产变化趋势分析' : undefined}
-        disabled={!onPressTrend}
-        onPress={
-          onPressTrend
-            ? () => {
-                hapticLight();
-                onPressTrend();
-              }
-            : undefined
-        }
-        style={({ pressed }) => [
-          pressed && onPressTrend ? { opacity: theme.opacity.pressed } : null,
-        ]}
-      >
+
       <Text
         numberOfLines={1}
         adjustsFontSizeToFit
@@ -165,7 +163,6 @@ export function NetWorthCard({ summary, onPressTrend }: NetWorthCardProps): Reac
           </Text>
         </View>
       </View>
-      </Pressable>
 
       {summary.excludedCount > 0 ? (
         <Text
@@ -178,7 +175,7 @@ export function NetWorthCard({ summary, onPressTrend }: NetWorthCardProps): Reac
           不含 {summary.excludedCount} 个未计入账户
         </Text>
       ) : null}
-    </View>
+    </Pressable>
   );
 }
 

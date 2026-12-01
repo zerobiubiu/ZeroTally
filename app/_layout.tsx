@@ -54,8 +54,8 @@ function installGlobalDiagnosticErrorHandler(): void {
 function RootNavigator(): React.JSX.Element {
   const router = useRouter();
   const { theme, setPreference } = useTheme();
-  const { db, isReady, error, revision, notifyChange } = useDatabaseContext();
-  const lastObservedRevisionRef = useRef(0);
+  const { db, isReady, error, revision, autoBackupRevision, notifyChange } = useDatabaseContext();
+  const lastObservedAutoBackupRevisionRef = useRef(0);
   const autoRecurringCheckedRef = useRef(false);
   const autoBackupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -106,54 +106,64 @@ function RootNavigator(): React.JSX.Element {
 
   /** 安排一次自动备份；未备份完的变更按返回的间隔继续重试 */
   const scheduleAutoBackup = useCallback(
-    (delayMs: number) => {
+    (delayMs: number, options?: { bypassCooldown?: boolean }) => {
       if (!db) {
         return;
       }
-      const arm = (ms: number): void => {
+      const arm = (ms: number, bypassCooldown: boolean): void => {
         if (autoBackupTimerRef.current !== null) {
           clearTimeout(autoBackupTimerRef.current);
         }
         autoBackupTimerRef.current = setTimeout(() => {
           autoBackupTimerRef.current = null;
-          void runAutoCloudBackupIfNeeded(db).then((outcome) => {
+          void runAutoCloudBackupIfNeeded(db, { bypassCooldown }).then((outcome) => {
             if (outcome.retryAfterMs !== null && autoBackupTimerRef.current === null) {
-              arm(outcome.retryAfterMs);
+              arm(outcome.retryAfterMs, false);
             }
           });
         }, ms);
       };
-      arm(delayMs);
+      arm(delayMs, Boolean(options?.bypassCooldown));
     },
     [db]
   );
 
-  // 账本数据变更后防抖静默触发自动云备份（跳过首次启动 revision=0，不影响记账交互）
+  // 账本真实变更后防抖静默触发自动云备份（导入/清空通过 skipAutoBackup 仅刷界面，不吞随后的真实新修改）
   useEffect(() => {
-    if (!isReady || !db || revision === 0 || revision === lastObservedRevisionRef.current) {
+    if (
+      !isReady ||
+      !db ||
+      autoBackupRevision === 0 ||
+      autoBackupRevision === lastObservedAutoBackupRevisionRef.current
+    ) {
       return;
     }
-    lastObservedRevisionRef.current = revision;
+    lastObservedAutoBackupRevisionRef.current = autoBackupRevision;
     void markAutoBackupPending(db).catch(() => {});
     scheduleAutoBackup(AUTO_CLOUD_BACKUP_DEBOUNCE_MS);
-  }, [db, isReady, revision, scheduleAutoBackup]);
+  }, [autoBackupRevision, db, isReady, scheduleAutoBackup]);
 
-  // 启动时补传上次未完成的自动备份；退到后台时立即尝试，不等防抖
+  // 启动与回前台时补传未完成的自动备份；退到后台时立即尝试并绕过冷却
   useEffect(() => {
     if (!isReady || !db) {
       return;
     }
-    void hasAutoBackupPending(db).then((pending) => {
-      if (pending) {
-        scheduleAutoBackup(AUTO_CLOUD_BACKUP_DEBOUNCE_MS);
-      }
-    });
+    const triggerIfPending = (): void => {
+      void hasAutoBackupPending(db).then((pending) => {
+        if (pending && autoBackupTimerRef.current === null) {
+          scheduleAutoBackup(AUTO_CLOUD_BACKUP_DEBOUNCE_MS);
+        }
+      });
+    };
+    triggerIfPending();
     const sub = AppState.addEventListener('change', (state) => {
       if (state === 'background') {
         flushDiagnosticLogsSync();
         if (autoBackupTimerRef.current !== null) {
-          scheduleAutoBackup(0);
+          scheduleAutoBackup(0, { bypassCooldown: true });
         }
+      } else if (state === 'active') {
+        triggerIfPending();
       }
     });
     return () => {

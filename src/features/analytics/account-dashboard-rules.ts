@@ -1,9 +1,11 @@
 /**
  * 单账户统计看板纯规则（只读聚合口径，零 SQL、零副作用）：
- * - 视角口径与账户详情流水行（perspectiveAccountId）一致：本账户转出计流出、转入计流入；
- *   支出 / 退款抵扣计流出，收入 / 退款入账计流入；负债账户收到的还款计流入（欠款减少）。
+ * - 账户资金流水视角（流入、流出恒非负，避免跨期/异户退款造成负流出或柱图消失）：
+ *   流入 = 收入 + 转入 + 退款入账 + 收到还款；
+ *   流出 = 支出 + 转出 + 转出还款（手续费作为独立支出流水自然计入）；
+ *   净流水 = 流入 − 流出（与原净支出抵扣口径数学恒等）。
  * - 平账 / 初始余额无流水，不参与任何聚合（页面页脚声明）。
- * - 分类构成复用 buildCategoryBreakdown 权威口径（二级并入一级、退款抵扣、正净额占比）。
+ * - 支出分类构成复用 buildCategoryBreakdown 权威口径（二级并入一级、退款抵扣、正净额占比）。
  */
 import { shiftIsoDate, shiftMonthKey } from '../../shared/date/date';
 import type { TransactionListItem } from '../transactions/types';
@@ -20,7 +22,7 @@ export const ACCOUNT_DASHBOARD_TOP_CATEGORY_LIMIT = 5;
 export interface AccountDashboardFlowTotals {
   /** 累计流入（分）：收入 + 转入 + 退款入账 + 收到的还款 */
   inflowCents: number;
-  /** 累计流出（分）：支出 − 退款抵扣 + 转出 + 转出还款（手续费为普通支出流水，自然计入） */
+  /** 累计流出（分）：支出 + 转出 + 转出还款（手续费为普通支出流水，自然计入） */
   outflowCents: number;
   /** 净流水（分）= 流入 − 流出（不含平账 / 初始余额） */
   netCents: number;
@@ -68,7 +70,7 @@ export function computeAccountFlowContribution(
     return { inflowCents: item.amountCents, outflowCents: 0 };
   }
   if (item.type === 'refund' && item.accountId === accountId) {
-    return { inflowCents: 0, outflowCents: -item.amountCents };
+    return { inflowCents: item.amountCents, outflowCents: 0 };
   }
   if (item.type === 'transfer') {
     if (item.accountId === accountId) {

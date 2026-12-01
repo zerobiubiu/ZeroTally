@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 import { useDatabaseContext } from '../../db/database-context';
-import { logInfo, logWarn, traceWriteOperation } from '../../shared/diagnostics/logger';
+import { logInfo, logWarn, traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
 import { getAppSetting, setAppSetting } from '../settings/repository';
 import {
   applyScreenCaptureProtection,
@@ -31,7 +31,7 @@ interface SecurityContextValue {
   updateConfig: (patch: Partial<PrivacySecurityConfig>) => Promise<void>;
   unlockWithBiometric: () => Promise<{ success: boolean; error?: string }>;
   unlockWithPin: (pin: string) => Promise<boolean>;
-  configurePin: (pin: string) => Promise<void>;
+  configurePin: (pin: string, options?: { enableAppLock?: boolean }) => Promise<void>;
   removePin: () => Promise<void>;
   lockNow: () => void;
 }
@@ -119,7 +119,15 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
       if (!active || JSON.stringify(next) === JSON.stringify(configRef.current)) {
         return;
       }
+      const prevConfig = configRef.current;
       setConfig(next);
+      configRef.current = next;
+      if (next.hideAmountsByDefault !== prevConfig.hideAmountsByDefault) {
+        setAmountsHidden(next.hideAmountsByDefault);
+      }
+      if (!next.appLockEnabled) {
+        setIsLocked(false);
+      }
       await applyScreenCaptureProtection(next.preventScreenCapture);
     })();
     return () => {
@@ -164,13 +172,14 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
   }, []);
 
   const persistConfig = useCallback(
-    async (next: PrivacySecurityConfig) => {
+    async (next: PrivacySecurityConfig, options?: { mergeInto?: TraceStep }) => {
       setConfig(next);
       configRef.current = next;
       if (db) {
         await setAppSetting(db, PRIVACY_SECURITY_SETTING_KEY, JSON.stringify(next), undefined, {
           module: 'security',
           event: 'privacy_security_config_updated',
+          mergeInto: options?.mergeInto,
         });
         notifyChange();
       }
@@ -232,40 +241,54 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
   }, []);
 
   const configurePin = useCallback(
-    async (pin: string) => {
-      const hadPin = configRef.current.hasPin;
+    async (pin: string, options?: { enableAppLock?: boolean }) => {
+      const before = configRef.current;
+      const next: PrivacySecurityConfig = {
+        ...before,
+        hasPin: true,
+        ...(options?.enableAppLock ? { appLockEnabled: true } : {}),
+      };
       await traceWriteOperation({
         module: 'security',
         event: 'app_password_set',
         message: '设置应用密码',
-        context: () => ({ before: { hasPin: hadPin }, after: { hasPin: true } }),
-        run: () => saveStoredPin(pin),
+        context: () => ({
+          before: { hasPin: before.hasPin, appLockEnabled: before.appLockEnabled },
+          after: { hasPin: next.hasPin, appLockEnabled: next.appLockEnabled },
+        }),
+        run: async (step) => {
+          await saveStoredPin(pin);
+          step('保存应用密码哈希到硬件加密存储');
+          await persistConfig(next, { mergeInto: step });
+        },
       });
-      const next: PrivacySecurityConfig = {
-        ...configRef.current,
-        hasPin: true,
-      };
-      await persistConfig(next);
     },
     [persistConfig]
   );
 
   const removePin = useCallback(async () => {
+    const before = configRef.current;
+    const stillCanUnlock = before.biometricEnabled && biometric.hasHardware;
+    const next: PrivacySecurityConfig = {
+      ...before,
+      hasPin: false,
+      appLockEnabled: stillCanUnlock ? before.appLockEnabled : false,
+    };
     await traceWriteOperation({
       module: 'security',
       event: 'app_password_removed',
       message: '移除应用密码',
       level: 'warn',
-      context: () => ({ before: { hasPin: true }, after: { hasPin: false } }),
-      run: () => clearStoredPin(),
+      context: () => ({
+        before: { hasPin: before.hasPin, appLockEnabled: before.appLockEnabled },
+        after: { hasPin: next.hasPin, appLockEnabled: next.appLockEnabled },
+      }),
+      run: async (step) => {
+        await clearStoredPin();
+        step('清除硬件加密存储中的应用密码');
+        await persistConfig(next, { mergeInto: step });
+      },
     });
-    const stillCanUnlock = configRef.current.biometricEnabled && biometric.hasHardware;
-    const next: PrivacySecurityConfig = {
-      ...configRef.current,
-      hasPin: false,
-      appLockEnabled: stillCanUnlock ? configRef.current.appLockEnabled : false,
-    };
-    await persistConfig(next);
     if (!next.appLockEnabled) {
       setIsLocked(false);
     }

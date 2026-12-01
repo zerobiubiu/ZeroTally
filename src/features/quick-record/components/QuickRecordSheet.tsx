@@ -36,13 +36,21 @@ import {
   hapticSuccess,
   hapticWarning,
 } from '../../../shared/haptics/haptics';
+import { getTodayIsoDate, shiftIsoDate } from '../../../shared/date/date';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
+import {
+  ACCOUNT_USAGE_WINDOW_DAYS,
+  orderAccountsForRecording,
+} from '../../accounts/account-order-rules';
 import { listAccounts } from '../../accounts/service';
 import type { Account } from '../../accounts/types';
+import { countAccountUsage } from '../../accounts/usage-query';
 import { listCategories } from '../../categories/service';
 import type { Category } from '../../categories/types';
+import { isAccountSelectableForTxType } from '../../transactions/rules';
 import { deleteTransaction } from '../../transactions/service';
 import type { QuickScrubAxis } from '../scrub-rules';
 import {
@@ -75,11 +83,17 @@ const EDGE_RESISTANCE = 0.22;
 /** 常用推荐区固定占位高度（两行紧凑行 + 区头），参与面板高度预算保证网格不缩水 */
 const RECOMMEND_SECTION_HEIGHT = 120;
 
-export function computeQuickSheetHeight(windowHeight: number): number {
+export function computeQuickSheetHeight(
+  windowHeight: number,
+  hasRecommendations = true
+): number {
   const base = Math.min(
     Math.max(420, Math.round(windowHeight * 0.54)),
     Math.round(windowHeight * 0.64)
   );
+  if (!hasRecommendations) {
+    return base;
+  }
   return Math.min(base + RECOMMEND_SECTION_HEIGHT, Math.round(windowHeight * 0.78));
 }
 
@@ -134,7 +148,6 @@ export function QuickRecordSheet({
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const { db, revision, notifyChange } = useDatabase();
 
-  const gridSheetHeight = computeQuickSheetHeight(windowHeight);
   const shouldShow = open || pullingOpen;
 
   const [mounted, setMounted] = useState(shouldShow);
@@ -151,7 +164,9 @@ export function QuickRecordSheet({
   const [recommendations, setRecommendations] = useState<QuickRecordButtonItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [usageMap, setUsageMap] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  const gridSheetHeight = computeQuickSheetHeight(windowHeight, recommendations.length > 0);
   const [promotingId, setPromotingId] = useState<string | null>(null);
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [undoCards, setUndoCards] = useState<Record<string, QuickCardUndoState>>({});
@@ -180,9 +195,21 @@ export function QuickRecordSheet({
 
   const pageCount = Math.max(1, pages.length);
   const clampedPageIndex = Math.min(pageIndex, pageCount - 1);
+  const orderedAccounts = useMemo(
+    () => orderAccountsForRecording(accounts, usageMap),
+    [accounts, usageMap]
+  );
   const activeAccounts = useMemo(
-    () => accounts.filter((a) => !a.isArchived && a.isSelectable),
-    [accounts]
+    () => orderedAccounts.filter((a) => !a.isArchived && a.isSelectable),
+    [orderedAccounts]
+  );
+  const activeExpenseAccounts = useMemo(
+    () => activeAccounts.filter((a) => isAccountSelectableForTxType(a, 'expense')),
+    [activeAccounts]
+  );
+  const activeIncomeAccounts = useMemo(
+    () => activeAccounts.filter((a) => isAccountSelectableForTxType(a, 'income')),
+    [activeAccounts]
   );
 
   const openRef = useRef(open);
@@ -217,15 +244,18 @@ export function QuickRecordSheet({
   }, [clampedPageIndex, pagerTranslateX, windowWidth]);
 
   const reloadData = useCallback(async () => {
-    const [buttonData, allCats, allAccs] = await Promise.all([
+    const sinceIso = shiftIsoDate(getTodayIsoDate(), -ACCOUNT_USAGE_WINDOW_DAYS);
+    const [buttonData, allCats, allAccs, usage] = await Promise.all([
       listQuickRecordButtons(db),
       listCategories(db),
       listAccounts(db),
+      countAccountUsage(db, sinceIso),
     ]);
     setItems(buttonData.custom);
     setRecommendations(buttonData.recommendations);
     setCategories(allCats);
     setAccounts(allAccs);
+    setUsageMap(usage);
     setLoading(false);
   }, [db]);
 
@@ -240,10 +270,12 @@ export function QuickRecordSheet({
     }
     let active = true;
     void (async () => {
-      const [buttonData, allCats, allAccs] = await Promise.all([
+      const sinceIso = shiftIsoDate(getTodayIsoDate(), -ACCOUNT_USAGE_WINDOW_DAYS);
+      const [buttonData, allCats, allAccs, usage] = await Promise.all([
         listQuickRecordButtons(db),
         listCategories(db),
         listAccounts(db),
+        countAccountUsage(db, sinceIso),
       ]);
       if (!active) {
         return;
@@ -253,6 +285,7 @@ export function QuickRecordSheet({
       setRecommendations(buttonData.recommendations);
       setCategories(allCats);
       setAccounts(allAccs);
+      setUsageMap(usage);
       setLoading(false);
     })();
     return () => {
@@ -488,12 +521,6 @@ export function QuickRecordSheet({
     },
   });
 
-  // 「添加快捷」占位卡点按：改用 RNGH 原生 Tap 手势判定（与面板 Pan 同仲裁体系）。
-  // RN Pressable 走 JS Responder，位于横向分页/整窗 Pan 检测器内时单击会被手势体系取消（0027 同类坑）；
-  // requireToFail 挂接两个面板 Pan：静止单击在 Pan 失败后稳定触发，真实拖动则 Pan 激活并取消 Tap。
-  // 与顶栏加号共用 handleOpenAddComposer，同一全屏 composer 入口。
-  const addTilePressableRef = useRef<React.ComponentRef<typeof GesturePressable>>(null);
-
   // 快捷选项横向分页手势：与整窗竖向手势正交隔离，单卡微调时暂停
   const horizontalPagerGesture = usePanGesture({
     enabled: open && !composing && activeScrub === null && pages.length > 1,
@@ -547,10 +574,6 @@ export function QuickRecordSheet({
       }
     },
   });
-
-  // 常用推荐行主体与「常驻」按钮同理改用原生 Tap 判定，避免整窗 Pan 取消 JS 单击
-  const recMainPressableRef = useRef<React.ComponentRef<typeof GesturePressable>>(null);
-  const recPromotePressableRef = useRef<React.ComponentRef<typeof GesturePressable>>(null);
 
   const handleQuickTap = useCallback(
     async (item: QuickRecordButtonItem) => {
@@ -678,7 +701,7 @@ export function QuickRecordSheet({
       setActionError(null);
       try {
         const nextPayload: CreateQuickTemplateInput = {
-          name: item.name,
+          name: item.name.trim().slice(0, 12),
           type: item.type,
           amountCents: result.amountCents,
           categoryId: item.categoryId,
@@ -719,8 +742,9 @@ export function QuickRecordSheet({
       setPromotingId(item.id);
       setActionError(null);
       try {
+        const safeName = item.name.trim().slice(0, 12);
         await createQuickTemplate(db, {
-          name: item.name,
+          name: safeName,
           type: item.type,
           amountCents: item.amountCents,
           categoryId: item.categoryId,
@@ -730,7 +754,7 @@ export function QuickRecordSheet({
         hapticSuccess();
         notifyChange();
         await reloadData();
-        showToast({ text: `已常驻 · ${item.name}` });
+        showToast({ text: `已常驻 · ${safeName}` });
       } catch (err) {
         hapticWarning();
         setActionError(err instanceof Error ? err.message : '转为常驻失败');
@@ -960,7 +984,7 @@ export function QuickRecordSheet({
           ) : (
             <>
             {items.length === 0 ? (
-              <View style={[styles.emptyWrap, { paddingHorizontal: theme.spacing.xl }]}>
+              <View style={[styles.emptyWrap, { paddingHorizontal: theme.spacing.xl, gap: 10 }]}>
                 <Text
                   style={{
                     color: theme.colors.textMuted,
@@ -968,8 +992,33 @@ export function QuickRecordSheet({
                     textAlign: 'center',
                   }}
                 >
-                  还没有自定义快捷卡片，可点右上角 + 添加
+                  还没有自定义快捷卡片，可随时添加或把下方推荐设为常驻
                 </Text>
+                <GesturePressable
+                  accessibilityRole="button"
+                  accessibilityLabel="添加快捷记账卡片"
+                  onPress={handleOpenAddComposer}
+                  style={({ pressed }) => [
+                    styles.emptyPrimaryBtn,
+                    {
+                      backgroundColor: theme.colors.action,
+                      borderRadius: theme.radius.md,
+                    },
+                    pressed && { opacity: theme.opacity.pressed },
+                  ]}
+                >
+                  <AppIcon name="add" size={16} color={theme.colors.onAction} />
+                  <Text
+                    style={{
+                      color: theme.colors.onAction,
+                      fontSize: theme.fontSize.sm,
+                      fontWeight: theme.fontWeight.semibold,
+                      marginLeft: 4,
+                    }}
+                  >
+                    添加快捷卡片
+                  </Text>
+                </GesturePressable>
               </View>
             ) : (
             <View style={styles.pagerSection}>
@@ -1021,9 +1070,8 @@ export function QuickRecordSheet({
                                     key="add_quick_tile"
                                     style={[styles.gridCell, { zIndex: 2 }]}
                                   >
+                                    {/* 走 RNGH 原生 Touchable(yieldsToContinuousGestures=true)，不传 requireToFail 以规避 StatefulPressable 在 Android 抬手吞点击 */}
                                     <GesturePressable
-                                      ref={addTilePressableRef}
-                                      requireToFail={[gridVerticalPanGesture, horizontalPagerGesture]}
                                       accessibilityRole="button"
                                       accessibilityLabel="添加快捷记账卡片"
                                       onPress={handleOpenAddComposer}
@@ -1081,6 +1129,10 @@ export function QuickRecordSheet({
 
                               const { item } = cell;
                               const isActiveCell = activeScrub?.item.id === item.id;
+                              const tileAccounts =
+                                item.type === 'expense'
+                                  ? activeExpenseAccounts
+                                  : activeIncomeAccounts;
                               return (
                                 <View
                                   key={item.id}
@@ -1088,7 +1140,7 @@ export function QuickRecordSheet({
                                 >
                                   <QuickRecordTile
                                     item={item}
-                                    accounts={activeAccounts}
+                                    accounts={tileAccounts}
                                     busy={recordingId === item.id}
                                     disabled={Boolean(recordingId)}
                                     undoState={undoCards[item.id] ?? null}
@@ -1181,8 +1233,6 @@ export function QuickRecordSheet({
                       ]}
                     >
                       <GesturePressable
-                        ref={recMainPressableRef}
-                        requireToFail={gridVerticalPanGesture}
                         accessibilityRole="button"
                         accessibilityLabel={
                           undo
@@ -1216,7 +1266,11 @@ export function QuickRecordSheet({
                             />
                           </CountdownRing>
                         ) : (
-                          <AppIcon name={rec.categoryIcon} size={18} color={rec.categoryColor} />
+                          <AppIcon
+                            name={toCategoryLineIcon(rec.categoryIcon)}
+                            size={18}
+                            color={rec.categoryColor}
+                          />
                         )}
                         <Text
                           numberOfLines={1}
@@ -1257,8 +1311,6 @@ export function QuickRecordSheet({
                         </Text>
                       </GesturePressable>
                       <GesturePressable
-                        ref={recPromotePressableRef}
-                        requireToFail={gridVerticalPanGesture}
                         accessibilityRole="button"
                         accessibilityLabel={`把 ${rec.name} 转为常驻快捷项`}
                         disabled={Boolean(recordingId) || promotingId !== null}
@@ -1323,7 +1375,9 @@ export function QuickRecordSheet({
       {/* 最上层半透明悬浮交互 HUD：长按上下调金额 / 左右切账户时独立浮于最顶层，零面板跳动 */}
       <QuickScrubOverlay
         scrub={composing ? null : activeScrub}
-        accounts={activeAccounts}
+        accounts={
+          activeScrub?.item.type === 'income' ? activeIncomeAccounts : activeExpenseAccounts
+        }
         anchorBottom={gridSheetHeight + 24}
       />
 
@@ -1376,7 +1430,7 @@ export function QuickRecordSheet({
         sessionKey={composerSessionKey}
         initialValue={composerInitial}
         categories={categories}
-        accounts={accounts}
+        accounts={orderedAccounts}
         onBack={() => setComposing(false)}
         onSave={handleSaveTemplate}
         onDelete={handleDeleteTemplate}

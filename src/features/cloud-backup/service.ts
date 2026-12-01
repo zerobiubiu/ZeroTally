@@ -1,5 +1,5 @@
 import type { SqlExecutor } from '../../db/types';
-import { logDiagnostic, logWarn, traceWriteOperation } from '../../shared/diagnostics/logger';
+import { logDebug, logDiagnostic, logWarn, traceWriteOperation } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import type { ThemePreference } from '../../theme/theme-context';
 import {
@@ -211,7 +211,9 @@ export async function testWebDavSettings(
     run: async (step) => {
       const credentials = await resolveCredentials(deps);
       const params = await resolveWebDavParamsFromInput(input, credentials);
+      step('校验 WebDAV 参数', { remoteDirectory: params.remoteDirectory });
       await testWebDavConnection(params, deps?.fetchFn ?? fetch);
+      step('测试远端连接');
     },
   });
 }
@@ -263,16 +265,22 @@ export async function disconnectWebDav(
   db: SqlExecutor,
   deps?: CloudBackupDeps
 ): Promise<CloudBackupConfig> {
+  let beforeEnabled: boolean | null = null;
   return traceWriteOperation({
     module: 'cloud-backup',
     event: 'webdav_disconnected',
     message: '断开 WebDAV',
     level: 'warn',
-    context: () => ({}),
+    context: () => ({
+      before: { webdavEnabled: beforeEnabled },
+      after: { webdavEnabled: false },
+    }),
     run: async (step) => {
       const credentials = await resolveCredentials(deps);
       await credentials.deleteWebDavPassword();
+      step('清除 WebDAV 本地加密密码');
       const current = await getCloudBackupConfig(db);
+      beforeEnabled = current.webdav.enabled;
       const next: CloudBackupConfig = {
         ...current,
         webdav: {
@@ -296,11 +304,16 @@ export async function connectGoogleDrive(
   input: { clientId?: string },
   deps?: CloudBackupDeps
 ): Promise<CloudBackupConfig> {
+  let beforeEnabled: boolean | null = null;
+  let afterEnabled = true;
   return traceWriteOperation({
     module: 'cloud-backup',
     event: 'google_drive_connected',
     message: '授权 Google Drive',
-    context: () => ({}),
+    context: () => ({
+      before: { googleDriveEnabled: beforeEnabled },
+      after: { googleDriveEnabled: afterEnabled },
+    }),
     run: async (step) => {
       const presetClientId = resolvePresetGoogleClientId(deps);
       const [credentials, runtime, current] = await Promise.all([
@@ -308,6 +321,7 @@ export async function connectGoogleDrive(
         resolveGoogleOAuthRuntime(deps),
         getCloudBackupConfig(db),
       ]);
+      beforeEnabled = current.googleDrive.enabled;
 
       const rawClientId =
         input.clientId !== undefined && input.clientId.trim().length > 0
@@ -321,8 +335,10 @@ export async function connectGoogleDrive(
         fetchFn: deps?.fetchFn ?? fetch,
         now: deps?.now,
       });
+      step('完成 OAuth PKCE 授权');
 
       await credentials.setGoogleDriveTokens(authResult.tokens);
+      step('保存加密 OAuth 令牌');
 
       // 若切换了不同 Google 账号，清空旧 folderId 缓存避免跨号引用
       const isDifferentAccount =
@@ -342,6 +358,7 @@ export async function connectGoogleDrive(
           lastError: null,
         },
       };
+      afterEnabled = next.googleDrive.enabled;
       await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
       return next;
     },
@@ -355,12 +372,16 @@ export async function disconnectGoogleDrive(
   db: SqlExecutor,
   deps?: CloudBackupDeps
 ): Promise<CloudBackupConfig> {
+  let beforeEnabled: boolean | null = null;
   return traceWriteOperation({
     module: 'cloud-backup',
     event: 'google_drive_disconnected',
     message: '断开 Google Drive',
     level: 'warn',
-    context: () => ({}),
+    context: () => ({
+      before: { googleDriveEnabled: beforeEnabled },
+      after: { googleDriveEnabled: false },
+    }),
     run: async (step) => {
       const credentials = await resolveCredentials(deps);
       const existingTokens = await credentials.getGoogleDriveTokens();
@@ -369,10 +390,13 @@ export async function disconnectGoogleDrive(
           existingTokens.refreshToken || existingTokens.accessToken,
           deps?.fetchFn ?? fetch
         );
+        step('吊销远端令牌');
       }
       await credentials.deleteGoogleDriveTokens();
+      step('清除本地加密令牌');
 
       const current = await getCloudBackupConfig(db);
+      beforeEnabled = current.googleDrive.enabled;
       const next: CloudBackupConfig = {
         ...current,
         googleDrive: {
@@ -479,13 +503,18 @@ async function resolveGoogleSession(
 
   if (folderId !== config.googleDrive.folderId) {
     const latest = await getCloudBackupConfig(db);
-    await saveCloudBackupConfig(db, {
-      ...latest,
-      googleDrive: {
-        ...latest.googleDrive,
-        folderId,
+    await saveCloudBackupConfig(
+      db,
+      {
+        ...latest,
+        googleDrive: {
+          ...latest.googleDrive,
+          folderId,
+        },
       },
-    });
+      undefined,
+      { silent: true }
+    );
   }
 
   return { accessToken, folderId };
@@ -701,26 +730,34 @@ export async function listCloudSnapshots(
   provider: CloudProviderId,
   deps?: CloudBackupDeps
 ): Promise<CloudSnapshotItem[]> {
-  return traceWriteOperation({
-    module: 'cloud-backup',
-    event: 'snapshots_listed',
-    message: '读取云端快照列表',
-    level: 'debug',
-    context: () => ({ input: { provider } }),
-    run: async (step) => {
-      const fetchFn = deps?.fetchFn ?? fetch;
-      const credentials = await resolveCredentials(deps);
-      const config = await getCloudBackupConfig(db);
+  const startedAt = Date.now();
+  try {
+    const fetchFn = deps?.fetchFn ?? fetch;
+    const credentials = await resolveCredentials(deps);
+    const config = await getCloudBackupConfig(db);
 
-      if (provider === 'webdav') {
-        const params = await getStoredWebDavParams(config, credentials);
-        return listWebDavSnapshots(params, fetchFn);
-      }
-
+    let snapshots: CloudSnapshotItem[];
+    if (provider === 'webdav') {
+      const params = await getStoredWebDavParams(config, credentials);
+      snapshots = await listWebDavSnapshots(params, fetchFn);
+    } else {
       const { accessToken, folderId } = await resolveGoogleSession(db, config, credentials, deps);
-      return listGoogleDriveSnapshots(accessToken, folderId, fetchFn);
-    },
-  });
+      snapshots = await listGoogleDriveSnapshots(accessToken, folderId, fetchFn);
+    }
+    logDebug('cloud-backup', 'snapshots_listed', '读取云端快照列表', {
+      provider,
+      count: snapshots.length,
+      durationMs: Date.now() - startedAt,
+    });
+    return snapshots;
+  } catch (err) {
+    logWarn('cloud-backup', 'snapshots_list_failed', '读取云端快照列表失败', {
+      provider,
+      error: err instanceof Error ? err.message : String(err),
+      durationMs: Date.now() - startedAt,
+    });
+    throw err;
+  }
 }
 
 /**
@@ -750,18 +787,22 @@ export async function downloadAndValidateCloudSnapshot(
         const { accessToken } = await resolveGoogleSession(db, config, credentials, deps);
         rawText = await downloadGoogleDriveSnapshot(accessToken, snapshot.id, fetchFn);
       }
+      step('下载快照正文', { bytes: rawText.length });
 
-      return parseAndValidateFullBackup(rawText);
+      const validated = parseAndValidateFullBackup(rawText);
+      step('校验备份结构与指纹', { checksumMatched: validated.checksumMatched });
+      return validated;
     },
   });
 }
 
 /**
- * 使用已通过校验的云端快照原子覆盖恢复本地账本，并开启短暂自动备份抑制防循环回传。
+ * 使用已通过校验的云端快照原子覆盖恢复本地账本，并清理待备份令牌避免立即回传覆盖云端。
  */
 export async function restoreCloudSnapshot(
   db: SqlExecutor,
-  validated: ValidatedLedgerImport
+  validated: ValidatedLedgerImport,
+  source?: { provider: CloudProviderId; filename?: string }
 ): Promise<{
   themePreference: ThemePreference;
   accountCount: number;
@@ -769,8 +810,12 @@ export async function restoreCloudSnapshot(
   quickTemplateCount: number;
   transactionCount: number;
 }> {
-  suppressAutoCloudBackup(25_000);
-  return importFullLedgerBackup(db, validated.payload);
+  await clearAutoBackupPending(db);
+  return importFullLedgerBackup(db, validated.payload, {
+    source: source
+      ? { channel: source.provider, filename: source.filename }
+      : { channel: 'local' },
+  });
 }
 
 /**
@@ -796,11 +841,13 @@ export async function deleteCloudSnapshot(
       if (provider === 'webdav') {
         const params = await getStoredWebDavParams(config, credentials);
         await deleteWebDavSnapshot(params, snapshot.filename, fetchFn);
+        step('删除 WebDAV 快照', { filename: snapshot.filename });
         return;
       }
 
       const { accessToken } = await resolveGoogleSession(db, config, credentials, deps);
       await deleteGoogleDriveSnapshot(accessToken, snapshot.id, fetchFn);
+      step('删除 Google Drive 快照', { filename: snapshot.filename });
     },
   });
 }
@@ -824,6 +871,11 @@ export async function markAutoBackupPending(db: SqlExecutor): Promise<void> {
   });
 }
 
+/** 清除待自动备份令牌（用于导入恢复 / 清空账本，或离线/关闭自动备份时防空转） */
+export async function clearAutoBackupPending(db: SqlExecutor): Promise<void> {
+  await db.run('DELETE FROM app_settings WHERE key = ?', [AUTO_BACKUP_PENDING_KEY]);
+}
+
 export async function hasAutoBackupPending(db: SqlExecutor): Promise<boolean> {
   return (await getAppSetting(db, AUTO_BACKUP_PENDING_KEY)) !== null;
 }
@@ -831,7 +883,7 @@ export async function hasAutoBackupPending(db: SqlExecutor): Promise<boolean> {
 /**
  * 静默自动云备份入口：由根布局在账本变动防抖后、启动时与重试到点时调用。
  * 冷却、并发与失败都不丢变更——返回 retryAfterMs 交由调用方重试，成功后才清除待备份令牌；
- * 导入恢复 / 清空账本后的抑制期内不回传，避免误操作立即覆盖云端唯一的自动备份文件。
+ * 未配置云通道或关闭自动备份时顺手清理残留待备份令牌，避免离线用户反复触发冷启动定时器。
  */
 export async function runAutoCloudBackupIfNeeded(
   db: SqlExecutor,
@@ -853,6 +905,7 @@ export async function runAutoCloudBackupIfNeeded(
   try {
     const overview = await getCloudBackupOverview(db, deps);
     if (!overview.config.autoBackupEnabled || overview.readyProviders.length === 0) {
+      await clearAutoBackupPending(db);
       return { results: [], retryAfterMs: null };
     }
 

@@ -3,7 +3,7 @@ import { createNodeTestDatabase } from '../../db/node-test-client';
 import { initializeSchema } from '../../db/schema';
 import { DEFAULT_WALLET_ACCOUNT_ID, seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
-import { getAccountById } from '../accounts/service';
+import { createAccount, getAccountById } from '../accounts/service';
 import {
   executeMortgagePrepayment,
   listRecurringPlans,
@@ -126,5 +126,81 @@ describe('recurring 周期账单、弹性月薪与房贷服务（真实 SQLite�
     expect(savedPlans[0]?.mortgage?.remainingPrincipalCents).toBe(
       prepay.simulation.newRemainingPrincipalCents
     );
+  });
+
+  it('回归：周期计划按模板限制拦截非法账户（信用卡日历拒欠款，支出/房贷拒理财与虚拟户，月薪拒虚拟户）', async () => {
+    const debt = await createAccount(db, {
+      name: '个人欠款',
+      category: 'loan',
+      initialBalanceCents: -20_000,
+      icon: 'receipt-outline',
+      color: '#C25A00',
+    });
+    const lent = await createAccount(db, {
+      name: '借出款项',
+      category: 'lent',
+      initialBalanceCents: 20_000,
+      icon: 'hand-left-outline',
+      color: '#0284C7',
+    });
+    const invest = await createAccount(db, {
+      name: '定期理财',
+      category: 'investment',
+      initialBalanceCents: 100_000,
+      icon: 'trending-up-outline',
+      color: '#D97706',
+    });
+
+    await expect(
+      upsertRecurringPlan(db, {
+        name: '欠款日历',
+        kind: 'credit_card',
+        frequency: 'monthly',
+        dayOfCycle: 10,
+        amountCents: 0,
+        accountId: debt.id,
+        categoryId: null,
+        autoPost: false,
+        enabled: true,
+        lastPostedPeriod: null,
+        lastPostedDate: null,
+        note: '',
+        creditCard: { statementDay: 5, dueDay: 25 },
+      })
+    ).rejects.toThrow('信用账户');
+
+    await expect(
+      upsertRecurringPlan(db, {
+        name: '理财扣宽带',
+        kind: 'fixed_expense',
+        frequency: 'monthly',
+        dayOfCycle: 10,
+        amountCents: 9_900,
+        accountId: invest.id,
+        categoryId: 'cat_exp_housing',
+        autoPost: false,
+        enabled: true,
+        lastPostedPeriod: null,
+        lastPostedDate: null,
+        note: '',
+      })
+    ).rejects.toThrow('不支持直接支出');
+
+    await expect(
+      upsertRecurringPlan(db, {
+        name: '借出户发薪',
+        kind: 'salary',
+        frequency: 'monthly',
+        dayOfCycle: 10,
+        amountCents: 500_000,
+        accountId: lent.id,
+        categoryId: 'cat_inc_salary',
+        autoPost: false,
+        enabled: true,
+        lastPostedPeriod: null,
+        lastPostedDate: null,
+        note: '',
+      })
+    ).rejects.toThrow('仅支持转账');
   });
 });

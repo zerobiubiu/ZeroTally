@@ -62,10 +62,12 @@ import {
   type CreditCycle,
 } from '../src/features/transactions/service';
 import type { TransactionListItem } from '../src/features/transactions/types';
+import { maskSensitiveAmount } from '../src/features/security/rules';
+import { useSecurity } from '../src/features/security/security-context';
 import { formatDaySectionTitle, getTodayIsoDate } from '../src/shared/date/date';
 import { hapticLight } from '../src/shared/haptics/haptics';
 import { formatCentsToYuan } from '../src/shared/money/money';
-import { isBrandIconName, isBrandLineIconName } from '../src/shared/ui/brand-icons';
+import { isFullColorBrandIconName } from '../src/shared/ui/brand-icons';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { Button } from '../src/shared/ui/Button';
 import { EmptyState } from '../src/shared/ui/EmptyState';
@@ -85,15 +87,18 @@ export default function AccountDetailScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
+  const { amountsHidden } = useSecurity();
 
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const accountId = firstParam(params.id) ?? '';
 
   const [account, setAccount] = useState<Account | null>(null);
+  const [loadedAccountId, setLoadedAccountId] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<TransactionListItem[]>([]);
   const [hasMoreTx, setHasMoreTx] = useState(false);
   const [loadingMoreTx, setLoadingMoreTx] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [balanceDays, setBalanceDays] = useState<ReadonlySet<string>>(() => new Set());
   const [settleOpen, setSettleOpen] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
   const [heroCardHeight, setHeroCardHeight] = useState(196);
@@ -158,6 +163,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
         loadedTxCountRef.current = page.items.length;
         hasMoreTxRef.current = page.hasMore;
         setAccount(acc);
+        setLoadedAccountId(accountId);
         setTransactions(page.items);
         setHasMoreTx(page.hasMore);
         setLoadingMoreTx(false);
@@ -298,6 +304,19 @@ export default function AccountDetailScreen(): React.JSX.Element {
     [transactions, todayIso]
   );
 
+  const toggleDayBalance = useCallback((day: string) => {
+    hapticLight();
+    setBalanceDays((prev) => {
+      const next = new Set(prev);
+      if (next.has(day)) {
+        next.delete(day);
+      } else {
+        next.add(day);
+      }
+      return next;
+    });
+  }, []);
+
   const handleCopy = (field: string, value: string) => {
     Clipboard.setString(value);
     hapticLight();
@@ -353,13 +372,20 @@ export default function AccountDetailScreen(): React.JSX.Element {
         peers.map((acc) => getCounterpartyBreakdown(db, acc))
       );
       const merged = new Map<string, number>();
-      for (const item of breakdowns.flat()) {
-        merged.set(
-          item.counterparty,
-          (merged.get(item.counterparty) ?? 0) + item.balanceCents
-        );
+      let ownIndex = -1;
+      for (let i = 0; i < peers.length; i += 1) {
+        if (peers[i]!.id === account.id) {
+          ownIndex = i;
+        }
+        for (const item of breakdowns[i]!) {
+          merged.set(
+            item.counterparty,
+            (merged.get(item.counterparty) ?? 0) + item.balanceCents
+          );
+        }
       }
-      const own = await getCounterpartyBreakdown(db, account);
+      const own =
+        ownIndex >= 0 ? breakdowns[ownIndex]! : await getCounterpartyBreakdown(db, account);
       if (active) {
         setLedger({
           accountId: account.id,
@@ -376,6 +402,18 @@ export default function AccountDetailScreen(): React.JSX.Element {
     };
   }, [db, account]);
 
+  const loadingAccount = Boolean(accountId) && loadedAccountId !== accountId;
+  if (loadingAccount) {
+    return (
+      <SafeScreen edges={['left', 'right']}>
+        <Stack.Screen options={{ title: '账户详情' }} />
+        <View style={styles.center}>
+          <ActivityIndicator size="small" color={theme.colors.action} />
+        </View>
+      </SafeScreen>
+    );
+  }
+
   if (!account) {
     return (
       <SafeScreen edges={['left', 'right']}>
@@ -391,9 +429,20 @@ export default function AccountDetailScreen(): React.JSX.Element {
 
   const categoryMeta = getAccountCategoryMeta(account.category);
   const balanceInfo = describeAccountBalance(account);
-  const showFloatingRecord = !account.isArchived && account.isSelectable;
+  const maskAmount = (cents: number) => maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
+  const maskedBalanceText = maskSensitiveAmount(balanceInfo.amountText, amountsHidden);
   const isActiveLiability = account.kind === 'liability' && !account.isArchived;
-  const isFullColorBrand = isBrandIconName(account.icon) && !isBrandLineIconName(account.icon);
+  const isCreditWithDebt =
+    account.templateType === 'credit' && !account.isArchived && account.balanceCents < 0;
+  const isDebtWithDebt =
+    account.templateType === 'debt' && !account.isArchived && account.balanceCents < 0;
+  const isLentWithReceivable =
+    account.templateType === 'lent' && !account.isArchived && account.balanceCents > 0;
+  // 信用有欠款 / 欠款待还 / 借出待收时，即使关闭「记账时可选」也必须保留还款/收款主按钮，避免停刷待还卡无法还款
+  const showFloatingRecord =
+    !account.isArchived &&
+    (isCreditWithDebt || isDebtWithDebt || isLentWithReceivable || account.isSelectable);
+  const isFullColorBrand = isFullColorBrandIconName(account.icon);
   const isDebtOrLent = account.templateType === 'debt' || account.templateType === 'lent';
   const fixedDeposit =
     account.templateType === 'investment' &&
@@ -440,12 +489,10 @@ export default function AccountDetailScreen(): React.JSX.Element {
   const showParties = activeLedger !== null && activeLedger.parties.some((item) => item.counterparty);
 
   const metaParts = [categoryMeta.label];
-  if (!account.includeInTotalAssets && !account.includeInNetWorth) {
+  if (!account.includeInTotalAssets) {
     metaParts.push('不计入统计');
   } else if (!account.includeInNetWorth) {
     metaParts.push('不计入净资产');
-  } else if (!account.includeInTotalAssets) {
-    metaParts.push('不计入总资产');
   }
   if (!account.isSelectable && !account.isArchived) {
     metaParts.push('不可选');
@@ -496,7 +543,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
       cardInfoRows.push({
         key: 'creditLimit',
         label: '额度',
-        value: formatCentsToYuan(account.creditLimitCents),
+        value: maskAmount(account.creditLimitCents),
       });
     }
   }
@@ -566,14 +613,16 @@ export default function AccountDetailScreen(): React.JSX.Element {
     setCycleStatementDate(next === currentCycleStatement ? null : next);
   };
 
-  const floatingCta =
-    account.templateType === 'credit' && isActiveLiability
-      ? { label: '还款', icon: 'card-outline', onPress: () => handleOpenRepayment() }
-      : account.templateType === 'debt'
-        ? { label: '转账还款', icon: 'swap-horizontal-outline', onPress: handleOpenRecord }
-        : account.templateType === 'lent'
-          ? { label: '转账收款', icon: 'swap-horizontal-outline', onPress: handleOpenRecord }
-          : { label: '记一笔', icon: 'add', onPress: handleOpenRecord };
+  const floatingCta = isCreditWithDebt
+    ? { label: '还款', icon: 'card-outline', onPress: () => handleOpenRepayment() }
+    : account.templateType === 'debt'
+      ? { label: '转账还款', icon: 'swap-horizontal-outline', onPress: handleOpenRecord }
+      : account.templateType === 'lent'
+        ? { label: '转账收款', icon: 'swap-horizontal-outline', onPress: handleOpenRecord }
+        : { label: '记一笔', icon: 'add', onPress: handleOpenRecord };
+
+  const miniCardHasPrimaryAction = isCreditWithDebt || isDebtWithDebt || isLentWithReceivable;
+  const shouldShowBottomFab = showFloatingRecord && !(miniCardInteractive && miniCardHasPrimaryAction);
 
   return (
     <SafeScreen edges={['left', 'right']}>
@@ -750,7 +799,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                   },
                 ]}
               >
-                {balanceInfo.amountText}
+                {maskedBalanceText}
               </Text>
             </View>
 
@@ -896,7 +945,9 @@ export default function AccountDetailScreen(): React.JSX.Element {
                             { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
                           ]}
                         >
-                          {`全部账户合计 ${formatCounterpartyBalance(item.mergedCents)}`}
+                          {amountsHidden
+                            ? '全部账户合计 ****'
+                            : `全部账户合计 ${formatCounterpartyBalance(item.mergedCents)}`}
                         </Text>
                       ) : null}
                     </View>
@@ -910,7 +961,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                         },
                       ]}
                     >
-                      {formatCounterpartyBalance(item.balanceCents)}
+                      {amountsHidden ? '****' : formatCounterpartyBalance(item.balanceCents)}
                     </Text>
                   </View>
                 ))}
@@ -942,7 +993,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                       },
                     ]}
                   >
-                    {formatCentsToYuan(dailyInterestCents)}
+                    {maskAmount(dailyInterestCents)}
                   </Text>
                   {!account.isArchived && dailyInterestCents > 0 ? (
                     <Button
@@ -967,7 +1018,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                 }}
               >
                 <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                  {`存期 ${account.depositTermMonths} 个月 · 年化 ${formatAnnualRatePercent(account.interestRateBp!)} · ${maturityDate} 到期${maturityDate <= todayIso ? '（已到期）' : ''}`}
+                  {`存期 ${account.depositTermMonths} 个月 · 年化 ${formatAnnualRatePercent(account.interestRateBp!)} · ${maturityDate} 到期${maturityDate <= todayIso ? '（已到期）' : account.reminderDaysBefore ? `（提前 ${account.reminderDaysBefore} 天提醒）` : ''}`}
                 </Text>
                 <View style={styles.interestRow}>
                   <Text
@@ -981,7 +1032,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                       },
                     ]}
                   >
-                    {`到期利息 ${formatCentsToYuan(depositInterestCents)}`}
+                    {`到期利息 ${maskAmount(depositInterestCents)}`}
                   </Text>
                   {!account.isArchived && depositMatured && depositInterestCents > 0 ? (
                     <Button
@@ -1061,7 +1112,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                         },
                       ]}
                     >
-                      {formatCentsToYuan(viewedCycle.netCents)}
+                      {maskAmount(viewedCycle.netCents)}
                     </Text>
                   </View>
                   <View style={styles.flex}>
@@ -1076,7 +1127,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
                         },
                       ]}
                     >
-                      {formatCentsToYuan(cycleRemainingCents)}
+                      {maskAmount(cycleRemainingCents)}
                     </Text>
                   </View>
                   {isActiveLiability && cycleRemainingCents > 0 ? (
@@ -1094,9 +1145,9 @@ export default function AccountDetailScreen(): React.JSX.Element {
               </View>
             ) : null}
 
-            {/* 次级操作行：平账（余额校准通道）与查看看板；编辑已上提至标题栏右上角，还款等首要动作为底部悬浮主按钮 */}
-            <View style={[styles.actionsRow, { marginTop: theme.spacing.lg }]}>
-              {!account.isArchived ? (
+            {/* 次级操作行：平账（余额校准通道）；看板与编辑均已上提至标题栏右上角，还款等首要动作为底部悬浮主按钮 */}
+            {!account.isArchived ? (
+              <View style={[styles.actionsRow, { marginTop: theme.spacing.lg }]}>
                 <Button
                   label="平账"
                   size="sm"
@@ -1104,31 +1155,31 @@ export default function AccountDetailScreen(): React.JSX.Element {
                   onPress={() => handleOpenSettle()}
                   style={styles.actionBtn}
                 />
-              ) : null}
-              <Button
-                label="查看看板"
-                size="sm"
-                variant="secondary"
-                onPress={() => {
-                  hapticLight();
-                  router.push({
-                    pathname: '/account-dashboard',
-                    params: { accountId: account.id },
-                  });
-                }}
-                style={styles.actionBtn}
-              />
-            </View>
+              </View>
+            ) : null}
           </Animated.View>
 
-          {/* 流水直排：按日分组，无独立分区标题 */}
+          {/* 流水直排：按日分组，日小计可点按在「收支 / 结余」间来回切换 */}
           {transactions.length === 0 ? (
             <View style={{ marginTop: theme.spacing.xl }}>
               <EmptyState icon="swap-horizontal-outline" title="暂无流水" />
             </View>
           ) : (
             <View style={{ marginTop: theme.spacing.lg, gap: theme.spacing.lg }}>
-              {sections.map((section) => (
+              {sections.map((section) => {
+                const showBalance = balanceDays.has(section.occurredOn);
+                const hasDayTotals = section.expenseCents > 0 || section.incomeCents > 0;
+                const dayBalanceCents = section.incomeCents - section.expenseCents;
+                const rawDayBalanceText =
+                  dayBalanceCents > 0
+                    ? `+${formatCentsToYuan(dayBalanceCents)}`
+                    : dayBalanceCents < 0
+                      ? `-${formatCentsToYuan(-dayBalanceCents)}`
+                      : formatCentsToYuan(0);
+                const displayDayBalance = maskSensitiveAmount(rawDayBalanceText, amountsHidden);
+                const displayDayExpense = maskAmount(section.expenseCents);
+                const displayDayIncome = maskAmount(section.incomeCents);
+                return (
                 <View key={section.occurredOn}>
                   <View style={[styles.sectionHeader, { marginBottom: theme.spacing.sm }]}>
                     <Text
@@ -1144,28 +1195,64 @@ export default function AccountDetailScreen(): React.JSX.Element {
                         showYear: showYearInSections,
                       })}
                     </Text>
-                    <View style={styles.sectionTotals}>
-                      {section.expenseCents > 0 ? (
-                        <Text
-                          style={[
-                            styles.tabular,
-                            { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
-                          ]}
-                        >
-                          支 {formatCentsToYuan(section.expenseCents)}
-                        </Text>
-                      ) : null}
-                      {section.incomeCents > 0 ? (
-                        <Text
-                          style={[
-                            styles.tabular,
-                            { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
-                          ]}
-                        >
-                          收 {formatCentsToYuan(section.incomeCents)}
-                        </Text>
-                      ) : null}
-                    </View>
+                    {hasDayTotals ? (
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.sectionTotals,
+                          pressed && { opacity: theme.opacity.pressed },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          showBalance
+                            ? `当日结余 ${displayDayBalance}，点按切换为收支显示`
+                            : '当日收支小计，点按切换为结余显示'
+                        }
+                        hitSlop={10}
+                        onPress={() => toggleDayBalance(section.occurredOn)}
+                      >
+                        {showBalance ? (
+                          <Text
+                            style={[
+                              styles.tabular,
+                              {
+                                color:
+                                  dayBalanceCents > 0
+                                    ? theme.colors.income
+                                    : dayBalanceCents < 0
+                                      ? theme.colors.expense
+                                      : theme.colors.textMuted,
+                                fontSize: theme.fontSize.xs,
+                              },
+                            ]}
+                          >
+                            结余 {displayDayBalance}
+                          </Text>
+                        ) : (
+                          <>
+                            {section.expenseCents > 0 ? (
+                              <Text
+                                style={[
+                                  styles.tabular,
+                                  { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
+                                ]}
+                              >
+                                支 {displayDayExpense}
+                              </Text>
+                            ) : null}
+                            {section.incomeCents > 0 ? (
+                              <Text
+                                style={[
+                                  styles.tabular,
+                                  { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
+                                ]}
+                              >
+                                收 {displayDayIncome}
+                              </Text>
+                            ) : null}
+                          </>
+                        )}
+                      </Pressable>
+                    ) : null}
                   </View>
 
                   <View
@@ -1197,7 +1284,8 @@ export default function AccountDetailScreen(): React.JSX.Element {
                     ))}
                   </View>
                 </View>
-              ))}
+                );
+              })}
 
               {loadingMoreTx ? (
                 <View style={styles.lazyFooter}>
@@ -1278,16 +1366,16 @@ export default function AccountDetailScreen(): React.JSX.Element {
                   },
                 ]}
               >
-                {balanceInfo.amountText}
+                {maskedBalanceText}
               </Text>
             </View>
           </Pressable>
 
           <View style={styles.miniCardActions}>
-            {account.templateType === 'credit' && isActiveLiability ? (
+            {isCreditWithDebt ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="负债还款"
+                accessibilityLabel="信用还款"
                 onPress={() => handleOpenRepayment()}
                 style={({ pressed }) => [
                   styles.miniPillBtn,
@@ -1306,6 +1394,30 @@ export default function AccountDetailScreen(): React.JSX.Element {
                   }}
                 >
                   还款
+                </Text>
+              </Pressable>
+            ) : isDebtWithDebt || isLentWithReceivable ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={isDebtWithDebt ? '转账还款' : '转账收款'}
+                onPress={handleOpenRecord}
+                style={({ pressed }) => [
+                  styles.miniPillBtn,
+                  {
+                    backgroundColor: theme.colors.actionSubtle,
+                    borderRadius: theme.radius.full,
+                  },
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: theme.colors.actionTextOnSubtle,
+                    fontSize: theme.fontSize.xs,
+                    fontWeight: theme.fontWeight.semibold,
+                  }}
+                >
+                  {isDebtWithDebt ? '转账还款' : '转账收款'}
                 </Text>
               </Pressable>
             ) : null}
@@ -1339,8 +1451,8 @@ export default function AccountDetailScreen(): React.JSX.Element {
           </View>
         </Animated.View>
 
-        {/* 底部悬浮首要主按钮（按模板分派：还款 / 转账还款 / 转账收款 / 记一笔）：上滑收起，下滑显现 */}
-        {showFloatingRecord ? (
+        {/* 底部悬浮首要主按钮（按模板分派：还款 / 转账还款 / 转账收款 / 记一笔）；吸顶小卡已显首要按钮时隐藏防双按钮 */}
+        {shouldShowBottomFab ? (
           <View
             pointerEvents="box-none"
             style={[
@@ -1393,6 +1505,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
         account={account}
         categories={categories}
         initialTargetCents={settlePrefillCents}
+        interestPosting={settleAsInterest}
         onClose={() => setSettleOpen(false)}
         onSubmit={async ({ targetBalanceCents, generateRecord, categoryId }) => {
           await settleAccountBalance(db, account.id, targetBalanceCents, {
@@ -1504,7 +1617,11 @@ const styles = StyleSheet.create({
   },
   sectionTotals: {
     flexDirection: 'row',
-    gap: 8,
+    alignItems: 'center',
+    gap: 10,
+    minHeight: 32,
+    paddingVertical: 6,
+    paddingLeft: 12,
   },
   miniCardWrap: {
     position: 'absolute',

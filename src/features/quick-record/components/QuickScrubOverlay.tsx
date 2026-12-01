@@ -8,6 +8,7 @@ import React, { useEffect, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import type { Account } from '../../accounts/types';
 import type { ActiveQuickScrubState } from './QuickRecordTile';
@@ -99,7 +100,7 @@ export function QuickScrubOverlay({
             ]}
           >
             <AppIcon
-              name={scrub.item.categoryIcon}
+              name={toCategoryLineIcon(scrub.item.categoryIcon)}
               size={15}
               color={scrub.item.categoryColor}
             />

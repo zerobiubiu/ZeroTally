@@ -46,7 +46,7 @@ function makeItem(overrides: Partial<TransactionListItem>): TransactionListItem 
 }
 
 describe('account-dashboard 单账户视角流入 / 流出口径', () => {
-  it('支出计流出、收入计流入、退款抵扣流出（与账户详情流水行视角一致）', () => {
+  it('支出计流出、收入与退款入账均计流入（流入/流出恒非负，净流水恒等）', () => {
     expect(
       computeAccountFlowContribution(makeItem({ type: 'expense', amountCents: 3000 }), ACC)
     ).toEqual({ inflowCents: 0, outflowCents: 3000 });
@@ -55,7 +55,7 @@ describe('account-dashboard 单账户视角流入 / 流出口径', () => {
     ).toEqual({ inflowCents: 5000, outflowCents: 0 });
     expect(
       computeAccountFlowContribution(makeItem({ type: 'refund', amountCents: 800 }), ACC)
-    ).toEqual({ inflowCents: 0, outflowCents: -800 });
+    ).toEqual({ inflowCents: 800, outflowCents: 0 });
   });
 
   it('转账按转出 / 转入方向计入本账户流出 / 流入，两端均非本账户返回 null', () => {
@@ -111,7 +111,7 @@ describe('account-dashboard 单账户视角流入 / 流出口径', () => {
     ).toBeNull();
   });
 
-  it('累计汇总：净流水 = 流入 − 流出，退款抵扣流出，笔数含全部关联流水', () => {
+  it('累计汇总：净流水 = 流入 − 流出，退款计入流入且流出非负，笔数含全部关联流水', () => {
     const items = [
       makeItem({ id: '1', type: 'income', amountCents: 100000 }),
       makeItem({ id: '2', type: 'expense', amountCents: 30000 }),
@@ -120,8 +120,8 @@ describe('account-dashboard 单账户视角流入 / 流出口径', () => {
       makeItem({ id: '5', type: 'transfer', amountCents: 8000, accountId: OTHER, toAccountId: ACC }),
     ];
     expect(computeAccountFlowTotals(items, ACC)).toEqual({
-      inflowCents: 108000,
-      outflowCents: 45000,
+      inflowCents: 113000,
+      outflowCents: 50000,
       netCents: 63000,
       count: 5,
     });
@@ -154,7 +154,7 @@ describe('account-dashboard 趋势窗口', () => {
     expect(points[29]!.key).toBe('2026-01-05');
   });
 
-  it('近 12 月逐月窗口升序含本月，退款抵扣当月流出，转账按视角方向', () => {
+  it('近 12 月逐月窗口升序含本月，退款计入当月流入，转账按视角方向', () => {
     const items = [
       makeItem({ id: '1', occurredOn: '2026-11-10', amountCents: 4000 }),
       makeItem({ id: '2', type: 'refund', occurredOn: '2026-11-12', amountCents: 1000 }),
@@ -168,7 +168,8 @@ describe('account-dashboard 趋势窗口', () => {
     expect(points[0]!.label).toBe('12月');
     expect(points[0]!.inflowCents).toBe(6000);
     expect(points[11]!.key).toBe('2026-11');
-    expect(points[11]!.outflowCents).toBe(3000);
+    expect(points[11]!.inflowCents).toBe(1000);
+    expect(points[11]!.outflowCents).toBe(4000);
     expect(points[5]!.outflowCents).toBe(0);
   });
 });

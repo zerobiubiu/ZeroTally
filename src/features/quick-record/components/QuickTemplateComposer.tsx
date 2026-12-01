@@ -50,6 +50,7 @@ import {
   type AmountKey,
 } from '../../transactions/amount-expression';
 import { RecordKeypad } from '../../transactions/components/RecordKeypad';
+import { isAccountSelectableForTxType } from '../../transactions/rules';
 import type { CreateQuickTemplateInput, QuickRecordType } from '../types';
 
 const TYPE_TABS: readonly { value: QuickRecordType; label: string }[] = [
@@ -237,6 +238,9 @@ function QuickTemplateComposerInner({
   const initType: QuickRecordType = initialValue?.type ?? 'expense';
   const initTypedCats = activeCategories.filter((c) => c.type === initType);
   const initFirstCatId = buildCategoryTree(initTypedCats)[0]?.category.id ?? null;
+  const initSelectableAccounts = activeAccounts.filter((a) =>
+    isAccountSelectableForTxType(a, initType)
+  );
 
   const [txType, setTxType] = useState<QuickRecordType>(initType);
   const [cardName, setCardName] = useState(initialValue?.name ?? '');
@@ -253,9 +257,9 @@ function QuickTemplateComposerInner({
   );
   const [expandedRootId, setExpandedRootId] = useState<string | null | undefined>(undefined);
   const [accountId, setAccountId] = useState<string>(() =>
-    initialValue?.accountId && activeAccounts.some((a) => a.id === initialValue.accountId)
+    initialValue?.accountId && initSelectableAccounts.some((a) => a.id === initialValue.accountId)
       ? initialValue.accountId
-      : (activeAccounts[0]?.id ?? '')
+      : (initSelectableAccounts[0]?.id ?? '')
   );
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -321,9 +325,14 @@ function QuickTemplateComposerInner({
     return targetNode && targetNode.children.length > 0 ? defaultRootId : null;
   }, [categoryTree, expandedRootId, selectedCategoryInfo]);
 
-  const effectiveAccountId = activeAccounts.some((a) => a.id === accountId)
+  const selectableAccounts = useMemo(
+    () => activeAccounts.filter((a) => isAccountSelectableForTxType(a, txType)),
+    [activeAccounts, txType]
+  );
+
+  const effectiveAccountId = selectableAccounts.some((a) => a.id === accountId)
     ? accountId
-    : (activeAccounts[0]?.id ?? '');
+    : (selectableAccounts[0]?.id ?? '');
 
   const handleSelectType = (nextType: QuickRecordType) => {
     Keyboard.dismiss();
@@ -337,6 +346,12 @@ function QuickTemplateComposerInner({
     const nextCats = activeCategories.filter((c) => c.type === nextType);
     const nextDefault = buildCategoryTree(nextCats)[0]?.category ?? null;
     setCategoryId(nextDefault?.id ?? null);
+    const nextSelectableAccounts = activeAccounts.filter((a) =>
+      isAccountSelectableForTxType(a, nextType)
+    );
+    if (!nextSelectableAccounts.some((a) => a.id === accountId)) {
+      setAccountId(nextSelectableAccounts[0]?.id ?? '');
+    }
     if (!nameManuallyEdited && nextDefault) {
       setCardName(nextDefault.name.slice(0, 12));
     }
@@ -631,8 +646,8 @@ function QuickTemplateComposerInner({
           onSave={() => void handleSave()}
           isEditing={isEditing}
           saving={submitting}
-          disabled={activeAccounts.length === 0 || categoriesForType.length === 0}
-          accounts={activeAccounts}
+          disabled={selectableAccounts.length === 0 || categoriesForType.length === 0}
+          accounts={selectableAccounts}
           selectedAccountId={effectiveAccountId}
           onSelectAccount={(pickedId) => {
             setAccountId(pickedId);

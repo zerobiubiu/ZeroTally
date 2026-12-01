@@ -152,10 +152,7 @@ export default function SecuritySettingsScreen(): React.JSX.Element {
     Keyboard.dismiss();
     setPinSaving(true);
     try {
-      await configurePin(pinFirst);
-      if (enableLockAfterPin) {
-        await updateConfig({ appLockEnabled: true });
-      }
+      await configurePin(pinFirst, { enableAppLock: enableLockAfterPin });
       hapticSuccess();
       setStatusNotice(enableLockAfterPin ? '已设置密码并开启应用启动锁' : '应用数字密码已保存');
       pinSheetRef.current?.dismiss();

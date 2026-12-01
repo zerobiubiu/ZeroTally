@@ -6,8 +6,8 @@ import { findAllAccounts, insertAccountRow } from '../accounts/repository';
 import { findCategories } from '../categories/repository';
 import { findAllQuickTemplates } from '../quick-record/repository';
 import {
+  EXPORTABLE_SETTING_KEYS,
   getThemePreferenceSetting,
-  LEDGER_REFERENCING_SETTING_KEYS,
   readExportableAppSettings,
   setAppSetting,
   setThemePreferenceSetting,
@@ -93,9 +93,17 @@ export function parseAndValidateFullBackup(rawText: string): ValidatedLedgerImpo
  * 在单一 SQLite 事务内原子恢复全量配置与账本数据（账户、分类、快捷模板、明细与外观主题）。
  * 任何写入错误均完整回滚，绝不损坏原有账本。
  */
+export interface ImportFullBackupOptions {
+  source?: {
+    channel: 'local' | 'webdav' | 'google-drive';
+    filename?: string;
+  };
+}
+
 export async function importFullLedgerBackup(
   db: SqlExecutor,
-  payload: LedgerExportPayload
+  payload: LedgerExportPayload,
+  options?: ImportFullBackupOptions
 ): Promise<{
   themePreference: ThemePreference;
   accountCount: number;
@@ -112,6 +120,7 @@ export async function importFullLedgerBackup(
     message: '全量账本 JSON 导入恢复',
     level: 'warn',
     context: () => ({
+      source: options?.source ?? { channel: 'local' },
       before: beforeCounts,
       after: {
         accountCount: payload.accounts.length,
@@ -257,10 +266,10 @@ export async function importFullLedgerBackup(
         step('写入交易', { count: payload.transactions.length });
 
         // 6. 写入应用配置（外观 / 诊断 / 预算 / 周期 / 报销 / 提醒 / 安全开关等非敏感项）并锁定分类种子完成标记
-        // 先清空引用账本实体 ID 的旧配置，避免备份未携带时残留指向已替换账户/分类/交易的悬挂数据
-        const referencePlaceholders = LEDGER_REFERENCING_SETTING_KEYS.map(() => '?').join(', ');
-        await tx.run(`DELETE FROM app_settings WHERE key IN (${referencePlaceholders})`, [
-          ...LEDGER_REFERENCING_SETTING_KEYS,
+        // 先清空全部可备份白名单旧键，避免导入缺省配置备份或旧版备份时残留本机已修改的旧设置
+        const exportablePlaceholders = EXPORTABLE_SETTING_KEYS.map(() => '?').join(', ');
+        await tx.run(`DELETE FROM app_settings WHERE key IN (${exportablePlaceholders})`, [
+          ...EXPORTABLE_SETTING_KEYS,
         ]);
         for (const [key, value] of Object.entries(payload.settings.appSettings)) {
           await setAppSetting(tx, key, value, now, { silent: true });

@@ -17,7 +17,7 @@ import { Platform } from 'react-native';
 import { getTodayIsoDate } from '../../shared/date/date';
 import type { SqlExecutor } from '../../db/types';
 import { collectUpcomingDueReminders, formatDueReminderMessage } from '../accounts/due-reminder-rules';
-import { logInfo } from '../../shared/diagnostics/logger';
+import { logInfo, logWarn } from '../../shared/diagnostics/logger';
 import { getAppSetting, setAppSetting } from '../settings/repository';
 import { findAllAccounts } from '../accounts/repository';
 import {
@@ -86,11 +86,18 @@ export async function syncDailyReminderSchedule(
   }
 
   if (!config.enabled) {
+    logInfo('reminders', 'daily_reminder_cancelled', '已取消每日记账系统通知', {
+      enabled: false,
+    });
     return { scheduled: false, permissionDenied: false };
   }
 
   const granted = await requestNotificationPermission();
   if (!granted) {
+    logWarn('reminders', 'daily_reminder_permission_denied', '每日记账提醒未获系统通知权限，已降级关闭', {
+      hour: config.hour,
+      minute: config.minute,
+    });
     return { scheduled: false, permissionDenied: true };
   }
 
@@ -112,6 +119,11 @@ export async function syncDailyReminderSchedule(
     },
   });
 
+  logInfo('reminders', 'daily_reminder_scheduled', '已排程每日记账系统通知', {
+    enabled: true,
+    hour: config.hour,
+    minute: config.minute,
+  });
   return { scheduled: true, permissionDenied: false };
 }
 
@@ -185,7 +197,8 @@ export async function syncAccountDueReminders(db: SqlExecutor): Promise<void> {
     await ensureAndroidChannel();
   }
   for (const [remindDate, body] of Object.entries(planned)) {
-    const at = new Date(`${remindDate}T${String(DUE_REMINDER_HOUR).padStart(2, '0')}:00:00`);
+    const [y, m, d] = remindDate.split('-').map(Number);
+    const at = new Date(y!, m! - 1, d!, DUE_REMINDER_HOUR, 0, 0, 0);
     const overdueToday = at.getTime() <= Date.now();
     if (overdueToday && previous[remindDate] === body) {
       continue;

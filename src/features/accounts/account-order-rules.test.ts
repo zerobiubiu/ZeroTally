@@ -6,7 +6,7 @@ function acc(id: string, name: string, sortOrder: number) {
 }
 
 describe('accounts 记账账户条排序规则', () => {
-  it('近 90 天使用次数降序优先，次数相同回退手动 sortOrder 升序', () => {
+  it('近 90 天有使用记录的常用账户优先，同档内按资产页手动 sortOrder 升序排列', () => {
     const accounts = [
       acc('a', '钱包', 10),
       acc('b', '招商卡', 20),
@@ -14,7 +14,7 @@ describe('accounts 记账账户条排序规则', () => {
       acc('d', '支付宝', 40),
     ];
     const ordered = orderAccountsForRecording(accounts, { b: 12, d: 12, a: 3 });
-    expect(ordered.map((x) => x.id)).toEqual(['b', 'd', 'a', 'c']);
+    expect(ordered.map((x) => x.id)).toEqual(['a', 'b', 'd', 'c']);
   });
 
   it('无任何使用记录时完全按手动 sortOrder，同序按名称稳定兜底', () => {

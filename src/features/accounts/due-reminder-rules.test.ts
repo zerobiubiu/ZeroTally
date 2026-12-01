@@ -92,4 +92,34 @@ describe('预排提醒与单条聚合通知文案', () => {
       '招行信用卡 还款日临近（11月15日）；张三借款 还款日临近（11月15日）；借给李四 收款日临近（11月15日）'
     );
   });
+
+  it('回归：投资理财固定存款配置提前天数后生成单次到期提醒并纳入聚合文案', () => {
+    const depositAccount = {
+      id: 'acc_deposit',
+      name: '工行三年定存',
+      templateType: 'investment' as const,
+      repaymentDay: null,
+      reminderDaysBefore: 5,
+      depositStartDate: '2024-01-15',
+      depositTermMonths: 36,
+      interestRateBp: 275,
+      isArchived: false,
+    };
+    const groups = collectUpcomingDueReminders([depositAccount], '2026-12-01');
+    expect(groups).toHaveLength(1);
+    expect(groups[0]!.remindDate).toBe('2027-01-10');
+    expect(groups[0]!.hits).toEqual([
+      {
+        accountId: 'acc_deposit',
+        accountName: '工行三年定存',
+        kind: 'maturity',
+        dueDate: '2027-01-15',
+      },
+    ]);
+    expect(formatDueReminderMessage(groups[0]!.hits)).toBe(
+      '工行三年定存 定期存款到期临近（1月15日）'
+    );
+    // 已过提醒日不再安排
+    expect(collectUpcomingDueReminders([depositAccount], '2027-01-11')).toEqual([]);
+  });
 });

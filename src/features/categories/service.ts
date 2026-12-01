@@ -113,7 +113,11 @@ export async function createCategory(
     input: { ...rawInput },
     targetId: null,
     resolveId: (category) => category.id,
-    run: (tx) => createCategoryInTransaction(tx, rawInput),
+    run: async (tx, step) => {
+      const category = await createCategoryInTransaction(tx, rawInput);
+      step('校验并写入分类行', { categoryId: category.id, parentId: category.parentId });
+      return category;
+    },
   });
 }
 
@@ -320,7 +324,9 @@ export async function archiveCategory(db: SqlExecutor, id: string): Promise<Cate
           throw new Error(`至少需要保留一个启用的${existing.type === 'expense' ? '支出' : '收入'}分类`);
         }
       }
+      step('校验保留一级分类保护', { categoryId: id, type: existing.type });
       await setCategoryTreeArchivedFlag(tx, id, true);
+      step('写入分类停用标记', { categoryId: id });
       const updated = await findCategoryById(tx, id);
       if (!updated) {
         throw new Error('停用分类后读取失败');
@@ -434,7 +440,9 @@ export async function removeOrArchiveCategory(
 
       const txCount = await countCategoryTreeTransactions(tx, id);
       if (existing.isSystem || txCount > 0) {
+        step('校验保留一级分类保护', { categoryId: id, type: existing.type });
         await setCategoryTreeArchivedFlag(tx, id, true);
+        step('写入分类停用标记', { categoryId: id });
         return { action: 'archived' as const };
       }
 
@@ -462,7 +470,11 @@ export async function restoreCategory(db: SqlExecutor, id: string): Promise<Cate
     message: '恢复已停用分类',
     input: { id },
     targetId: id,
-    run: (tx) => restoreCategoryInTransaction(tx, id),
+    run: async (tx, step) => {
+      const restored = await restoreCategoryInTransaction(tx, id);
+      step('校验同名并恢复分类树', { categoryId: restored.id });
+      return restored;
+    },
   });
 }
 
@@ -518,7 +530,7 @@ export async function reorderCategories(
       before: { order: beforeOrder },
       after: { order: afterOrder },
     }),
-    run: async () => db.withTransaction(async (tx) => {
+    run: async (step) => db.withTransaction(async (tx) => {
     const all = await findCategories(tx, { type, includeArchived: true });
     beforeOrder = all.filter((c) => c.parentId === parentId).map((c) => c.id);
     const siblingMap = new Map(
@@ -543,6 +555,7 @@ export async function reorderCategories(
 
     await updateCategorySortOrders(tx, validated);
     afterOrder = validated;
+    step('批量更新同级排序', { count: validated.length });
     }),
   });
 }

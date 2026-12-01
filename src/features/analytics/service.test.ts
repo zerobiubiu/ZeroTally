@@ -371,20 +371,20 @@ describe('analytics 单账户看板服务集成测试（真实 SQLite）', () =>
     const data = await getAccountDashboardReport(db, 'acc_wechat', '2026-11-30');
     expect(data).not.toBeNull();
     expect(data!.account.name).toBe('微信零钱');
-    // 流入 = 100000 + 8000；流出 = 15000 − 5000 + 20000 + 30000 + 1200（手续费为普通支出）
+    // 流入 = 100000 + 8000 + 5000（退款入账）；流出 = 15000 + 20000 + 30000 + 1200（手续费为普通支出）
     expect(data!.report.totals).toEqual({
-      inflowCents: 108_000,
-      outflowCents: 61_200,
+      inflowCents: 113_000,
+      outflowCents: 66_200,
       netCents: 46_800,
       count: 7,
     });
     expect(data!.report.dailyPoints).toHaveLength(30);
     expect(data!.report.monthlyPoints).toHaveLength(12);
-    // 11 月：流入 108000；流出 61200（10 月信用卡支出不属于本账户）
+    // 11 月：流入 113000；流出 66200（10 月信用卡支出不属于本账户）
     const nov = data!.report.monthlyPoints[11]!;
     expect(nov.key).toBe('2026-11');
-    expect(nov.inflowCents).toBe(108_000);
-    expect(nov.outflowCents).toBe(61_200);
+    expect(nov.inflowCents).toBe(113_000);
+    expect(nov.outflowCents).toBe(66_200);
     // 分类构成：餐饮净 10000 + 手续费落「其他支出」1200，退款已抵扣，转账 / 还款不进分类
     const shares = data!.report.expenseCategories;
     expect(shares).toHaveLength(2);

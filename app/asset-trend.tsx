@@ -6,7 +6,7 @@
  * - 数据口径：以当前余额为锚点用流水按月逆推回放；平账 / 初始余额无流水，历史点不含其影响（页脚声明）
  */
 import { Stack } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
@@ -43,6 +43,7 @@ export default function AssetTrendScreen(): React.JSX.Element {
   const [range, setRange] = useState<AssetTrendRange>('12m');
   const [series, setSeries] = useState<AssetTrendSeries | null>(null);
   const [selectedMonthKey, setSelectedMonthKey] = useState<string | null>(null);
+  const chartScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   useEffect(() => {
     let active = true;
@@ -67,8 +68,21 @@ export default function AssetTrendScreen(): React.JSX.Element {
     );
   }, [points, selectedMonthKey]);
 
-  // 环比：选中月相对上一月的净资产变化
-  const monthOverMonth = useMemo(() => {
+  // Hero 卡环比：始终反映本月相对上月的当前净资产变化，不随点选历史月混淆口径
+  const currentMonthOverMonth = useMemo(() => {
+    if (points.length < 2) {
+      return null;
+    }
+    const latest = points[points.length - 1]!;
+    const prev = points[points.length - 2]!;
+    return {
+      deltaCents: latest.netWorthCents - prev.netWorthCents,
+      prevLabel: formatMonthTitle(prev.monthKey),
+    };
+  }, [points]);
+
+  // 选中月环比：在下方明细卡展示选中月相对其前一月的变化
+  const selectedMonthOverMonth = useMemo(() => {
     if (!selectedPoint || points.length === 0) {
       return null;
     }
@@ -83,26 +97,21 @@ export default function AssetTrendScreen(): React.JSX.Element {
     };
   }, [points, selectedPoint]);
 
-  // 柱高映射：净资产可为负，按区间 [min, max] 归一化；全等值时给统一半高
-  const chartScale = useMemo(() => {
-    if (points.length === 0) {
-      return { min: 0, max: 0 };
-    }
-    let min = points[0]!.netWorthCents;
-    let max = min;
+  // 柱高映射：以 0 为基线按绝对值比例缩放（颜色区分正负净资产），避免全负净资产区间出现负债越深柱越矮的倒置现象
+  const maxAbsCents = useMemo(() => {
+    let peak = 0;
     for (const p of points) {
-      if (p.netWorthCents < min) min = p.netWorthCents;
-      if (p.netWorthCents > max) max = p.netWorthCents;
+      const abs = Math.abs(p.netWorthCents);
+      if (abs > peak) peak = abs;
     }
-    return { min, max };
+    return peak;
   }, [points]);
 
   const barHeight = (cents: number): number => {
-    const span = chartScale.max - chartScale.min;
-    if (span <= 0) {
-      return Math.round(CHART_BAR_MAX_HEIGHT / 2);
+    if (maxAbsCents <= 0 || cents === 0) {
+      return 4;
     }
-    return Math.max(4, Math.round(((cents - chartScale.min) / span) * CHART_BAR_MAX_HEIGHT));
+    return Math.max(4, Math.round((Math.abs(cents) / maxAbsCents) * CHART_BAR_MAX_HEIGHT));
   };
 
   const isDense = points.length > 12;
@@ -176,11 +185,13 @@ export default function AssetTrendScreen(): React.JSX.Element {
               amountsHidden
             )}
           </Text>
-          {monthOverMonth ? (
+          {currentMonthOverMonth ? (
             <View style={[styles.deltaRow, { marginTop: theme.spacing.sm }]}>
               <AppIcon
                 name={
-                  monthOverMonth.deltaCents >= 0 ? 'trending-up-outline' : 'trending-down-outline'
+                  currentMonthOverMonth.deltaCents >= 0
+                    ? 'trending-up-outline'
+                    : 'trending-down-outline'
                 }
                 size={14}
                 color={theme.colors.heroSubtext}
@@ -195,11 +206,10 @@ export default function AssetTrendScreen(): React.JSX.Element {
                   },
                 ]}
               >
-                {selectedPoint?.isCurrent ? '本月' : (selectedPoint ? formatMonthTitle(selectedPoint.monthKey) : '')}
-                较{monthOverMonth.prevLabel}{' '}
-                {monthOverMonth.deltaCents >= 0 ? '+' : '-'}
+                本月较{currentMonthOverMonth.prevLabel}{' '}
+                {currentMonthOverMonth.deltaCents >= 0 ? '+' : '-'}
                 {maskSensitiveAmount(
-                  formatCentsToYuan(Math.abs(monthOverMonth.deltaCents)),
+                  formatCentsToYuan(Math.abs(currentMonthOverMonth.deltaCents)),
                   amountsHidden
                 )}
               </Text>
@@ -237,8 +247,14 @@ export default function AssetTrendScreen(): React.JSX.Element {
               ]}
             >
               <ScrollView
+                ref={chartScrollRef}
                 horizontal={isDense}
                 showsHorizontalScrollIndicator={false}
+                onContentSizeChange={() => {
+                  if (isDense) {
+                    chartScrollRef.current?.scrollToEnd({ animated: false });
+                  }
+                }}
                 contentContainerStyle={isDense ? { gap: 6, paddingHorizontal: 4 } : undefined}
               >
                 <View style={[styles.chartRow, { gap: isDense ? 4 : 4 }]}>
@@ -251,7 +267,7 @@ export default function AssetTrendScreen(): React.JSX.Element {
                       <Pressable
                         key={pt.monthKey}
                         accessibilityRole="button"
-                        accessibilityLabel={`${formatMonthTitle(pt.monthKey)}末，净资产 ${formatCentsToYuan(pt.netWorthCents)}`}
+                        accessibilityLabel={`${formatMonthTitle(pt.monthKey)}末，净资产 ${maskSensitiveAmount(formatCentsToYuan(pt.netWorthCents), amountsHidden)}`}
                         accessibilityState={{ selected }}
                         onPress={() => handleSelectMonth(pt.monthKey)}
                         style={({ pressed }) => [
@@ -316,16 +332,39 @@ export default function AssetTrendScreen(): React.JSX.Element {
               },
             ]}
           >
-            <Text
-              style={{
-                color: theme.colors.text,
-                fontSize: theme.fontSize.sm,
-                fontWeight: theme.fontWeight.semibold,
-              }}
-            >
-              {formatMonthTitle(selectedPoint.monthKey)}
-              {selectedPoint.isCurrent ? '（至今）' : '末'}
-            </Text>
+            <View style={styles.sectionHeader}>
+              <Text
+                style={{
+                  color: theme.colors.text,
+                  fontSize: theme.fontSize.sm,
+                  fontWeight: theme.fontWeight.semibold,
+                }}
+              >
+                {formatMonthTitle(selectedPoint.monthKey)}
+                {selectedPoint.isCurrent ? '（至今）' : '末'}
+              </Text>
+              {selectedMonthOverMonth ? (
+                <Text
+                  style={[
+                    styles.tabular,
+                    {
+                      color:
+                        selectedMonthOverMonth.deltaCents >= 0
+                          ? theme.colors.income
+                          : theme.colors.expense,
+                      fontSize: theme.fontSize.xs,
+                      fontWeight: theme.fontWeight.semibold,
+                    },
+                  ]}
+                >
+                  环比 {selectedMonthOverMonth.deltaCents >= 0 ? '+' : '-'}
+                  {maskSensitiveAmount(
+                    formatCentsToYuan(Math.abs(selectedMonthOverMonth.deltaCents)),
+                    amountsHidden
+                  )}
+                </Text>
+              ) : null}
+            </View>
             <View style={[styles.kpiGrid, { marginTop: theme.spacing.md }]}>
               <View style={styles.kpiItem}>
                 <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>

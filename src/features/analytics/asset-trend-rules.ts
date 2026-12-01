@@ -145,10 +145,9 @@ export function computeAssetTrendSeries(params: {
 
   // snapshots[monthKey] = 该月月末余额：从锚点逐笔减去「该月之后」的全部增量
   const snapshots = new Map<string, AssetTrendTotals>();
-  snapshots.set(params.currentMonthKey, current);
 
   // 先按月聚合参与账户的净增量，再从锚点逐月回滚：
-  // endOf(M) = 当前锚点 − Σ(delta of months > M)；当前月为「至今」实时值。
+  // endOf(M) = 当前锚点 − Σ(delta of months > M)。
   const monthlyNet = new Map<string, Map<string, number>>();
   for (const tx of sorted) {
     let deltas: BalanceDelta[];
@@ -170,7 +169,16 @@ export function computeAssetTrendSeries(params: {
     }
   }
 
-  // 从当前月的下一个月开始向过去走：进入月份 M 时，balances 已减去所有 > M 月的增量，
+  // 若存在未来月份流水（occurred_on 晚于当前月），回滚前先从锚点扣除，防止全部历史月份整体偏移
+  for (const [txMonth, bucket] of monthlyNet.entries()) {
+    if (txMonth > params.currentMonthKey) {
+      for (const [accountId, net] of bucket.entries()) {
+        balances.set(accountId, (balances.get(accountId) ?? 0) - net);
+      }
+    }
+  }
+
+  // 从当前月向过去走：进入月份 M 时，balances 已减去所有 > M 月的增量（含未来月份），
   // 即 M 的月末值；定格后再减去 M 月自身增量，得到 M-1 的月末值。
   let cursorMonth = params.currentMonthKey;
   while (cursorMonth >= startMonthKey) {

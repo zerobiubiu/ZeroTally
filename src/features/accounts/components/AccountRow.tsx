@@ -10,7 +10,7 @@ import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { hapticMedium } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
-import { isBrandIconName, isBrandLineIconName } from '../../../shared/ui/brand-icons';
+import { isFullColorBrandIconName } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
 import { useSecurity } from '../../security/security-context';
@@ -73,7 +73,7 @@ export function AccountRow({
     metaParts.push('已归档');
   }
 
-  const isFullColorBrand = isBrandIconName(account.icon) && !isBrandLineIconName(account.icon);
+  const isFullColorBrand = isFullColorBrandIconName(account.icon);
   const iconBg =
     account.kind === 'liability' ? theme.colors.warningSubtle : theme.colors.actionSubtle;
   const iconColor =
@@ -85,6 +85,7 @@ export function AccountRow({
   const [shiftY] = useState(() => new Animated.Value(0));
   const [dragScale] = useState(() => new Animated.Value(1));
   const draggingLocalRef = useRef(false);
+  const didGestureRef = useRef(false);
   const indexRef = useRef(index);
 
   useEffect(() => {
@@ -119,6 +120,7 @@ export function AccountRow({
     activateAfterLongPress: ACCOUNT_DRAG_ACTIVATE_AFTER_MS,
     onActivate: (event) => {
       draggingLocalRef.current = true;
+      didGestureRef.current = true;
       hapticMedium();
       Animated.spring(dragScale, {
         toValue: 1.02,
@@ -140,20 +142,33 @@ export function AccountRow({
       }
       draggingLocalRef.current = false;
       onDragEnd?.();
+      setTimeout(() => {
+        didGestureRef.current = false;
+      }, 100);
     },
     onFinalize: () => {
       if (draggingLocalRef.current) {
         draggingLocalRef.current = false;
         onDragEnd?.();
+        setTimeout(() => {
+          didGestureRef.current = false;
+        }, 100);
       }
     },
   });
 
+  const maskedAmountText = maskSensitiveAmount(balanceInfo.amountText, amountsHidden);
+
   const rowContent = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${account.name}，${balanceInfo.caption} ${balanceInfo.amountText}`}
-      onPress={() => onPress(account)}
+      accessibilityLabel={`${account.name}，${balanceInfo.caption} ${maskedAmountText}`}
+      onPress={() => {
+        if (draggingLocalRef.current || didGestureRef.current) {
+          return;
+        }
+        onPress(account);
+      }}
       style={({ pressed }) => [
         styles.row,
         {
@@ -242,8 +257,6 @@ export function AccountRow({
           {
             backgroundColor: isDraggingThis ? theme.colors.surfaceRaised : 'transparent',
             borderRadius: isDraggingThis ? theme.radius.md : 0,
-            borderColor: isDraggingThis ? theme.colors.action : 'transparent',
-            borderWidth: isDraggingThis ? 1 : 0,
             zIndex: isDraggingThis ? 30 : 1,
             transform: [
               { translateY: isDraggingThis && activeDragTranslateY ? activeDragTranslateY : shiftY },
@@ -253,6 +266,19 @@ export function AccountRow({
         ]}
       >
         {rowContent}
+        {isDraggingThis ? (
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                borderColor: theme.colors.action,
+                borderWidth: 1,
+                borderRadius: theme.radius.md,
+              },
+            ]}
+          />
+        ) : null}
       </Animated.View>
     </GestureDetector>
   );

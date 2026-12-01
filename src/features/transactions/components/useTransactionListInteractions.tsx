@@ -4,8 +4,9 @@
  * 供「明细」首页、「账户详情」页与搜索页复用，消除跨页面重复状态与逻辑。
  */
 import { useRouter } from 'expo-router';
-import React, { useCallback, useMemo, useRef, useState } from 'react';
-import { Dimensions } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Dimensions, Platform, StatusBar as RNStatusBar } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../../db/database-context';
 import { hapticLight, hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
 import {
@@ -53,9 +54,24 @@ export interface TransactionListInteractions {
   overlays: React.JSX.Element;
 }
 
-export function useTransactionListInteractions(): TransactionListInteractions {
+export interface UseTransactionListInteractionsOptions {
+  /** 可选：将长按滑选菜单交给外层更高层级容器（如 Tabs 根层）渲染，避免被底栏裁切 */
+  externalPressMenuHost?: (menu: TransactionPressMenuState | null) => void;
+  /** 可选：额外底部避让高度（如主底栏高度） */
+  bottomSafeExtra?: number;
+}
+
+export function useTransactionListInteractions(
+  options?: UseTransactionListInteractionsOptions
+): TransactionListInteractions {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const { db, notifyChange } = useDatabase();
+  const externalHostRef = useRef(options?.externalPressMenuHost);
+  useEffect(() => {
+    externalHostRef.current = options?.externalPressMenuHost;
+  }, [options?.externalPressMenuHost]);
+  const bottomSafeExtra = options?.bottomSafeExtra ?? 0;
 
   const [openSwipeId, setOpenSwipeId] = useState<string | null>(null);
   const [detailItem, setDetailItem] = useState<TransactionListItem | null>(null);
@@ -66,11 +82,25 @@ export function useTransactionListInteractions(): TransactionListInteractions {
   const [pressMenu, setPressMenu] = useState<TransactionPressMenuState | null>(null);
   const pressMenuRef = useRef<TransactionPressMenuState | null>(null);
 
+  const publishPressMenu = useCallback((next: TransactionPressMenuState | null) => {
+    pressMenuRef.current = next;
+    if (externalHostRef.current) {
+      externalHostRef.current(next);
+    } else {
+      setPressMenu(next);
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      externalHostRef.current?.(null);
+    };
+  }, []);
+
   const closeAllSwipes = useCallback(() => {
     setOpenSwipeId(null);
-    pressMenuRef.current = null;
-    setPressMenu(null);
-  }, []);
+    publishPressMenu(null);
+  }, [publishPressMenu]);
 
   const handleSwipeOpen = useCallback((id: string) => {
     setOpenSwipeId(id);
@@ -132,14 +162,20 @@ export function useTransactionListInteractions(): TransactionListInteractions {
         return;
       }
       const window = Dimensions.get('window');
-      const layout = computePressMenuLayout(row, window.width, window.height, actions.length);
+      const topInset =
+        Platform.OS === 'android'
+          ? Math.max(insets.top, RNStatusBar.currentHeight ?? 0)
+          : insets.top;
+      const layout = computePressMenuLayout(row, window.width, window.height, actions.length, {
+        top: topInset,
+        bottom: insets.bottom + bottomSafeExtra,
+      });
       const next: TransactionPressMenuState = { actions, layout, originX, originY, activeIndex: null };
-      pressMenuRef.current = next;
-      setPressMenu(next);
+      publishPressMenu(next);
       setOpenSwipeId(null);
       hapticMedium();
     },
-    []
+    [bottomSafeExtra, insets.bottom, insets.top, publishPressMenu]
   );
 
   const updatePressMenu = useCallback((fingerX: number, fingerY: number) => {
@@ -158,20 +194,18 @@ export function useTransactionListInteractions(): TransactionListInteractions {
       return;
     }
     const next = { ...current, activeIndex: nextIndex };
-    pressMenuRef.current = next;
-    setPressMenu(next);
+    publishPressMenu(next);
     if (nextIndex !== null) {
       hapticSelection();
     }
-  }, []);
+  }, [publishPressMenu]);
 
   const finishPressMenu = useCallback((commit: boolean) => {
     const current = pressMenuRef.current;
     if (!current) {
       return;
     }
-    pressMenuRef.current = null;
-    setPressMenu(null);
+    publishPressMenu(null);
     if (!commit || current.activeIndex === null) {
       return;
     }
@@ -181,7 +215,7 @@ export function useTransactionListInteractions(): TransactionListInteractions {
     }
     hapticLight();
     picked.onPress();
-  }, []);
+  }, [publishPressMenu]);
 
   const pressMenuControls = useMemo<TransactionPressMenuControls>(
     () => ({ open: openPressMenu, update: updatePressMenu, finish: finishPressMenu }),
@@ -226,7 +260,7 @@ export function useTransactionListInteractions(): TransactionListInteractions {
         onCopy={handleCopy}
         onDelete={handleDelete}
       />
-      <TransactionPressMenuOverlay menu={pressMenu} />
+      {options?.externalPressMenuHost ? null : <TransactionPressMenuOverlay menu={pressMenu} />}
       <RefundSheet
         target={refundTarget}
         onClose={() => setRefundTarget(null)}

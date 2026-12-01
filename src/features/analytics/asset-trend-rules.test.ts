@@ -233,4 +233,25 @@ describe('analytics 资产变化趋势锚点逆推规则', () => {
     }
     expect(buildMonthKeyRange('2026-03', '2026-01')).toEqual([]);
   });
+
+  it('回归：存在未来月份流水时先从锚点回滚未来增量，再计算当月及历史月末余额', () => {
+    // 当前真实锚点余额 1500 元，包含一笔未来月份 2026-12 的预记收入 500 元与 2026-11 的收入 1000 元
+    // 则 2026-11 当月实际应为 1000 元，2026-10 月末应为 0 元
+    const accounts = [makeAccount({ id: 'acc_a', balanceCents: 150_000 })];
+    const transactions = [
+      tx({ type: 'income', amountCents: 100_000, occurredOn: '2026-11-10' }),
+      tx({ type: 'income', amountCents: 50_000, occurredOn: '2026-12-05' }),
+    ];
+    const series = computeAssetTrendSeries({
+      accounts,
+      transactions,
+      currentMonthKey: '2026-11',
+      range: '6m',
+    });
+    const byKey = new Map(series.points.map((p) => [p.monthKey, p]));
+    expect(byKey.get('2026-11')!.netWorthCents).toBe(100_000);
+    expect(byKey.get('2026-10')!.netWorthCents).toBe(0);
+    // 顶部实时 current 仍展示真实当前锚点余额
+    expect(series.current.netWorthCents).toBe(150_000);
+  });
 });

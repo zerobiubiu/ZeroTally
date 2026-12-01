@@ -65,7 +65,7 @@ export function computeDailySimpleInterestCents(params: {
         .filter((date) => date > interestStartDate && date <= asOfIso),
     ]),
   ].sort();
-  let principalDays = 0;
+  let principalDays = 0n;
   points.forEach((start, idx) => {
     const next = points[idx + 1];
     const days = next
@@ -74,9 +74,12 @@ export function computeDailySimpleInterestCents(params: {
     const laterDelta = flows
       .filter((flow) => flow.occurredOn > start)
       .reduce((sum, flow) => sum + flow.deltaCents, 0);
-    principalDays += Math.max(0, sign * (balanceCents - laterDelta)) * days;
+    const dayPrincipal = Math.max(0, sign * (balanceCents - laterDelta));
+    principalDays += BigInt(dayPrincipal) * BigInt(days);
   });
-  return Math.round((principalDays * interestRateBp) / (10_000 * 365));
+  const denom = 10_000n * 365n;
+  const numerator = principalDays * BigInt(interestRateBp);
+  return Number((numerator + denom / 2n) / denom);
 }
 
 /** 固定存款三要素齐备（存期 + 年利率 + 起存日）即视为固定存款账户 */
@@ -118,11 +121,13 @@ export function computeDepositInterestCents(params: {
   if (!interestRateBp || interestRateBp <= 0 || !depositTermMonths || depositTermMonths <= 0) {
     return 0;
   }
-  const principal = Math.abs(principalCents);
+  const principal = Math.max(0, principalCents);
   if (principal <= 0) {
     return 0;
   }
-  return Math.round((principal * interestRateBp * depositTermMonths) / (10_000 * 12));
+  const denom = 10_000n * 12n;
+  const numerator = BigInt(principal) * BigInt(interestRateBp) * BigInt(depositTermMonths);
+  return Number((numerator + denom / 2n) / denom);
 }
 
 /** 年利率基点 → 年化百分比展示文本（如 350 → 「3.50%」） */

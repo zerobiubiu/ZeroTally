@@ -30,15 +30,15 @@
 
 # ZeroTally
 
-ZeroTally `v2.0.0` 是面向 Android 的本地离线个人记账与资产管理应用，基于 React Native（Expo SDK 58 + TypeScript + Expo Router + `expo-sqlite`）开发，采用 MIT 协议开源。
+ZeroTally `v2.3.1` 是面向 Android 的本地离线个人记账与资产管理应用，基于 React Native（Expo SDK 58 + TypeScript + Expo Router + `expo-sqlite`）开发，采用 MIT 协议开源。
 
 应用围绕五项工程与交互约束构建：
 
 - **本地离线优先与主动授权云备份**：全部账目、账户、分类与设置存储在设备本地 SQLite 数据库（`src/db/`），零第三方统计埋点、无需注册账号；需要跨设备容灾时，可在设置中主动配置 WebDAV 或 Google Drive 双通道云备份，敏感凭据由 `expo-secure-store` 硬件级隔离存储。
 - **整数「分」与原子事务**：金额统一以整数「分」（`cents`）解析与计算（[src/shared/money/money.ts](src/shared/money/money.ts)）；支出、收入、转账、关联退款、负债还款、批量记账、平账与级联删户均在单一 SQLite 事务内原子完成并同步余额（[src/features/transactions/service.ts](src/features/transactions/service.ts)）。
-- **高频记账与多向手势直达**：底栏采用半高双栏（明细 / 资产）加居中向上凸起的圆形「+ 记一笔」主按钮。短按进入完整记一笔（内置整数分计算键盘与分类账户记忆），长按 `+` 唤出 5 项扇形极速记账，底栏上滑拉出快捷记账半屏窗（自定义模板 2×3 宽卡 + 近 30 天高频「常用推荐」常驻子区，推荐点按即记账、「常驻」一键固化为模板，支持 3 秒圆环原地撤销与单卡长按调金额/切账户）；批量记账支持复制行/继承行与内置计算键盘；主界面左右滑切 Tab（翻页轻震确认）、明细行长按滑选动作菜单与左滑「修改/复制/删除/退款」类型感知菜单，点击共享顶栏标题或在明细页右滑展开左侧设置抽屉。
-- **可扩展的零干扰进阶账务**：账户按六模板类型组织（信用 / 资金 / 投资理财 / 储值 / 欠款 / 借出，创建后锁定），资产页四分组信用置顶并支持组内长按拖拽排序，净资产卡直达资产变化趋势页；信用卡按账期查看消费与待还并支持分账期还款与可选手续费，欠款/借出按日计息、固定存款整期计息与到期提前提醒。预算管理、周期账单（固定支出、弹性月薪、等额本息/等额本金房贷与提前还款试算、信用卡日历）、报销追踪、每日本地提醒、原生 Android 4x2 桌面小组件及隐私安全锁均在设置中按需开启，默认关闭，不干扰日常极速记账流程。
-- **零锁定完整 JSON 备份与严格发布签名**：支持 Schema v7 完整 JSON 备份导入导出（附 `fnv1a-64-v1` 校验指纹，含账户模板与账期等非敏感新字段，兼容导入 v1-v6 历史备份、旧版导入仅恢复核心账本）及两级分类树独立 JSON 迁移；本地与 CI 发布均启用严格正式签名门禁与 R8 压缩瘦身。
+- **高频记账与多向手势直达**：底栏采用半高双栏（明细 / 资产）加居中向上凸起的圆形「+ 记一笔」主按钮。短按进入完整记一笔（内置整数分计算键盘与分类账户记忆），长按 `+` 唤出 5 项扇形极速记账，底栏上滑拉出快捷记账半屏窗（自定义模板 2×3 宽卡 + 近 30 天高频「常用推荐」常驻子区，推荐点按即记账、「常驻」一键固化为模板，支持 3 秒圆环原地撤销与单卡长按调金额/切账户）；批量记账支持复制行/继承行与内置计算键盘；页面主体与底栏支持左右滑切 Tab（底栏横滑仅切页不误开侧栏，翻页轻震确认）、明细行长按滑选动作菜单与左滑「修改/复制/删除/退款」类型感知菜单，点击共享顶栏标题或在明细页右滑展开左侧设置抽屉。
+- **可扩展的零干扰进阶账务**：账户按六模板类型组织（信用 / 资金 / 投资理财 / 储值 / 欠款 / 借出，创建后锁定），资产页四分组信用置顶并支持组内长按拖拽排序，净资产卡直达资产变化趋势页，账户详情标题栏右上角直达单账户统计看板；信用卡按账期查看消费与待还并支持分账期还款与可选手续费，欠款/借出按日计息、对方子账、固定存款整期计息与到期提前提醒。预算管理、周期账单（固定支出、弹性月薪、等额本息/等额本金房贷与提前还款试算、信用卡日历）、报销追踪、每日本地提醒、原生 Android 4x2 桌面小组件及隐私安全锁均在设置中按需开启，默认关闭，不干扰日常极速记账流程。
+- **零锁定完整 JSON 备份与严格发布签名**：支持 Schema v7 完整 JSON 备份导入导出（附 `fnv1a-64-v1` 校验指纹，覆盖全部账本数据、外观与白名单应用设置，兼容导入 v1-v6 历史备份）及两级分类树独立 JSON 迁移；本地与 CI 发布均启用严格正式签名门禁与 R8 压缩瘦身。
 
 ---
 
@@ -68,8 +68,8 @@ ZeroTally `v2.0.0` 是面向 Android 的本地离线个人记账与资产管理�
 | --- | --- | --- |
 | 支出、收入与关联退款 | 二级分类网格（18 个一级预设 + 64 个二级预设）、内置整数分加减计算键盘、四层分类账户记忆、单行长按滑选与左滑「修改/复制/删除/退款」类型感知菜单（支持全额、部分、多次与超额退款）、单日小计点按切换「收支 / 结余」 | 金额全程整数「分」存储；周期总览退款抵扣净支出，单日小计归入当日收入；删原支出同事务连带删退款并回滚余额（[src/features/transactions/](src/features/transactions/)） |
 | 转账与负债还款 | 任意两账户转账并排聚焦双卡、实时余额预览与一键互换；独立负债还款页支持「资产转入还款」与「无账户直接还款」 | 转账与还款均原子联动关联账户余额，且不计入月度收支统计（[app/record.tsx](app/record.tsx)、[app/repayment.tsx](app/repayment.tsx)） |
-| 多维搜索与懒加载分页 | 顶栏直达搜索页，支持关键词（备注/分类/账户）、交易类型、分类（含二级）、账户、日期区间与金额区间组合筛选；明细首页与账户详情均采用 90% 触底懒加载（40 条/页） | 搜索条件全量参数化绑定并对 `LIKE` 通配符转义；分页查询解除单账户千笔截断上限，周期汇总在 SQL 层直接聚合（[app/search.tsx](app/search.tsx)、[src/features/transactions/pagination-rules.ts](src/features/transactions/pagination-rules.ts)） |
-| 资产与负债账户 | 六模板类型（信用/资金/投资理财/储值/欠款/借出，创建后锁定）四分组展示、信用置顶、组内长按拖拽排序；无描边分组式新增/编辑表单（账户信息全模板可填、名称智能默认、卡号 4 位分组一键复制、内嵌图标面板、`计入总资产`/`计入净资产`/`记账时可选` 三开关层级）；信用卡账期与分账期还款、还款手续费、欠款/借出利息与固定存款；账户详情支持上滑吸顶小卡、悬浮记一笔/还款、平账（可选生成流水）、归档与三重验证级联删除；净资产卡直达资产变化趋势页 | 负债欠款存为负净值；总资产按 `includeInTotalAssets` 统计非负余额，净资产与总负债按 `includeInNetWorth` 汇总（净资产 ⊆ 总资产），归档账户一律排除（[src/features/accounts/](src/features/accounts/)、[app/asset-trend.tsx](app/asset-trend.tsx)） |
+| 多维搜索与懒加载分页 | 设置侧栏直达搜索页，支持关键词（备注/对方/分类/账户）、交易类型、分类（含二级）、账户、日期区间与金额区间组合筛选；明细首页与账户详情均采用 90% 触底懒加载（40 条/页） | 搜索条件全量参数化绑定并对 `LIKE` 通配符转义；分页查询解除单账户千笔截断上限，周期汇总在 SQL 层直接聚合（[app/search.tsx](app/search.tsx)、[src/features/transactions/pagination-rules.ts](src/features/transactions/pagination-rules.ts)） |
+| 资产与负债账户 | 六模板类型（信用/资金/投资理财/储值/欠款/借出，创建后锁定）四分组展示、信用置顶、组内长按拖拽排序；无描边分组式新增/编辑表单（账户信息全模板可填、名称智能默认、卡号 4 位分组一键复制、内嵌图标面板、`计入总资产`/`计入净资产`/`记账时可选` 三开关层级）；信用卡账期与分账期还款、还款手续费、欠款/借出利息与对方子账、固定存款与到期提醒；账户详情支持单账户统计看板、上滑吸顶小卡、悬浮还款/记一笔、平账（可选生成流水）、归档与三重验证级联删除；净资产卡直达资产变化趋势页 | 负债欠款存为负净值；总资产按 `includeInTotalAssets` 统计非负余额，净资产与总负债按 `includeInNetWorth` 汇总（净资产 ⊆ 总资产），归档账户一律排除（[src/features/accounts/](src/features/accounts/)、[app/asset-trend.tsx](app/asset-trend.tsx)、[app/account-dashboard.tsx](app/account-dashboard.tsx)） |
 | 快捷记账与批量记账 | 底栏上滑快捷半屏窗（自定义模板 + 常用推荐常驻子区：推荐点按即记账、「常驻」一键固化，3 秒圆环倒计时原地撤销、单卡长按上下调金额/左右切账户、全屏编辑）；长按 `+` 唤出 5 项扇形极速记账（模板优先、推荐补位）；批量记账页支持类型分类融合弹选、复制行/继承行、内置计算键盘与实时合计 | 批量记账先全量校验，再经 `createTransactionsBatch` 在单事务内全成功或全回滚提交（[src/features/quick-record/](src/features/quick-record/)、[app/batch-record.tsx](app/batch-record.tsx)） |
 | 多周期财务分析 | 按月 / 按年 / 全部维度分析，展示环比/同比增幅、消费节奏洞察、可逐级下钻的趋势柱图、可展开二级分类排行、大额单笔 Top 5 与账户分布 | 点击分类、二级分类或账户可直达 `/search` 查看对应原始流水；点击 Top 5 直接唤出交易详情浮窗（[app/analytics.tsx](app/analytics.tsx)、[src/features/analytics/](src/features/analytics/)） |
 | 分类管理与多主题 UI | 居中浮窗新增/编辑、13 组 340+ 项分类图标（含 305 项全彩/线框双模式矢量银行/品牌图标，其中境内银行 219 家）、同级长按拖拽排序、停用沉底、删除时原子迁移历史账目、分类树独立 JSON 增量合并/覆盖导入导出；系统/浅色/深色主题持久化与全局崩溃恢复边界 | 停用分类仅在新增记账隐藏，不删除历史账务；根级 `AppErrorBoundary` 防止渲染异常白屏闪退并支持脱敏摘要复制（[app/categories.tsx](app/categories.tsx)、[src/shared/ui/](src/shared/ui/)） |
@@ -222,14 +222,14 @@ ZeroTally/
 ├── plugins/                     # Expo Config Plugin（CMake 短路径、严格签名与 R8、原生 4x2 小组件）
 ├── scripts/                     # 版本一致性门禁、仓库外 Keystore 生成与本地 APK 构建脚本
 ├── .github/workflows/           # GitHub Actions CI 与严格签名 Release APK 自动发包流水线
-└── docs/                        # 架构说明、技术决策、67 份演进变更记录、排查文档与预览资源
+└── docs/                        # 架构说明、技术决策、71 份演进变更记录、排查文档与预览资源
 ```
 
 ---
 
 ## 数据备份格式
 
-备份导出由 [src/features/export/formatter.ts](src/features/export/formatter.ts) 实现，支持导出标准 2 空格缩进的完整 JSON 备份（Schema v7，含外观主题与白名单应用设置、账户六模板与账户信息（账期/利息/提醒等）、账户三开关、二级分类、快捷模板、含退款与还款的全量交易及 `fnv1a-64-v1` 校验指纹），支持跨版本兼容导入 Schema v1-v5，并额外支持分类树独立 JSON 导入导出（[src/features/categories/portability.ts](src/features/categories/portability.ts)）。
+备份导出由 [src/features/export/formatter.ts](src/features/export/formatter.ts) 实现，支持导出标准 2 空格缩进的完整 JSON 备份（Schema v7，含外观主题与白名单应用设置、账户六模板与账户信息（账期/利息/提醒等）、账户三开关、二级分类、快捷模板、含退款/还款/手续费关联与对方字段的全量交易及 `fnv1a-64-v1` 校验指纹），支持跨版本兼容导入 Schema v1-v6，并额外支持分类树独立 JSON 导入导出（[src/features/categories/portability.ts](src/features/categories/portability.ts)）。
 
 <details>
 <summary>展开查看完整账本 JSON（Schema v7）结构示例</summary>
@@ -330,7 +330,7 @@ ZeroTally/
 | [docs/architecture/overview.md](docs/architecture/overview.md) | 系统架构、模块边界、核心规则权威归属与用例导航 |
 | [src/theme/DESIGN.md](src/theme/DESIGN.md) | 色彩令牌、排版尺度与 WCAG 无障碍对比度规范 |
 | [docs/troubleshooting/0001-windows-android-apk-build.md](docs/troubleshooting/0001-windows-android-apk-build.md) | Windows 本地构建 CMake / Ninja 路径限制排查记录 |
-| [CHANGELOG.md](CHANGELOG.md) | 全量版本演进日志（`v0.1.0` 至 `v2.3.0`） |
+| [CHANGELOG.md](CHANGELOG.md) | 全量版本演进日志（`v0.1.0` 至 `v2.3.1`） |
 | [AGENTS.md](AGENTS.md) | 仓库研发、版本与 AOCI 认知维护规范 |
 
 本项目基于 [MIT License](LICENSE) 开源，欢迎提 Issue、提交 Pull Request 或基于源码自行二次构建。

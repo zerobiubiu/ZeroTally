@@ -8,6 +8,7 @@ import {
   enforceSwitchHierarchy,
   getAccountCategoryMeta,
   getAccountTemplateMeta,
+  isSpendableTemplate,
   kindForTemplate,
   normalizeAccountCardInfo,
   normalizeAccountExtraInfo,
@@ -249,7 +250,7 @@ export function buildExportFilename(now: Date = new Date()): string {
 }
 
 /**
- * 严格校验全量账本与配置 JSON（兼容 v1 ~ v6，校验字段类型、引用外键、银行卡规范与完整性校验指纹）。
+ * 严格校验全量账本与配置 JSON（兼容 v1 ~ v7，校验字段类型、引用外键、银行卡规范与完整性校验指纹）。
  */
 export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport {
   let parsed: unknown;
@@ -392,6 +393,9 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
   }
   if (!accounts.some((a) => !a.isArchived && a.isSelectable)) {
     throw new Error('备份文件中至少需要包含 1 个未归档且交易可选的账户');
+  }
+  if (!accounts.some((a) => !a.isArchived && a.isSelectable && isSpendableTemplate(a.templateType))) {
+    throw new Error('备份文件中至少需要包含 1 个未归档、可选且可记支出的账户');
   }
 
   // 2. 校验分类

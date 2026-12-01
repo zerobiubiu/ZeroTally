@@ -10,6 +10,7 @@ import {
   KeyboardAvoidingView,
   Modal,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -108,8 +109,12 @@ export function ClearLedgerDialog({
           style={StyleSheet.absoluteFill}
         />
 
-        <View
-          style={[
+        <ScrollView
+          bounces={false}
+          overScrollMode="never"
+          keyboardShouldPersistTaps="handled"
+          style={styles.dialogScroll}
+          contentContainerStyle={[
             styles.dialog,
             theme.elevation.floating,
             {
@@ -395,7 +400,7 @@ export function ClearLedgerDialog({
               )}
             </Pressable>
           </View>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -408,9 +413,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 24,
   },
-  dialog: {
+  dialogScroll: {
     width: '100%',
     maxWidth: 360,
+    maxHeight: '88%',
+  },
+  dialog: {
+    width: '100%',
   },
   iconBadge: {
     width: 48,

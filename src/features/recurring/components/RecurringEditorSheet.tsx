@@ -16,6 +16,7 @@ import { Button } from '../../../shared/ui/Button';
 import { useTheme } from '../../../theme/theme-context';
 import type { Account } from '../../accounts/types';
 import type { Category } from '../../categories/types';
+import { isAccountSelectableForTxType } from '../../transactions/rules';
 import type {
   MortgageRepaymentMethod,
   RecurringFrequency,
@@ -69,8 +70,16 @@ export function RecurringEditorSheet({
     () => accounts.filter((a) => !a.isArchived && a.isSelectable),
     [accounts]
   );
-  const liabilityAccounts = useMemo(
-    () => accounts.filter((a) => !a.isArchived && a.kind === 'liability'),
+  const expenseAccounts = useMemo(
+    () => activeSelectableAccounts.filter((a) => isAccountSelectableForTxType(a, 'expense')),
+    [activeSelectableAccounts]
+  );
+  const incomeAccounts = useMemo(
+    () => activeSelectableAccounts.filter((a) => isAccountSelectableForTxType(a, 'income')),
+    [activeSelectableAccounts]
+  );
+  const creditAccounts = useMemo(
+    () => accounts.filter((a) => !a.isArchived && a.templateType === 'credit'),
     [accounts]
   );
   const expenseCats = useMemo(
@@ -136,7 +145,7 @@ export function RecurringEditorSheet({
       setFrequency('monthly');
       setDayText('1');
       setAmountText('');
-      setAccountId(activeSelectableAccounts[0]?.id ?? '');
+      setAccountId(expenseAccounts[0]?.id ?? '');
       setCategoryId(expenseCats[0]?.id ?? null);
       setAutoPost(true);
       setNote('');
@@ -159,24 +168,39 @@ export function RecurringEditorSheet({
       setFrequency('monthly');
       setAutoPost(false);
       setCategoryId(incomeCats.find((c) => c.id === 'cat_inc_salary')?.id ?? incomeCats[0]?.id ?? null);
-      setAccountId(activeSelectableAccounts[0]?.id ?? '');
+      setAccountId(incomeAccounts[0]?.id ?? '');
     } else if (nextKind === 'mortgage') {
       setFrequency('monthly');
       setAutoPost(false);
       setCategoryId(expenseCats.find((c) => c.id === 'cat_exp_housing')?.id ?? expenseCats[0]?.id ?? null);
-      setAccountId(activeSelectableAccounts[0]?.id ?? '');
+      setAccountId(expenseAccounts[0]?.id ?? '');
     } else if (nextKind === 'credit_card') {
       setFrequency('monthly');
       setAutoPost(false);
       setCategoryId(null);
-      setAccountId(liabilityAccounts[0]?.id ?? '');
+      setAccountId(creditAccounts[0]?.id ?? '');
     } else {
       setCategoryId(expenseCats[0]?.id ?? null);
-      setAccountId(activeSelectableAccounts[0]?.id ?? '');
+      setAccountId(expenseAccounts[0]?.id ?? '');
     }
   };
 
-  const visibleAccounts = kind === 'credit_card' ? liabilityAccounts : activeSelectableAccounts;
+  const visibleAccounts = useMemo(() => {
+    const base =
+      kind === 'credit_card'
+        ? creditAccounts
+        : kind === 'salary'
+          ? incomeAccounts
+          : expenseAccounts;
+    if (!editingPlan || editingPlan.kind !== kind) {
+      return base;
+    }
+    if (base.some((a) => a.id === editingPlan.accountId)) {
+      return base;
+    }
+    const existing = accounts.find((a) => a.id === editingPlan.accountId);
+    return existing ? [existing, ...base] : base;
+  }, [accounts, creditAccounts, editingPlan, expenseAccounts, incomeAccounts, kind]);
   const visibleCats = kind === 'salary' ? incomeCats : expenseCats;
 
   const handleSubmit = async () => {
@@ -191,7 +215,7 @@ export function RecurringEditorSheet({
     }
     if (!accountId) {
       hapticWarning();
-      setError(kind === 'credit_card' ? '请先创建信用卡或负债账户' : '请选择关联账户');
+      setError(kind === 'credit_card' ? '请先创建信用账户' : '请选择关联账户');
       return;
     }
 
@@ -621,7 +645,7 @@ export function RecurringEditorSheet({
       <View>
         <Text style={[styles.label, { color: theme.colors.textMuted }]}>
           {kind === 'credit_card'
-            ? '绑定信用卡 / 负债账户'
+            ? '绑定信用账户'
             : kind === 'salary'
               ? '发薪入账账户'
               : '扣款账户'}

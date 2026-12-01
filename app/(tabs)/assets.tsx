@@ -32,6 +32,7 @@ import {
   type Account,
   type AccountGroupKey,
 } from '../../src/features/accounts/types';
+import { useMainDrawer } from '../../src/features/navigation/drawer-context';
 import { hapticSelection, hapticSuccess } from '../../src/shared/haptics/haptics';
 import { AppIcon } from '../../src/shared/ui/AppIcon';
 import { EmptyState } from '../../src/shared/ui/EmptyState';
@@ -63,6 +64,7 @@ export default function AssetsScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
+  const { setAccountDragging } = useMainDrawer();
 
   const [overview, setOverview] = useState<AssetOverview>(EMPTY_OVERVIEW);
   const [refreshing, setRefreshing] = useState(false);
@@ -70,6 +72,7 @@ export default function AssetsScreen(): React.JSX.Element {
   // 组内拖拽排序状态与追随滚动容器
   const [dragState, setDragState] = useState<DragSortState | null>(null);
   const dragStateRef = useRef<DragSortState | null>(null);
+  const reorderSeqRef = useRef(0);
   const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const viewportBoxRef = useRef<ComponentRef<typeof View>>(null);
   const viewportTopRef = useRef(0);
@@ -154,8 +157,9 @@ export default function AssetsScreen(): React.JSX.Element {
   useEffect(() => {
     return () => {
       stopAutoScrollLoop();
+      setAccountDragging(false);
     };
-  }, [stopAutoScrollLoop]);
+  }, [setAccountDragging, stopAutoScrollLoop]);
 
   const syncDragOffsetAndTarget = useCallback(() => {
     const current = dragStateRef.current;
@@ -206,8 +210,8 @@ export default function AssetsScreen(): React.JSX.Element {
         viewportHeight: viewportHeightRef.current,
         currentScrollY: scrollOffsetYRef.current,
         maxScrollY,
-        canScrollUp: true,
-        canScrollDown: true,
+        canScrollUp: current.toIndex > 0,
+        canScrollDown: current.toIndex < current.activeCount - 1,
         frameScale: dt / 16.67,
       });
 
@@ -240,10 +244,11 @@ export default function AssetsScreen(): React.JSX.Element {
       latestFingerTranslationYRef.current = 0;
       latestPointerAbsoluteYRef.current = absoluteY;
       activeDragY.setValue(0);
+      setAccountDragging(true);
       setDragState(next);
       startAutoScrollLoop();
     },
-    [activeDragY, measureViewport, startAutoScrollLoop]
+    [activeDragY, measureViewport, setAccountDragging, startAutoScrollLoop]
   );
 
   const handleDragMove = useCallback(
@@ -260,6 +265,7 @@ export default function AssetsScreen(): React.JSX.Element {
 
   const handleDragEnd = useCallback(() => {
     stopAutoScrollLoop();
+    setAccountDragging(false);
     const current = dragStateRef.current;
     dragStateRef.current = null;
     activeDragY.setValue(0);
@@ -271,13 +277,26 @@ export default function AssetsScreen(): React.JSX.Element {
 
     const groupList = groupedAccountsRef.current.get(current.groupKey) ?? [];
     const reordered = moveItemInArray(groupList, current.fromIndex, current.toIndex);
-    const orderedIds = reordered.map((acc) => acc.id);
 
-    // 乐观更新组内排序，避免松手瞬间闪烁回跳；落库以全局序列（其余账户保持相对顺序）提交
-    const orderMap = new Map(orderedIds.map((id, i) => [id, (i + 1) * 10]));
+    // 按四分组权威顺序拼接全局 ID 序列，仅替换被拖拽分组的切片，绝不跨组重写或交叉混排 sortOrder
+    const globalOrder: string[] = [];
+    for (const groupMeta of ACCOUNT_GROUP_METAS) {
+      const slice =
+        groupMeta.value === current.groupKey
+          ? reordered
+          : (groupedAccountsRef.current.get(groupMeta.value) ?? []);
+      for (const acc of slice) {
+        globalOrder.push(acc.id);
+      }
+    }
+
+    // 乐观更新全局 sortOrder，与后端 reorderAccounts 步长 10 严格一致，防止松手闪跳或跨组污染
+    const globalOrderMap = new Map(globalOrder.map((id, i) => [id, (i + 1) * 10]));
     setOverview((prev) => {
       const patch = (list: Account[]) =>
-        list.map((acc) => (orderMap.has(acc.id) ? { ...acc, sortOrder: orderMap.get(acc.id)! } : acc));
+        list.map((acc) =>
+          globalOrderMap.has(acc.id) ? { ...acc, sortOrder: globalOrderMap.get(acc.id)! } : acc
+        );
       return {
         ...prev,
         assetAccounts: patch(prev.assetAccounts),
@@ -285,27 +304,21 @@ export default function AssetsScreen(): React.JSX.Element {
       };
     });
 
-    const allActive = [
-      ...groupedAccountsRef.current.get('credit')!,
-      ...groupedAccountsRef.current.get('funds')!,
-      ...groupedAccountsRef.current.get('investment')!,
-      ...groupedAccountsRef.current.get('stored')!,
-    ];
-    const globalOrder = allActive
-      .map((acc) => (orderMap.has(acc.id) ? { ...acc, sortOrder: orderMap.get(acc.id)! } : acc))
-      .sort((a, b) => a.sortOrder - b.sortOrder)
-      .map((acc) => acc.id);
-
+    const seq = ++reorderSeqRef.current;
     hapticSuccess();
     void reorderAccounts(db, globalOrder)
       .then(() => {
-        notifyChange();
+        if (reorderSeqRef.current === seq) {
+          notifyChange();
+        }
       })
       .catch(() => {
-        // 落库失败时回读真实排序，撤销乐观更新
-        void getAssetOverview(db).then(setOverview);
+        // 仅在无更新拖拽提交时回读真实排序，避免旧失败覆盖新拖拽
+        if (reorderSeqRef.current === seq) {
+          void getAssetOverview(db).then(setOverview);
+        }
       });
-  }, [activeDragY, db, notifyChange, stopAutoScrollLoop]);
+  }, [activeDragY, db, notifyChange, setAccountDragging, stopAutoScrollLoop]);
 
   const hasActiveAccounts =
     overview.assetAccounts.length > 0 || overview.liabilityAccounts.length > 0;

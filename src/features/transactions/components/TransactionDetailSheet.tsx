@@ -21,6 +21,8 @@ import { AppIcon } from '../../../shared/ui/AppIcon';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
+import { findRepaymentFeeRows } from '../repository';
+import { availableRowActionKeys } from '../row-actions-rules';
 import { getTransactionById, listTransactionRefunds } from '../service';
 import type { TransactionListItem, TransactionType } from '../types';
 
@@ -49,6 +51,7 @@ interface LinkedState {
   ownerId: string;
   refunds: TransactionListItem[];
   original: TransactionListItem | null;
+  repaymentFeeCents: number;
 }
 
 interface TransactionDetailSheetProps {
@@ -85,6 +88,7 @@ export function TransactionDetailSheet({
     ownerId: '',
     refunds: [],
     original: null,
+    repaymentFeeCents: 0,
   });
   const [reimbState, setReimbState] = useState<{
     ownerId: string;
@@ -105,7 +109,7 @@ export function TransactionDetailSheet({
           getReimbursementRecordByTxId(db, item.id),
         ]);
         if (active) {
-          setLinked({ ownerId: item.id, refunds, original: null });
+          setLinked({ ownerId: item.id, refunds, original: null, repaymentFeeCents: 0 });
           setReimbState({
             ownerId: item.id,
             enabled: reimbConfig.enabled,
@@ -115,11 +119,18 @@ export function TransactionDetailSheet({
       } else if (item.type === 'refund' && item.refundOfId) {
         const original = await getTransactionById(db, item.refundOfId);
         if (active) {
-          setLinked({ ownerId: item.id, refunds: [], original });
+          setLinked({ ownerId: item.id, refunds: [], original, repaymentFeeCents: 0 });
+          setReimbState({ ownerId: item.id, enabled: false, record: null });
+        }
+      } else if (item.type === 'repayment') {
+        const feeRows = await findRepaymentFeeRows(db, item.id);
+        const repaymentFeeCents = feeRows.reduce((sum, row) => sum + row.amountCents, 0);
+        if (active) {
+          setLinked({ ownerId: item.id, refunds: [], original: null, repaymentFeeCents });
           setReimbState({ ownerId: item.id, enabled: false, record: null });
         }
       } else if (active) {
-        setLinked({ ownerId: item.id, refunds: [], original: null });
+        setLinked({ ownerId: item.id, refunds: [], original: null, repaymentFeeCents: 0 });
         setReimbState({ ownerId: item.id, enabled: false, record: null });
       }
     })();
@@ -135,6 +146,7 @@ export function TransactionDetailSheet({
 
   const refunds = linked.ownerId === activeItem.id ? linked.refunds : [];
   const originalTx = linked.ownerId === activeItem.id ? linked.original : null;
+  const repaymentFeeCents = linked.ownerId === activeItem.id ? linked.repaymentFeeCents : 0;
 
   const isTransfer = activeItem.type === 'transfer';
   const isRefund = activeItem.type === 'refund';
@@ -147,8 +159,9 @@ export function TransactionDetailSheet({
   const overRefundedCents = isExpense
     ? Math.max(0, activeItem.refundedCents - activeItem.amountCents)
     : 0;
-  const canRefund = isExpense;
-  const canCopy = !isRefund && !isRepayment;
+  const actionKeys = availableRowActionKeys(activeItem.type);
+  const canRefund = actionKeys.includes('refund');
+  const canCopy = actionKeys.includes('copy');
 
   const categoryTitle = activeItem.categoryParentName
     ? `${activeItem.categoryParentName} · ${activeItem.categoryName ?? ''}`
@@ -499,20 +512,38 @@ export function TransactionDetailSheet({
                   value={activeItem.toAccountName ?? '未知账户'}
                   showDivider
                 />
+                {activeItem.counterparty ? (
+                  <MetaRow label="往来对方" value={activeItem.counterparty} showDivider />
+                ) : null}
               </>
             ) : isRepayment ? (
               <>
-                <MetaRow label="负债账户" value={activeItem.accountName} showDivider />
+                <MetaRow label="信用账户" value={activeItem.accountName} showDivider />
                 <MetaRow
                   label="付款来源"
                   value={
                     activeItem.toAccountName
-                      ? `${activeItem.toAccountName}（资产转入）`
+                      ? `${activeItem.toAccountName}（付款账户转入）`
                       : '无账户支出（直接还款）'
                   }
                   mutedValue={!activeItem.toAccountName}
                   showDivider
                 />
+                {activeItem.cycleStatementDate ? (
+                  <MetaRow
+                    label="归属账期"
+                    value={`${activeItem.cycleStatementDate} 出账`}
+                    showDivider
+                  />
+                ) : null}
+                {repaymentFeeCents > 0 ? (
+                  <MetaRow
+                    label="还款手续费"
+                    value={formatCentsToYuan(repaymentFeeCents)}
+                    tabular
+                    showDivider
+                  />
+                ) : null}
               </>
             ) : (
               <>

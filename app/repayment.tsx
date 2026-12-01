@@ -24,7 +24,10 @@ import {
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
-import { orderAccountsForRecording } from '../src/features/accounts/account-order-rules';
+import {
+  ACCOUNT_USAGE_WINDOW_DAYS,
+  orderAccountsForRecording,
+} from '../src/features/accounts/account-order-rules';
 import { countAccountUsage } from '../src/features/accounts/usage-query';
 import { formatBillingCycleLabel } from '../src/features/accounts/billing-cycle-rules';
 import { describeAccountBalance } from '../src/features/accounts/rules';
@@ -62,7 +65,7 @@ import {
   parseYuanToCents,
   truncateExcessDecimalsInput,
 } from '../src/shared/money/money';
-import { isBrandIconName, isBrandLineIconName } from '../src/shared/ui/brand-icons';
+import { isFullColorBrandIconName } from '../src/shared/ui/brand-icons';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { useTheme } from '../src/theme/theme-context';
@@ -225,7 +228,7 @@ export default function RepaymentScreen(): React.JSX.Element {
       const [allAccounts, loadedTx, usage] = await Promise.all([
         listAccounts(db, { includeArchived: true }),
         editId ? getTransactionById(db, editId) : Promise.resolve(null),
-        countAccountUsage(db, shiftIsoDate(getTodayIsoDate(), -90)),
+        countAccountUsage(db, shiftIsoDate(getTodayIsoDate(), -ACCOUNT_USAGE_WINDOW_DAYS)),
       ]);
       if (!active) {
         return;
@@ -428,6 +431,9 @@ export default function RepaymentScreen(): React.JSX.Element {
   };
 
   const handleSave = async () => {
+    if (saving) {
+      return;
+    }
     Keyboard.dismiss();
     setFormError(null);
 
@@ -488,13 +494,13 @@ export default function RepaymentScreen(): React.JSX.Element {
     const finalSourceId = isDirectRepayment ? null : selectedSourceAccount?.id ?? null;
     if (!isDirectRepayment && !finalSourceId) {
       hapticWarning();
-      setFormError('请选择转出资产账户，或选择「无账户支出」');
+      setFormError('请选择付款账户，或选择「无账户支出」');
       return;
     }
 
     if (!liabilityAccount && !editingItem) {
       hapticWarning();
-      setFormError('缺少目标负债账户');
+      setFormError('缺少目标信用账户');
       return;
     }
 
@@ -575,7 +581,7 @@ export default function RepaymentScreen(): React.JSX.Element {
     extrapolate: 'clamp',
   });
 
-  const liabilityName = liabilityAccount?.name ?? editingItem?.accountName ?? '负债账户';
+  const liabilityName = liabilityAccount?.name ?? editingItem?.accountName ?? '信用账户';
   const liabilityCurrentBal = liabilityAccount
     ? describeAccountBalance(liabilityAccount)
     : null;
@@ -608,8 +614,7 @@ export default function RepaymentScreen(): React.JSX.Element {
         })
       : null;
   const liabilityIconName = liabilityAccount?.icon ?? 'card-outline';
-  const isLiabilityFullColorBrand =
-    isBrandIconName(liabilityIconName) && !isBrandLineIconName(liabilityIconName);
+  const isLiabilityFullColorBrand = isFullColorBrandIconName(liabilityIconName);
 
   const keypadDisabled =
     loading ||
@@ -691,7 +696,7 @@ export default function RepaymentScreen(): React.JSX.Element {
                         fontWeight: theme.fontWeight.semibold,
                       }}
                     >
-                      {isEditing ? '编辑还款' : '负债还款'}
+                      {isEditing ? '编辑还款' : '信用还款'}
                     </Text>
 
                     {isEditing ? (
@@ -910,8 +915,7 @@ export default function RepaymentScreen(): React.JSX.Element {
                             // 全彩品牌图标满幅去壳；线框 / 普通图标保留底壳
                             !isDirectRepayment &&
                             selectedSourceAccount &&
-                            isBrandIconName(selectedSourceAccount.icon) &&
-                            !isBrandLineIconName(selectedSourceAccount.icon)
+                            isFullColorBrandIconName(selectedSourceAccount.icon)
                               ? null
                               : {
                                   backgroundColor: theme.colors.surfaceRaised,
@@ -928,8 +932,7 @@ export default function RepaymentScreen(): React.JSX.Element {
                             size={
                               !isDirectRepayment &&
                               selectedSourceAccount &&
-                              isBrandIconName(selectedSourceAccount.icon) &&
-                              !isBrandLineIconName(selectedSourceAccount.icon)
+                              isFullColorBrandIconName(selectedSourceAccount.icon)
                                 ? 44
                                 : 22
                             }
@@ -1186,6 +1189,9 @@ export default function RepaymentScreen(): React.JSX.Element {
               selectedAccountId={selectedSourceId}
               onSelectAccount={(pickedId) => {
                 setSelectedSourceId(pickedId);
+                if (pickedId === DIRECT_REPAYMENT_OPTION_ID) {
+                  setFeeInput('');
+                }
                 setFormError(null);
               }}
               occurredOn={occurredOn}
@@ -1193,7 +1199,7 @@ export default function RepaymentScreen(): React.JSX.Element {
                 hapticLight();
                 setDateSheetOpen(true);
               }}
-              selectedCategoryLabel={isDirectRepayment ? '直接还款' : '资产账户还款'}
+              selectedCategoryLabel={isDirectRepayment ? '直接还款' : '付款账户还款'}
               formError={formError}
               notePlaceholder="账单还款、提前结清等..."
               noteAccessibilityLabel="还款备注"

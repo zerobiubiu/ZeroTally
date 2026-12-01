@@ -12,13 +12,20 @@ import { initializeSchema } from './schema';
 import { seedDefaultData } from './seed';
 import type { SqlExecutor } from './types';
 
+export interface NotifyChangeOptions {
+  /** 仅刷新界面不触发自动云备份（用于导入/清空账本自身，避免覆写云端且不吞掉随后的新修改） */
+  skipAutoBackup?: boolean;
+}
+
 interface DatabaseContextValue {
   db: SqlExecutor | null;
   isReady: boolean;
   error: string | null;
   /** 每次数据发生写入变更后递增，供页面订阅刷新 */
   revision: number;
-  notifyChange: () => void;
+  /** 仅在需要触发自动云备份的真实写入后递增 */
+  autoBackupRevision: number;
+  notifyChange: (options?: NotifyChangeOptions) => void;
 }
 
 const DatabaseContext = createContext<DatabaseContextValue | null>(null);
@@ -45,6 +52,7 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }): R
   const [isReady, setIsReady] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
+  const [autoBackupRevision, setAutoBackupRevision] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -102,13 +110,16 @@ export function DatabaseProvider({ children }: { children: React.ReactNode }): R
     });
   }, [db, revision]);
 
-  const notifyChange = useCallback(() => {
+  const notifyChange = useCallback((options?: NotifyChangeOptions) => {
     setRevision((prev) => prev + 1);
+    if (!options?.skipAutoBackup) {
+      setAutoBackupRevision((prev) => prev + 1);
+    }
   }, []);
 
   const value = useMemo<DatabaseContextValue>(
-    () => ({ db, isReady, error, revision, notifyChange }),
-    [db, isReady, error, revision, notifyChange]
+    () => ({ db, isReady, error, revision, autoBackupRevision, notifyChange }),
+    [db, isReady, error, revision, autoBackupRevision, notifyChange]
   );
 
   return <DatabaseContext.Provider value={value}>{children}</DatabaseContext.Provider>;
@@ -128,11 +139,12 @@ export function useDatabaseContext(): DatabaseContextValue {
 export function useDatabase(): {
   db: SqlExecutor;
   revision: number;
-  notifyChange: () => void;
+  autoBackupRevision: number;
+  notifyChange: (options?: NotifyChangeOptions) => void;
 } {
-  const { db, revision, notifyChange } = useDatabaseContext();
+  const { db, revision, autoBackupRevision, notifyChange } = useDatabaseContext();
   if (!db) {
     throw new Error('数据库尚未初始化完成');
   }
-  return { db, revision, notifyChange };
+  return { db, revision, autoBackupRevision, notifyChange };
 }

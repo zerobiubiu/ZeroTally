@@ -1097,5 +1097,56 @@ describe('transactions 事务与余额联动集成测试（真实 SQLite）', ()
     // 平账不受交易限制（利息入账通道）：debt 欠款增加为更负
     await settleAccountBalance(db, debt.id, -91_000);
     expect((await getAccountById(db, debt.id))!.balanceCents).toBe(-91_000);
+
+    // 回归 P0-10：debt/lent 平账禁止勾选生成收支记录；投资理财负差额禁生成支出记录，正差额允许生成收入记录
+    await expect(
+      settleAccountBalance(db, debt.id, -92_000, { generateRecord: true })
+    ).rejects.toThrow('仅支持转账');
+    await expect(
+      settleAccountBalance(db, lent.id, 46_000, { generateRecord: true })
+    ).rejects.toThrow('仅支持转账');
+    await expect(
+      settleAccountBalance(db, fund.id, 190_000, { generateRecord: true })
+    ).rejects.toThrow('不支持直接支出');
+    const fundGain = await settleAccountBalance(db, fund.id, 210_000, { generateRecord: true });
+    expect(fundGain.record?.type).toBe('income');
+    expect(fundGain.record?.amountCents).toBe(10_000);
+
+    // 回归 P0-9：编辑还款保留投资理财作为原付款账户并新增手续费时拦截（手续费生成支出流水）
+    const investRepay = await createRepaymentTransaction(db, {
+      liabilityAccountId: 'acc_credit',
+      sourceAccountId: fund.id,
+      amountCents: 10_000,
+      occurredOn: '2026-11-28',
+    });
+    await expect(
+      updateRepaymentTransaction(db, investRepay.id, {
+        sourceAccountId: fund.id,
+        amountCents: 10_000,
+        occurredOn: '2026-11-28',
+        feeCents: 200,
+      })
+    ).rejects.toThrow('不支持直接支出');
+
+    // 回归 P0-8：未归档但关闭 isSelectable 的 debt（有欠款）仍允许转账还款，lent（有待收）仍允许转账收款
+    await db.run('UPDATE accounts SET is_selectable = 0 WHERE id IN (?, ?)', [debt.id, lent.id]);
+    await createTransaction(db, {
+      type: 'transfer',
+      amountCents: 5_000,
+      categoryId: null,
+      accountId: 'acc_bank',
+      toAccountId: debt.id,
+      occurredOn: '2026-11-28',
+    });
+    expect((await getAccountById(db, debt.id))!.balanceCents).toBe(-86_000);
+    await createTransaction(db, {
+      type: 'transfer',
+      amountCents: 5_000,
+      categoryId: null,
+      accountId: lent.id,
+      toAccountId: 'acc_bank',
+      occurredOn: '2026-11-28',
+    });
+    expect((await getAccountById(db, lent.id))!.balanceCents).toBe(40_000);
   });
 });

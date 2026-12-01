@@ -305,7 +305,8 @@ function buildBankAsset(all, exportName) {
   const colorVb = isColorPlate
     ? '0 0 1024 1024'
     : computeSquareViewBoxFromElements(emblem, '140 140 744 744', 0.06);
-  const outlineVb = computeSquareViewBoxFromElements(emblem, '110 110 804 804', 0.11);
+  const outlineEmblem = isColorPlate && emblem.length > 1 ? emblem.slice(1) : emblem;
+  const outlineVb = computeSquareViewBoxFromElements(outlineEmblem, '110 110 804 804', 0.11);
   const vbSide = Number(outlineVb.split(' ')[2]) || 800;
   // 按 22px 渲染约 1.15px 视觉线宽精确归一化
   const outlineStrokeWidth = Math.max(20, Math.round(vbSide * 0.044));
@@ -318,6 +319,17 @@ function buildBankAsset(all, exportName) {
       outlineStrokeWidth,
       outlineViewBox: outlineVb,
     },
+    ...(isColorPlate && emblem.length > 1
+      ? {
+          outline: {
+            viewBox: outlineVb,
+            elements: outlineEmblem,
+            outlineStrategy: 'stroke-contour',
+            outlineStrokeWidth,
+            outlineViewBox: outlineVb,
+          },
+        }
+      : {}),
     colorPlateBg: isColorPlate ? emblem[0].fill : '#FFFFFF',
     colorPlateBorder: !isColorPlate,
     colorPlatePadding: 0.12,
@@ -629,38 +641,7 @@ const ASSETS = {
   wise: extractSimpleIcon('SIWise', '#9FE870', '#163300'),
   revolut: extractSimpleIcon('SIRevolut', '#191C1F', '#FFFFFF'),
 
-  // -------------------- 国内主流商业银行（@icongo/bl 真实官方矢量行徽） --------------------
-  'bank-icbc': extractBankRect('BLIcbcRect'),
-  'bank-ccb': extractBankRect('BLCcbRect'),
-  'bank-abc': extractBankRect('BLAbchinaRect'),
-  'bank-boc': extractBankRect('BLBocRect'),
-  'bank-bocom': extractBankRect('BLBankcommRect'),
-  'bank-psbc': extractBankRect('BLPsbcRect'),
-  'bank-cmb': extractBankRect('BLCmbchinaRect'),
-  'bank-spdb': extractBankRect('BLSpdbRect'),
-  'bank-cib': extractBankRect('BLCibRect'),
-  'bank-citic': extractBankRect('BLCiticbankRect'),
-  'bank-ceb': extractBankRect('BLCebbankRect'),
-  'bank-cmbc': extractBankRect('BLCmbcRect'),
-  'bank-pab': extractBankRect('BLPinganRect'),
-  'bank-cgb': extractBankRect('BLCgbchinaRect'),
-  'bank-hxb': extractBankRect('BLHxbRect'),
-  'bank-czb': extractBankRect('BLCzbankRect'),
-  'bank-egb': extractBankRect('BLHfbankRect'),
-  'bank-cbhb': extractBankRect('BLCbhbRect'),
-  'bank-bob': extractBankRect('BLBankofbeijingRect'),
-  'bank-bos': extractBankRect('BLBoscRect'),
-  'bank-nbcb': extractBankRect('BLNbcbRect'),
-  'bank-jsb': extractBankRect('BLJsbchinaRect'),
-  'bank-njcb': extractBankRect('BLNjcbRect'),
-  'bank-hsb': extractBankRect('BLHsbankRect'),
-  'bank-hzb': extractBankRect('BLHzbankRect'),
-  'bank-bocd': extractBankRect('BLBocdRect'),
-  'bank-cqcb': extractBankRect('BLCqcbankRect'),
-  'bank-gzcb': extractBankRect('BLGzcbRect'),
-  'bank-szb': extractBankRect('BLSuzhoubankRect'),
-  'bank-rcb': extractBankRect('BLBjrcbRect'),
-  'bank-srcb': extractBankRect('BLSrcbRect'),
+  // -------------------- 国内商业银行（统一由底部 iconfont-23316 219 家银行写入；仅保留微众/网商原生双模式矢量） --------------------
   'bank-webank': createCustomDualVector(
     '#0052D9',
     [

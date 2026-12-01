@@ -112,20 +112,37 @@ export async function markExpenseForReimbursement(
     note?: string;
   }
 ): Promise<ReimbursementRecord> {
-  const tx = await findTransactionDetailById(db, params.transactionId);
-  if (!tx) {
-    throw new Error('找不到对应的支出记录');
-  }
-  if (tx.type !== 'expense') {
-    throw new Error('仅支持将支出记录标记为待报销');
-  }
-  const defaultExpected = Math.max(1, tx.amountCents - tx.refundedCents);
-  const expectedCents = validateReimbursementExpectedCents(params.expectedCents ?? defaultExpected);
+  let after: ReimbursementRecord | null = null;
+  return traceWriteOperation({
+    module: 'reimbursement',
+    event: 'reimbursement_marked',
+    message: '标记待报销支出',
+    context: () => ({ input: params, ...(after ? { after } : {}) }),
+    run: async (step) => {
+      const tx = await findTransactionDetailById(db, params.transactionId);
+      if (!tx) {
+        throw new Error('找不到对应的支出记录');
+      }
+      if (tx.type !== 'expense') {
+        throw new Error('仅支持将支出记录标记为待报销');
+      }
+      const defaultExpected = Math.max(1, tx.amountCents - tx.refundedCents);
+      const expectedCents = validateReimbursementExpectedCents(
+        params.expectedCents ?? defaultExpected
+      );
+      step('校验支出记录', { transactionId: tx.id, expectedCents });
 
-  return upsertPendingReimbursementRecord(db, {
-    transactionId: tx.id,
-    expectedCents,
-    note: params.note ?? tx.note,
+      after = await upsertPendingReimbursementRecord(
+        db,
+        {
+          transactionId: tx.id,
+          expectedCents,
+          note: params.note ?? tx.note,
+        },
+        { mergeInto: step }
+      );
+      return after;
+    },
   });
 }
 

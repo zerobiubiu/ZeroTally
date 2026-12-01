@@ -246,7 +246,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
         setActiveModal({
           kind: 'notice',
           title: `${providerDisplayName(provider)} 备份成功`,
-          message: `已上传 ${result.filename ?? ''}（共 ${result.transactionCount ?? 0} 笔账目${pruneSuffix}）。含账户模板与账期等新字段，旧版本导入仅恢复核心账本。`,
+          message: `已上传 ${result.filename ?? ''}（共 ${result.transactionCount ?? 0} 笔账目${pruneSuffix}）。`,
           tone: 'primary',
           icon: 'checkmark-circle-outline',
         });
@@ -301,10 +301,14 @@ export default function CloudBackupScreen(): React.JSX.Element {
     setModalBusy(true);
     setModalError(null);
     try {
-      const summary = await restoreCloudSnapshot(db, activeModal.validated);
+      const summary = await restoreCloudSnapshot(db, activeModal.validated, {
+        provider: activeModal.provider,
+        filename: activeModal.snapshot.filename,
+      });
       setPreference(summary.themePreference);
       await syncDailyReminderSchedule(await getDailyReminderConfig(db)).catch(() => undefined);
-      notifyChange();
+      notifyChange({ skipAutoBackup: true });
+      await reloadOverview();
       hapticSuccess();
       setActiveModal({
         kind: 'notice',
@@ -359,6 +363,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
       } else {
         await disconnectGoogleDrive(db);
       }
+      notifyChange();
       await reloadOverview();
       hapticSuccess();
       setActiveModal({ kind: 'none' });
@@ -372,11 +377,13 @@ export default function CloudBackupScreen(): React.JSX.Element {
 
   const handleSaveWebDav = async (input: SaveWebDavInput) => {
     await saveWebDavSettings(db, input);
+    notifyChange();
     await reloadOverview();
   };
 
   const handleAuthorizeGoogle = async (clientId: string) => {
     await connectGoogleDrive(db, { clientId });
+    notifyChange();
     await reloadOverview();
   };
 

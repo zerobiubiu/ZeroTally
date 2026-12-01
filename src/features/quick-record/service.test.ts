@@ -7,7 +7,7 @@ import {
   __resetDiagnosticsForTests,
   getDiagnosticEntries,
 } from '../../shared/diagnostics/logger';
-import { getAccountById } from '../accounts/service';
+import { createAccount, getAccountById } from '../accounts/service';
 import { createTransaction } from '../transactions/service';
 import {
   createQuickTemplate,
@@ -270,5 +270,63 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
       });
     }
     expect((await listQuickRecordButtons(db, '2026-11-26')).recommendations).toHaveLength(4);
+  });
+
+  it('回归：创建与更新快捷模板时校验账户模板交易限制（debt/lent 与投资理财支出均拦截）', async () => {
+    const debt = await createAccount(db, {
+      name: '外债',
+      category: 'loan',
+      initialBalanceCents: -10_000,
+      icon: 'receipt-outline',
+      color: '#C25A00',
+    });
+    const invest = await createAccount(db, {
+      name: '理财账户',
+      category: 'investment',
+      initialBalanceCents: 50_000,
+      icon: 'trending-up-outline',
+      color: '#D97706',
+    });
+
+    await expect(
+      createQuickTemplate(db, {
+        name: '非法欠款支出',
+        type: 'expense',
+        amountCents: 1_000,
+        categoryId: 'cat_exp_food',
+        accountId: debt.id,
+      })
+    ).rejects.toThrow('仅支持转账');
+
+    await expect(
+      createQuickTemplate(db, {
+        name: '非法理财支出',
+        type: 'expense',
+        amountCents: 1_000,
+        categoryId: 'cat_exp_food',
+        accountId: invest.id,
+      })
+    ).rejects.toThrow('不支持直接支出');
+
+    // 投资理财可创建收入快捷模板
+    const investIncome = await createQuickTemplate(db, {
+      name: '分红入账',
+      type: 'income',
+      amountCents: 5_000,
+      categoryId: 'cat_inc_other',
+      accountId: invest.id,
+    });
+    expect(investIncome.accountId).toBe(invest.id);
+
+    // 将合法模板改为投资理财支出时同样拦截
+    await expect(
+      updateQuickTemplate(db, investIncome.id, {
+        name: '改支出',
+        type: 'expense',
+        amountCents: 5_000,
+        categoryId: 'cat_exp_food',
+        accountId: invest.id,
+      })
+    ).rejects.toThrow('不支持直接支出');
   });
 });

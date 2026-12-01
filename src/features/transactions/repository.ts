@@ -586,6 +586,8 @@ export async function findCategoryAccountMemory(
       WHERE t.type IN ('expense', 'income')
         AND a.is_archived = 0
         AND a.is_selectable = 1
+        AND a.template_type NOT IN ('debt', 'lent')
+        AND (t.type = 'income' OR a.template_type != 'investment')
     )
     SELECT type, category_id, root_category_id, account_id
     FROM ranked

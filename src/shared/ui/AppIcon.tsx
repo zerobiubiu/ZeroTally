@@ -69,7 +69,7 @@ function isLightHexColor(hex: string): boolean {
   if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b)) {
     return false;
   }
-  return (r * 299 + g * 587 + b * 114) / 1000 > 170;
+  return (r * 299 + g * 587 + b * 114) / 1000 > 145;
 }
 
 function resolveNativeOutlineColor(
@@ -287,10 +287,19 @@ export function AppIcon({
         );
       }
 
-      // 全彩官方矢量徽标模式：图标自带圆角底板即本体，满幅撑满展示位（size），外层不再内缩套壳
+      // 全彩官方矢量徽标模式：外层圆角底板撑满展示位（size），内部按矢量元数据留安全呼吸边避免前景贴边切角
       const boxSize = size;
       const boxRadius = Math.round(boxSize * 0.28);
       const graphic = asset.color;
+      const isFullBleedColorBank =
+        asset.colorPlateBg !== '#FFFFFF' && graphic.viewBox === '0 0 1024 1024';
+      const padRatio = isFullBleedColorBank
+        ? 0
+        : asset.colorPlateBg === '#FFFFFF'
+          ? 0.06
+          : Math.min(asset.colorPlatePadding ?? 0.14, 0.14);
+      const inset = Math.round(boxSize * padRatio);
+      const innerSize = Math.max(12, boxSize - inset * 2);
 
       return (
         <View
@@ -306,7 +315,7 @@ export function AppIcon({
             },
           ]}
         >
-          <Svg width={boxSize} height={boxSize} viewBox={graphic.viewBox}>
+          <Svg width={innerSize} height={innerSize} viewBox={graphic.viewBox}>
             {graphic.elements.map((el, idx) =>
               renderSvgElement(el, idx, 'color', graphic, color)
             )}

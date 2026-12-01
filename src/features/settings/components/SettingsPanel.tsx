@@ -16,11 +16,7 @@ import { SettingLinkRow } from '../../../shared/ui/SettingRow';
 import { SlidingSegmentedControl } from '../../../shared/ui/SlidingSegmentedControl';
 import { SurfaceCard } from '../../../shared/ui/SurfaceCard';
 import { useTheme, type ThemePreference } from '../../../theme/theme-context';
-import {
-  getDiagnosticConfig,
-  setDiagnosticConfig,
-  setThemePreferenceSetting,
-} from '../repository';
+import { setThemePreferenceSetting } from '../repository';
 
 const THEME_OPTIONS: readonly { value: ThemePreference; label: string }[] = [
   { value: 'system', label: '系统' },
@@ -56,7 +52,7 @@ export function SettingsPanel({
   const router = useRouter();
   const { db, notifyChange } = useDatabase();
 
-  const appVersion = Constants.expoConfig?.version ?? '2.3.0';
+  const appVersion = Constants.expoConfig?.version ?? '2.3.1';
   const versionTapCountRef = useRef(0);
   const versionLastTapMsRef = useRef(0);
 
@@ -71,15 +67,13 @@ export function SettingsPanel({
     if (versionTapCountRef.current >= 5) {
       versionTapCountRef.current = 0;
       hapticSuccess();
-      void (async () => {
-        const cfg = await getDiagnosticConfig(db);
-        if (!cfg.unlocked) {
-          await setDiagnosticConfig(db, { ...cfg, unlocked: true });
-          notifyChange();
-        }
-        onClose?.();
-        router.push('/diagnostics');
-      })();
+      onClose?.();
+      // 仅直达隐藏诊断页，不擅自打开「在高级设置显示入口」开关
+      router.push('/diagnostics');
+      return;
+    }
+    if (versionTapCountRef.current >= 3) {
+      hapticLight();
     }
   };
   const isDrawer = variant === 'drawer';

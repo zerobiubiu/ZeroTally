@@ -446,16 +446,18 @@ export interface ResolveRememberedAccountParams {
   txType: 'expense' | 'income';
   categoryId: string | null;
   categories: readonly Pick<Category, 'id' | 'parentId'>[];
-  accounts: readonly Pick<Account, 'id' | 'isArchived' | 'isSelectable'>[];
+  accounts: readonly (Pick<Account, 'id' | 'isArchived' | 'isSelectable'> & {
+    templateType?: AccountTemplateType;
+  })[];
   memory: CategoryAccountMemory;
 }
 
 /**
- * 权威收支分类账户记忆解析规则（四层回退，始终优先返回活跃可用账户）：
+ * 权威收支分类账户记忆解析规则（四层回退，始终优先返回活跃且允许该交易类型的账户）：
  * 1. 精确分类记忆：该分类（一级或二级）最近一次使用的活跃账户；
  * 2. 所属大类兜底：回退至所属一级大类（含自身及同级兄弟子分类）最近一次使用的活跃账户；
  * 3. 同收支类型兜底：回退至同类型（expense / income）全局最近一次使用的活跃账户；
- * 4. 默认首账户：无历史匹配时返回第 1 个活跃账户。
+ * 4. 默认首账户：无历史匹配时返回第 1 个活跃且允许该交易类型的账户。
  */
 export function resolveRememberedAccountId({
   txType,
@@ -467,7 +469,10 @@ export function resolveRememberedAccountId({
   const activeAccountIds = new Set<string>();
   let firstActiveAccountId = '';
   for (const acc of accounts) {
-    if (!acc.isArchived && acc.isSelectable) {
+    const allowed =
+      acc.templateType === undefined ||
+      isAccountSelectableForTxType({ templateType: acc.templateType }, txType);
+    if (!acc.isArchived && acc.isSelectable && allowed) {
       activeAccountIds.add(acc.id);
       if (!firstActiveAccountId) {
         firstActiveAccountId = acc.id;

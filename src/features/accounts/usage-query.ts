@@ -5,32 +5,34 @@
  * 计入口径：expense / income / refund 记 account_id；transfer / repayment 两端（account_id 与 to_account_id）均计。
  */
 import type { SqlExecutor } from '../../db/types';
+import { getTodayIsoDate } from '../../shared/date/date';
 
 interface UsageRow {
   account_id: string;
   usage_count: number;
 }
 
-/** 统计自 sinceIsoDate（含当日）以来各账户的记账参与次数，返回 accountId → count 映射 */
+/** 统计 [sinceIsoDate, untilIsoDate] 区间内各账户的记账参与次数（默认截止今天，排除未来日期流水） */
 export async function countAccountUsage(
   db: SqlExecutor,
-  sinceIsoDate: string
+  sinceIsoDate: string,
+  untilIsoDate: string = getTodayIsoDate()
 ): Promise<Record<string, number>> {
   const rows = await db.getAll<UsageRow>(
     `SELECT account_id, SUM(usage_count) AS usage_count
      FROM (
        SELECT account_id, COUNT(*) AS usage_count
        FROM transactions
-       WHERE occurred_on >= ?
+       WHERE occurred_on >= ? AND occurred_on <= ?
        GROUP BY account_id
        UNION ALL
        SELECT to_account_id AS account_id, COUNT(*) AS usage_count
        FROM transactions
-       WHERE occurred_on >= ? AND to_account_id IS NOT NULL
+       WHERE occurred_on >= ? AND occurred_on <= ? AND to_account_id IS NOT NULL
        GROUP BY to_account_id
      )
      GROUP BY account_id`,
-    [sinceIsoDate, sinceIsoDate]
+    [sinceIsoDate, untilIsoDate, sinceIsoDate, untilIsoDate]
   );
 
   const counts: Record<string, number> = {};

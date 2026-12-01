@@ -225,6 +225,11 @@ export function getBrandIconSpec(iconName: string): BrandIconSpec | undefined {
   return BRAND_ICON_MAP[id];
 }
 
+/** 判断是否为全彩品牌图标（`brand:<id>`，不含线框 `brand-line:`） */
+export function isFullColorBrandIconName(name: string): boolean {
+  return isBrandIconName(name) && !isBrandLineIconName(name);
+}
+
 export function getBrandVectorAsset(iconName: string): BrandVectorAsset | undefined {
   const id = getBrandIconId(iconName);
   if (!id) {

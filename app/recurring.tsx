@@ -8,8 +8,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import {
+  ACCOUNT_USAGE_WINDOW_DAYS,
+  orderAccountsForRecording,
+} from '../src/features/accounts/account-order-rules';
 import { listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
+import { countAccountUsage } from '../src/features/accounts/usage-query';
 import { listCategories } from '../src/features/categories/service';
 import type { Category } from '../src/features/categories/types';
 import { MortgagePrepaySheet } from '../src/features/recurring/components/MortgagePrepaySheet';
@@ -30,7 +35,7 @@ import {
   upsertRecurringPlan,
 } from '../src/features/recurring/service';
 import type { RecurringPlan, RecurringPlanKind } from '../src/features/recurring/types';
-import { getTodayIsoDate } from '../src/shared/date/date';
+import { getTodayIsoDate, shiftIsoDate } from '../src/shared/date/date';
 import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
 import { formatCentsToYuan } from '../src/shared/money/money';
 import { AppIcon } from '../src/shared/ui/AppIcon';
@@ -61,6 +66,7 @@ export default function RecurringPlansScreen(): React.JSX.Element {
 
   const [plans, setPlans] = useState<RecurringPlan[]>([]);
   const [accounts, setAccounts] = useState<Account[]>([]);
+  const [accountUsage, setAccountUsage] = useState<Record<string, number>>({});
   const [categories, setCategories] = useState<Category[]>([]);
 
   const [editorOpen, setEditorOpen] = useState(false);
@@ -68,6 +74,7 @@ export default function RecurringPlansScreen(): React.JSX.Element {
   const [salaryTarget, setSalaryTarget] = useState<RecurringPlan | null>(null);
   const [prepayTarget, setPrepayTarget] = useState<RecurringPlan | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RecurringPlan | null>(null);
+  const [postingPlanId, setPostingPlanId] = useState<string | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const todayIso = getTodayIsoDate();
@@ -75,14 +82,17 @@ export default function RecurringPlansScreen(): React.JSX.Element {
   useEffect(() => {
     let active = true;
     void (async () => {
-      const [planList, accList, catList] = await Promise.all([
+      const sinceIso = shiftIsoDate(getTodayIsoDate(), -ACCOUNT_USAGE_WINDOW_DAYS);
+      const [planList, accList, catList, usage] = await Promise.all([
         listRecurringPlans(db),
         listAccounts(db, { includeArchived: true }),
         listCategories(db),
+        countAccountUsage(db, sinceIso),
       ]);
       if (active) {
         setPlans(planList);
         setAccounts(accList);
+        setAccountUsage(usage);
         setCategories(catList);
       }
     })();
@@ -90,6 +100,11 @@ export default function RecurringPlansScreen(): React.JSX.Element {
       active = false;
     };
   }, [db, revision]);
+
+  const orderedAccounts = useMemo(
+    () => orderAccountsForRecording(accounts, accountUsage),
+    [accounts, accountUsage]
+  );
 
   const accountMap = useMemo(() => {
     const map = new Map<string, Account>();
@@ -104,6 +119,10 @@ export default function RecurringPlansScreen(): React.JSX.Element {
   };
 
   const handleQuickPostFixed = async (plan: RecurringPlan) => {
+    if (postingPlanId) {
+      return;
+    }
+    setPostingPlanId(plan.id);
     try {
       await postFixedExpensePlan(db, plan.id, todayIso);
       notifyChange();
@@ -112,10 +131,16 @@ export default function RecurringPlansScreen(): React.JSX.Element {
     } catch (err) {
       hapticWarning();
       showToast(err instanceof Error ? err.message : '入账失败');
+    } finally {
+      setPostingPlanId(null);
     }
   };
 
   const handleQuickPostMortgage = async (plan: RecurringPlan) => {
+    if (postingPlanId) {
+      return;
+    }
+    setPostingPlanId(plan.id);
     try {
       const res = await postMortgageInstallment(db, plan.id, todayIso);
       notifyChange();
@@ -126,6 +151,8 @@ export default function RecurringPlansScreen(): React.JSX.Element {
     } catch (err) {
       hapticWarning();
       showToast(err instanceof Error ? err.message : '月供入账失败');
+    } finally {
+      setPostingPlanId(null);
     }
   };
 
@@ -342,10 +369,12 @@ export default function RecurringPlansScreen(): React.JSX.Element {
                   {plan.kind === 'fixed_expense' ? (
                     <Pressable
                       accessibilityRole="button"
+                      disabled={postingPlanId !== null}
                       onPress={() => void handleQuickPostFixed(plan)}
                       style={({ pressed }) => [
                         styles.primaryPill,
                         { backgroundColor: theme.colors.actionSurface, borderRadius: 8 },
+                        postingPlanId !== null && { opacity: theme.opacity.disabled },
                         pressed && { opacity: theme.opacity.pressed },
                       ]}
                     >
@@ -356,7 +385,11 @@ export default function RecurringPlansScreen(): React.JSX.Element {
                           fontWeight: theme.fontWeight.semibold,
                         }}
                       >
-                        {postedThisPeriod ? '再记一笔' : '立即入账'}
+                        {postingPlanId === plan.id
+                          ? '入账中…'
+                          : postedThisPeriod
+                            ? '再记一笔'
+                            : '立即入账'}
                       </Text>
                     </Pressable>
                   ) : null}
@@ -390,10 +423,12 @@ export default function RecurringPlansScreen(): React.JSX.Element {
                     <>
                       <Pressable
                         accessibilityRole="button"
+                        disabled={postingPlanId !== null}
                         onPress={() => void handleQuickPostMortgage(plan)}
                         style={({ pressed }) => [
                           styles.primaryPill,
                           { backgroundColor: theme.colors.actionSurface, borderRadius: 8 },
+                          postingPlanId !== null && { opacity: theme.opacity.disabled },
                           pressed && { opacity: theme.opacity.pressed },
                         ]}
                       >
@@ -404,7 +439,7 @@ export default function RecurringPlansScreen(): React.JSX.Element {
                             fontWeight: theme.fontWeight.semibold,
                           }}
                         >
-                          记本期月供
+                          {postingPlanId === plan.id ? '入账中…' : '记本期月供'}
                         </Text>
                       </Pressable>
                       <Pressable
@@ -497,7 +532,7 @@ export default function RecurringPlansScreen(): React.JSX.Element {
       <RecurringEditorSheet
         visible={editorOpen}
         editingPlan={editingPlan}
-        accounts={accounts}
+        accounts={orderedAccounts}
         categories={categories}
         onClose={() => setEditorOpen(false)}
         onSave={async (input) => {

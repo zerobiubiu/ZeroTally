@@ -145,15 +145,18 @@ export function enumerateBillingCycles(
     return [current];
   }
   const firstStatement = billingStatementDateForOccurrence(statementDay, earliestOccurredOn);
+  // 若最早消费落在未来日期（晚于当前未出账期），截至 today 仅存在当前未出账期，避免无限向未来枚举
+  if (firstStatement >= current.statementDate) {
+    return [current];
+  }
   const firstYear = Number(firstStatement.slice(0, 4));
   const firstMonthIndex = Number(firstStatement.slice(5, 7)) - 1;
   const cycles: BillingCycle[] = [];
-  // 消费日期不可能晚于今天，循环必然在 current 处终止；上限兜底防御脏数据
   for (let i = 0; i < 1200; i += 1) {
     const cursor = statementDateAtOffset(firstYear, firstMonthIndex, statementDay, i);
     const cycle = billingCycleForStatementDate(statementDay, cursor, todayIso);
     cycles.push(cycle);
-    if (cursor === current.statementDate) {
+    if (cursor >= current.statementDate) {
       break;
     }
   }

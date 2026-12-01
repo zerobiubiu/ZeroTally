@@ -126,6 +126,16 @@ function BatchCategoryPickerSheet({
   const [expandedRootId, setExpandedRootId] = useState<string | null>(
     initialCategory?.parentId ?? null
   );
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      const cat = categories.find((c) => c.id === initialCategoryId);
+      setPendingType(cat?.type ?? 'expense');
+      setPendingCategoryId(initialCategoryId);
+      setExpandedRootId(cat?.parentId ?? null);
+    }
+  }
 
   const tree = useMemo(
     () => buildCategoryTree(categories.filter((c) => c.type === pendingType)),
@@ -150,8 +160,12 @@ function BatchCategoryPickerSheet({
   const handleSelectCategory = (categoryId: string) => {
     setPendingCategoryId(categoryId);
     const cat = categories.find((c) => c.id === categoryId);
-    // 二级分类即钻取终点：一步确认并收起，最少点击
-    if (cat?.parentId) {
+    if (!cat) {
+      return;
+    }
+    // 二级分类或无二级子类的顶层分类即钻取终点：一步确认并收起，最少点击
+    const rootNode = !cat.parentId ? tree.find((n) => n.category.id === cat.id) : null;
+    if (cat.parentId || (rootNode && rootNode.children.length === 0)) {
       onConfirm(cat.type, categoryId);
       sheetRef.current?.dismiss();
     }
@@ -228,6 +242,16 @@ export default function BatchRecordScreen(): React.JSX.Element {
   const pendingScrollIdRef = useRef<string | null>(null);
   const noteInputRef = useRef<ComponentRef<typeof TextInput>>(null);
 
+  // 监听系统键盘收起（如 Android 硬件返回键收起备注键盘），及时恢复内置 4×4 数字键盘
+  useEffect(() => {
+    const sub = Keyboard.addListener('keyboardDidHide', () => {
+      setNoteFocused(false);
+    });
+    return () => {
+      sub.remove();
+    };
+  }, []);
+
   useEffect(() => {
     let active = true;
     void (async () => {
@@ -242,6 +266,10 @@ export default function BatchRecordScreen(): React.JSX.Element {
         return;
       }
       const selectableAccs = accs.filter((a) => !a.isArchived && a.isSelectable);
+      const expenseCandidateAccs = orderAccountsForRecording(
+        selectableAccs.filter((a) => isAccountSelectableForTxType(a, 'expense')),
+        usage
+      );
       const activeCats = cats.filter((c) => !c.isArchived);
       setAccounts(selectableAccs);
       setAccountUsage(usage);
@@ -256,7 +284,7 @@ export default function BatchRecordScreen(): React.JSX.Element {
         txType: 'expense',
         categoryId: defaultExpCatId || null,
         categories: activeCats,
-        accounts: selectableAccs,
+        accounts: expenseCandidateAccs,
         memory,
       });
       const firstRow = createInheritedRow({
@@ -335,6 +363,14 @@ export default function BatchRecordScreen(): React.JSX.Element {
     }
   };
 
+  const resolveFallbackAccountId = (txType: 'expense' | 'income'): string => {
+    const candidates = orderAccountsForRecording(
+      accounts.filter((a) => isAccountSelectableForTxType(a, txType)),
+      accountUsage
+    );
+    return candidates[0]?.id ?? '';
+  };
+
   const appendInheritedRow = () => {
     hapticLight();
     setFormError(null);
@@ -344,7 +380,7 @@ export default function BatchRecordScreen(): React.JSX.Element {
       previous: rows[rows.length - 1] ?? null,
       fallbackCategoryId:
         buildCategoryTree(categories.filter((c) => c.type === 'expense'))[0]?.category.id ?? '',
-      fallbackAccountId: accounts[0]?.id ?? '',
+      fallbackAccountId: resolveFallbackAccountId('expense'),
     });
     setRows((prev) => [...prev, created]);
     activateNewRow(created);
@@ -423,7 +459,7 @@ export default function BatchRecordScreen(): React.JSX.Element {
       newId: nextDraftId(),
       previous: settledRow,
       fallbackCategoryId: '',
-      fallbackAccountId: accounts[0]?.id ?? '',
+      fallbackAccountId: resolveFallbackAccountId(settledRow.type),
     });
     setRows((prev) =>
       insertRowAfter(
@@ -442,10 +478,20 @@ export default function BatchRecordScreen(): React.JSX.Element {
     hapticSelection();
     // 换成新类型后原账户若不可用（如投资账户记支出），按分类账户记忆改选
     const current = accounts.find((acc) => acc.id === activeRow.accountId);
+    const eligibleAccounts = orderAccountsForRecording(
+      accounts.filter((acc) => isAccountSelectableForTxType(acc, type)),
+      accountUsage
+    );
     const accountId =
       current && isAccountSelectableForTxType(current, type)
         ? current.id
-        : resolveRememberedAccountId({ txType: type, categoryId, categories, accounts, memory });
+        : resolveRememberedAccountId({
+            txType: type,
+            categoryId,
+            categories,
+            accounts: eligibleAccounts,
+            memory,
+          });
     updateRow(activeRow.localId, { type, categoryId, accountId });
     setCategorySheetOpen(false);
   };
@@ -1271,15 +1317,13 @@ export default function BatchRecordScreen(): React.JSX.Element {
         </View>
       </KeyboardAvoidingView>
 
-      {activeRow && categorySheetOpen ? (
-        <BatchCategoryPickerSheet
-          visible
-          categories={categories}
-          initialCategoryId={activeRow.categoryId}
-          onConfirm={handleConfirmCategory}
-          onClose={() => setCategorySheetOpen(false)}
-        />
-      ) : null}
+      <BatchCategoryPickerSheet
+        visible={Boolean(activeRow && categorySheetOpen)}
+        categories={categories}
+        initialCategoryId={activeRow?.categoryId ?? ''}
+        onConfirm={handleConfirmCategory}
+        onClose={() => setCategorySheetOpen(false)}
+      />
 
       <AccountPickerSheet
         visible={accountSheetOpen}

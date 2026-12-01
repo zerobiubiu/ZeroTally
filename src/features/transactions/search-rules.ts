@@ -33,9 +33,9 @@ export function buildTransactionSearchWhere(filter: TransactionSearchFilter): {
   if (keyword.length > 0) {
     const likeParam = `%${escapeSqlLikePattern(keyword)}%`;
     clauses.push(
-      `(LOWER(t.note) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(c.name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(p.name, '')) LIKE ? ESCAPE '\\' OR LOWER(a1.name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(a2.name, '')) LIKE ? ESCAPE '\\')`
+      `(LOWER(t.note) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(t.counterparty, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(c.name, '')) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(p.name, '')) LIKE ? ESCAPE '\\' OR LOWER(a1.name) LIKE ? ESCAPE '\\' OR LOWER(COALESCE(a2.name, '')) LIKE ? ESCAPE '\\')`
     );
-    params.push(likeParam, likeParam, likeParam, likeParam, likeParam);
+    params.push(likeParam, likeParam, likeParam, likeParam, likeParam, likeParam);
   }
 
   const validTypes = (filter.types ?? []).filter((t): t is TransactionType =>

@@ -22,7 +22,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import { GestureDetector, useCompetingGestures, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../src/db/database-context';
 import { MainDrawerContext, useMainDrawer } from '../../src/features/navigation/drawer-context';
@@ -52,6 +52,8 @@ import {
   getShouldShowFirstLaunchGuide,
   markFirstLaunchGuideSeen,
 } from '../../src/features/onboarding/repository';
+import { TransactionPressMenuOverlay } from '../../src/features/transactions/components/TransactionPressMenuOverlay';
+import type { TransactionPressMenuState } from '../../src/features/transactions/components/useTransactionListInteractions';
 import type { LedgerPeriodMode } from '../../src/features/transactions/types';
 import {
   hapticLight,
@@ -102,6 +104,7 @@ interface DrawerGestureBridgeValue {
   endQuickPull: () => void;
   openQuickSheet: () => void;
   isRadialOpen: boolean;
+  isAccountDragging: boolean;
   radialItemsCount: number;
   startRadialMenu: () => void;
   updateRadialSelection: (dx: number, dy: number) => void;
@@ -162,6 +165,7 @@ function SwipeTabsContent({
   const drawerBridge = useContext(DrawerGestureBridgeContext);
   const isQuickSheetOpen = drawerBridge?.isQuickSheetOpen ?? false;
   const isRadialOpen = drawerBridge?.isRadialOpen ?? false;
+  const isAccountDragging = drawerBridge?.isAccountDragging ?? false;
 
   const activeIndex = state.index;
   const pageCount = state.routes.length;
@@ -267,7 +271,7 @@ function SwipeTabsContent({
   // 明细页（activeIndex === 0）向右滑 1:1 跟手拉出左侧设置抽屉；向左滑切至资产页；
   // 账目行子级左滑阈值为 10px（更早激活并由 RNGH Orchestrator 自动取消父级翻页），互不干扰
   const pagerPanGesture = usePanGesture({
-    enabled: !isDrawerOpen && !isQuickSheetOpen && !isRadialOpen,
+    enabled: !isDrawerOpen && !isQuickSheetOpen && !isRadialOpen && !isAccountDragging,
     disableReanimated: true,
     runOnJS: true,
     activeOffsetX: [-14, 14],
@@ -389,13 +393,15 @@ function SwipeTabsContent({
     extrapolate: 'clamp',
   });
 
-  // 底栏无停顿上滑手势：在底栏任意区域向上划 8px 即 1:1 跟手拉出下半屏「快捷记账半屏窗」
+  // 底栏无停顿上滑手势：在底栏任意区域向上划 14px 即 1:1 跟手拉出下半屏「快捷记账半屏窗」；
+  // 水平超过 12px 时交由 bottomBarHorizontalGesture 独占处理，避免斜向横滑误唤起快捷面板
   const bottomBarPullUpGesture = usePanGesture({
-    enabled: !isDrawerOpen && !isQuickSheetOpen && !isRadialOpen && Boolean(drawerBridge),
+    enabled:
+      !isDrawerOpen && !isQuickSheetOpen && !isRadialOpen && !isAccountDragging && Boolean(drawerBridge),
     disableReanimated: true,
     runOnJS: true,
-    activeOffsetY: [-8, 9999],
-    failOffsetX: [-18, 18],
+    activeOffsetY: [-14, 9999],
+    failOffsetX: [-12, 12],
     onActivate: () => {
       if (!drawerBridge) {
         return;
@@ -438,6 +444,61 @@ function SwipeTabsContent({
       }
     },
   });
+
+  // 底栏专属横向手势：仅在「明细 ⇄ 资产」间跟手切页并配合选择震动，
+  // 绝不在明细页底栏右滑时误拉出左侧设置抽屉（页面主体区域仍由 pagerPanGesture 负责右滑拉抽屉）
+  const bottomBarHorizontalGesture = usePanGesture({
+    enabled: !isDrawerOpen && !isQuickSheetOpen && !isRadialOpen && !isAccountDragging,
+    disableReanimated: true,
+    runOnJS: true,
+    activeOffsetX: [-12, 12],
+    failOffsetY: [-14, 14],
+    onActivate: () => {
+      isDraggingRef.current = true;
+      isPullingDrawerRef.current = false;
+    },
+    onUpdate: (event) => {
+      const width = windowWidthRef.current;
+      const base = -activeIndexRef.current * width;
+      const minX = -maxIndexRef.current * width;
+      const raw = base + event.translationX;
+      let next: number;
+      if (raw > 0) {
+        next = raw * EDGE_RESISTANCE;
+      } else if (raw < minX) {
+        next = minX + (raw - minX) * EDGE_RESISTANCE;
+      } else {
+        next = raw;
+      }
+      translateX.setValue(next);
+    },
+    onDeactivate: (event) => {
+      isDraggingRef.current = false;
+      const width = windowWidthRef.current;
+      const current = activeIndexRef.current;
+      const maxIdx = maxIndexRef.current;
+      const projectedDelta = event.translationX + event.velocityX * 0.16;
+
+      let target = current;
+      if (projectedDelta < -width * 0.2 && current < maxIdx) {
+        target = current + 1;
+      } else if (projectedDelta > width * 0.2 && current > 0) {
+        target = current - 1;
+      }
+      navigateToIndex(target, event.velocityX);
+    },
+    onFinalize: () => {
+      if (isDraggingRef.current) {
+        isDraggingRef.current = false;
+        springToIndex(activeIndexRef.current);
+      }
+    },
+  });
+
+  const bottomBarGesture = useCompetingGestures(
+    bottomBarPullUpGesture,
+    bottomBarHorizontalGesture
+  );
 
   // 长按居中「+ 记一笔」300ms 绽放扇形快捷选项，手指顺势滑向对应项松手即刻记账（无撤回）
   // 注意：minDistance 必须设为超大值（禁止设为 0），防止 RNGH 在长按未满时被微抖提前激活从而拦截单击进入记一笔
@@ -623,7 +684,6 @@ function SwipeTabsContent({
                 pointerEvents={activeIndex === 0 ? 'auto' : 'none'}
                 style={[
                   styles.rightActionLayer,
-                  styles.ledgerRightRow,
                   {
                     opacity: ledgerOpacity,
                     transform: [{ translateX: ledgerTranslateX }],
@@ -708,8 +768,8 @@ function SwipeTabsContent({
             })}
           </Animated.View>
 
-          {/* 半高底栏 + 居中凸起「+ 记一笔」主按钮（整条底栏支持无停顿向上滑动呼出快捷记账半屏窗） */}
-          <GestureDetector gesture={bottomBarPullUpGesture}>
+          {/* 半高底栏 + 居中凸起「+ 记一笔」主按钮（上滑呼出快捷记账半屏窗，左右滑仅切换明细/资产） */}
+          <GestureDetector gesture={bottomBarGesture}>
             <View pointerEvents="box-none" style={[styles.outerContainer, { height: containerHeight }]}>
               <View
                 style={[
@@ -819,6 +879,8 @@ export default function TabsLayout(): React.JSX.Element {
   const [isQuickSheetOpen, setIsQuickSheetOpen] = useState(false);
   const [isPullingQuickSheet, setIsPullingQuickSheet] = useState(false);
   const [ledgerPeriodMode, setLedgerPeriodMode] = useState<LedgerPeriodMode>('month');
+  const [tabPressMenu, setTabPressMenu] = useState<TransactionPressMenuState | null>(null);
+  const [isAccountDragging, setAccountDragging] = useState(false);
   const [drawerProgress] = useState(() => new Animated.Value(0));
   const [quickProgress] = useState(() => new Animated.Value(0));
 
@@ -832,6 +894,7 @@ export default function TabsLayout(): React.JSX.Element {
   const onboardingCheckedRef = useRef(false);
   const radialItemsRef = useRef<QuickRecordButtonItem[]>([]);
   const radialActiveIndexRef = useRef<number | null>(null);
+  const radialSubmittingRef = useRef(false);
   const radialToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // 首次启动时检查是否已看过极轻量手势引导，仅展示一次
@@ -855,14 +918,22 @@ export default function TabsLayout(): React.JSX.Element {
 
   const dismissFirstLaunchGuide = useCallback(() => {
     setShowFirstLaunchGuide(false);
-    void markFirstLaunchGuideSeen(db).catch(() => {});
-  }, [db]);
+    void markFirstLaunchGuideSeen(db)
+      .then(() => {
+        notifyChange();
+      })
+      .catch(() => {});
+  }, [db, notifyChange]);
 
   const openFullGesturesGuide = useCallback(() => {
     setShowFirstLaunchGuide(false);
-    void markFirstLaunchGuideSeen(db).catch(() => {});
+    void markFirstLaunchGuideSeen(db)
+      .then(() => {
+        notifyChange();
+      })
+      .catch(() => {});
     router.push('/gestures-guide');
-  }, [db, router]);
+  }, [db, notifyChange, router]);
 
   useEffect(() => {
     let active = true;
@@ -924,13 +995,14 @@ export default function TabsLayout(): React.JSX.Element {
       setRadialActiveIndex(null);
       setIsRadialOpen(false);
 
-      if (!commit || pickedIdx === null) {
+      if (!commit || pickedIdx === null || radialSubmittingRef.current) {
         return;
       }
       const picked = radialItemsRef.current[pickedIdx];
       if (!picked) {
         return;
       }
+      radialSubmittingRef.current = true;
       void (async () => {
         try {
           await executeQuickRecord(db, picked);
@@ -942,6 +1014,8 @@ export default function TabsLayout(): React.JSX.Element {
           );
         } catch {
           hapticWarning();
+        } finally {
+          radialSubmittingRef.current = false;
         }
       })();
     },
@@ -996,6 +1070,8 @@ export default function TabsLayout(): React.JSX.Element {
       closeDrawer,
       ledgerPeriodMode,
       setLedgerPeriodMode,
+      setTabPressMenu,
+      setAccountDragging,
     }),
     [closeDrawer, isDrawerOpen, ledgerPeriodMode, openDrawer]
   );
@@ -1011,6 +1087,7 @@ export default function TabsLayout(): React.JSX.Element {
       endQuickPull,
       openQuickSheet,
       isRadialOpen,
+      isAccountDragging,
       radialItemsCount: radialItems.length,
       startRadialMenu,
       updateRadialSelection,
@@ -1021,6 +1098,7 @@ export default function TabsLayout(): React.JSX.Element {
       endDrawerPull,
       endQuickPull,
       finishRadialMenu,
+      isAccountDragging,
       isQuickSheetOpen,
       isRadialOpen,
       openQuickSheet,
@@ -1044,6 +1122,8 @@ export default function TabsLayout(): React.JSX.Element {
             <SwipeTabs.Screen name="index" options={{ title: '明细' }} />
             <SwipeTabs.Screen name="assets" options={{ title: '资产' }} />
           </SwipeTabs>
+
+          <TransactionPressMenuOverlay menu={tabPressMenu} />
 
           <QuickRecordSheet
             open={isQuickSheetOpen}
@@ -1143,7 +1223,7 @@ const styles = StyleSheet.create({
   },
   rightActionsSlot: {
     height: 40,
-    minWidth: 196,
+    minWidth: 152,
     justifyContent: 'center',
     alignItems: 'flex-end',
     position: 'relative',
@@ -1151,11 +1231,6 @@ const styles = StyleSheet.create({
   rightActionLayer: {
     position: 'absolute',
     right: 0,
-  },
-  ledgerRightRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
   },
   addAccountBtn: {
     height: 40,

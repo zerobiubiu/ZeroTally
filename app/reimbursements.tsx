@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import { isTransferOnlyTemplate } from '../src/features/accounts/rules';
 import { listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
 import {
@@ -39,6 +40,7 @@ import {
   truncateExcessDecimalsInput,
 } from '../src/shared/money/money';
 import { AppIcon } from '../src/shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../src/shared/ui/brand-icons';
 import { BottomSheet, type BottomSheetHandle } from '../src/shared/ui/BottomSheet';
 import { Button } from '../src/shared/ui/Button';
 import { EmptyState } from '../src/shared/ui/EmptyState';
@@ -88,6 +90,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
   const [settleDatePickerOpen, setSettleDatePickerOpen] = useState(false);
   const [settleError, setSettleError] = useState<string | null>(null);
   const [settling, setSettling] = useState(false);
+  const [mutatingIds, setMutatingIds] = useState<ReadonlySet<string>>(() => new Set());
   const settleSheetRef = useRef<BottomSheetHandle>(null);
 
   const loadData = useCallback(async () => {
@@ -96,7 +99,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
       listAccounts(db, { includeArchived: false }),
     ]);
     setOverview(nextOverview);
-    setAccounts(nextAccounts.filter((a) => a.isSelectable));
+    setAccounts(nextAccounts.filter((a) => a.isSelectable && !isTransferOnlyTemplate(a.templateType)));
   }, [db]);
 
   useEffect(() => {
@@ -107,7 +110,9 @@ export default function ReimbursementsScreen(): React.JSX.Element {
     ]).then(([nextOverview, nextAccounts]) => {
       if (!active) return;
       setOverview(nextOverview);
-      setAccounts(nextAccounts.filter((a) => a.isSelectable));
+      setAccounts(
+        nextAccounts.filter((a) => a.isSelectable && !isTransferOnlyTemplate(a.templateType))
+      );
     });
     return () => {
       active = false;
@@ -133,6 +138,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
       defaultSettlementMode: mode,
     });
     setOverview({ ...overview, config: updated });
+    notifyChange();
   };
 
   const handleOpenPicker = async () => {
@@ -143,22 +149,45 @@ export default function ReimbursementsScreen(): React.JSX.Element {
   };
 
   const handleMarkExpense = async (tx: TransactionListItem) => {
+    if (mutatingIds.has(tx.id)) {
+      return;
+    }
+    setMutatingIds((prev) => new Set(prev).add(tx.id));
     try {
       await markExpenseForReimbursement(db, { transactionId: tx.id });
       hapticSuccess();
       setRecentExpenses((prev) => prev.filter((item) => item.id !== tx.id));
       await loadData();
+      notifyChange();
       setNotice(`已加入待报销：${tx.note.trim() || tx.categoryName || '支出'}`);
     } catch (err) {
       setNotice(err instanceof Error ? err.message : '标记待报销失败');
+    } finally {
+      setMutatingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(tx.id);
+        return next;
+      });
     }
   };
 
   const handleUnmark = async (transactionId: string) => {
-    hapticLight();
-    await unmarkExpenseReimbursement(db, transactionId);
-    await loadData();
-    notifyChange();
+    if (mutatingIds.has(transactionId)) {
+      return;
+    }
+    setMutatingIds((prev) => new Set(prev).add(transactionId));
+    try {
+      hapticLight();
+      await unmarkExpenseReimbursement(db, transactionId);
+      await loadData();
+      notifyChange();
+    } finally {
+      setMutatingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(transactionId);
+        return next;
+      });
+    }
   };
 
   const openSettleSheet = (view: ReimbursementItemView) => {
@@ -404,7 +433,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
                           ]}
                         >
                           <AppIcon
-                            name={tx.categoryIcon ?? 'receipt-outline'}
+                            name={toCategoryLineIcon(tx.categoryIcon ?? 'receipt-outline')}
                             size={17}
                             color={theme.colors.expenseTextOnSubtle}
                           />
@@ -587,6 +616,8 @@ export default function ReimbursementsScreen(): React.JSX.Element {
         visible={settleTarget !== null}
         onClose={() => setSettleTarget(null)}
         title="确认报销入账"
+        scrollable
+        avoidKeyboard
       >
         {settleTarget ? (
           <View style={{ gap: 14, paddingBottom: 8 }}>

@@ -393,6 +393,7 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
   }
 
   if (currentVersion < 5) {
+    logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 5 });
     await db.withTransaction(async (tx) => {
       await tx.exec(MIGRATION_V5_SQL);
       await tx.run(
@@ -403,6 +404,7 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
   }
 
   if (currentVersion < 6) {
+    logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 6 });
     // SQLite 要求在事务外临时关闭外键检查以安全执行 transactions 表重建
     await db.exec('PRAGMA foreign_keys = OFF;');
     try {
@@ -419,6 +421,7 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
   }
 
   if (currentVersion < 7) {
+    logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 7 });
     // SQLite 要求在事务外临时关闭外键检查以安全执行 accounts 表重建（CHECK 扩容）
     await db.exec('PRAGMA foreign_keys = OFF;');
     try {
@@ -432,9 +435,14 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
     } finally {
       await db.exec('PRAGMA foreign_keys = ON;');
     }
+    const fkIssues = await db.getAll<Record<string, unknown>>('PRAGMA foreign_key_check;');
+    if (fkIssues.length > 0) {
+      throw new Error(`Schema v7 迁移后外键校验失败（${fkIssues.length} 处异常）`);
+    }
   }
 
   if (currentVersion < 8) {
+    logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 8 });
     await db.withTransaction(async (tx) => {
       await tx.exec(MIGRATION_V8_SQL);
       await tx.run(

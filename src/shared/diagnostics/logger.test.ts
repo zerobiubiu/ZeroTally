@@ -7,6 +7,7 @@ import {
   clearDiagnosticLogs,
   formatDiagnosticsPlainText,
   getDiagnosticEntries,
+  getDiagnosticRuntimeOptions,
   getDiagnosticStats,
   logDebug,
   logError,
@@ -325,5 +326,21 @@ describe('shared/diagnostics 本地诊断日志引擎', () => {
 
     await clearDiagnosticLogs();
     expect(getDiagnosticEntries().map((e) => e.event)).toEqual(['logs_cleared']);
+  });
+
+  it('回归：setDiagnosticRuntimeOptions 缺省 unlocked 不覆盖原值，且关闭采集后收紧条数仍立即裁剪', () => {
+    setDiagnosticRuntimeOptions({ unlocked: true, enabled: true, maxEntries: 50 });
+    expect(getDiagnosticRuntimeOptions().unlocked).toBe(true);
+
+    for (let i = 0; i < 6; i += 1) {
+      logInfo('app', `evt_${i}`, `事件 ${i}`);
+    }
+    expect(getDiagnosticEntries()).toHaveLength(6);
+
+    // 不传 unlocked 且关闭采集同时收紧 maxEntries=3
+    setDiagnosticRuntimeOptions({ enabled: false, maxEntries: 3 });
+    expect(getDiagnosticRuntimeOptions().unlocked).toBe(true);
+    expect(getDiagnosticRuntimeOptions().enabled).toBe(false);
+    expect(getDiagnosticEntries()).toHaveLength(3);
   });
 });

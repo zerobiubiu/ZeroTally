@@ -134,7 +134,8 @@ export function computePressMenuLayout(
   row: PressMenuRowRect,
   screenWidth: number,
   screenHeight: number,
-  count: number
+  count: number,
+  safeInsets?: { top?: number; bottom?: number }
 ): PressMenuLayout {
   const width =
     PRESS_MENU_PADDING_X * 2 + count * PRESS_MENU_CAPSULE_WIDTH + Math.max(0, count - 1) * PRESS_MENU_GAP;
@@ -142,13 +143,18 @@ export function computePressMenuLayout(
   const centerX = (row.left + row.right) / 2;
   const maxLeft = Math.max(PRESS_MENU_EDGE_MARGIN, screenWidth - PRESS_MENU_EDGE_MARGIN - width);
   const left = Math.max(PRESS_MENU_EDGE_MARGIN, Math.min(centerX - width / 2, maxLeft));
+  const minTop = Math.max(PRESS_MENU_EDGE_MARGIN, (safeInsets?.top ?? 0) + PRESS_MENU_EDGE_MARGIN);
+  const maxTop = Math.max(
+    minTop,
+    screenHeight - Math.max(PRESS_MENU_EDGE_MARGIN, (safeInsets?.bottom ?? 0) + PRESS_MENU_EDGE_MARGIN) - height
+  );
   const aboveTop = row.top - PRESS_MENU_ROW_GAP - height;
-  const placement: 'above' | 'below' = aboveTop >= PRESS_MENU_EDGE_MARGIN ? 'above' : 'below';
+  const placement: 'above' | 'below' = aboveTop >= minTop ? 'above' : 'below';
   const belowTop = row.bottom + PRESS_MENU_ROW_GAP;
   const top =
     placement === 'above'
-      ? aboveTop
-      : Math.min(belowTop, Math.max(PRESS_MENU_EDGE_MARGIN, screenHeight - PRESS_MENU_EDGE_MARGIN - height));
+      ? Math.min(aboveTop, maxTop)
+      : Math.max(minTop, Math.min(belowTop, maxTop));
   return {
     placement,
     left,

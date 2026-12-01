@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import {
   computeRadialSlotPositions,
@@ -139,7 +140,7 @@ export function QuickRadialOverlay({
                 ]}
               >
                 <AppIcon
-                  name={activeItem.categoryIcon}
+                  name={toCategoryLineIcon(activeItem.categoryIcon)}
                   size={15}
                   color={activeItem.categoryColor}
                 />
@@ -256,7 +257,7 @@ export function QuickRadialOverlay({
                 ]}
               >
                 <AppIcon
-                  name={item.categoryIcon}
+                  name={toCategoryLineIcon(item.categoryIcon)}
                   size={24}
                   color={isSelected ? theme.colors.onAction : item.categoryColor}
                 />

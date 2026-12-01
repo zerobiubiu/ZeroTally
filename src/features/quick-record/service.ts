@@ -5,6 +5,7 @@ import { createId } from '../../shared/id/id';
 import { MAX_AMOUNT_CENTS } from '../../shared/money/money';
 import { findAccountById } from '../accounts/repository';
 import { findCategoryById } from '../categories/repository';
+import { checkAccountTransactionRestriction } from '../transactions/rules';
 import { createTransaction } from '../transactions/service';
 import type { Transaction } from '../transactions/types';
 import {
@@ -68,6 +69,15 @@ async function verifyTemplateReferences(
   if (!account || account.isArchived || !account.isSelectable) {
     throw new Error('所选账户不可用');
   }
+  const restriction = checkAccountTransactionRestriction({
+    templateType: account.templateType,
+    accountName: account.name,
+    txType: input.type,
+    role: 'account',
+  });
+  if (restriction) {
+    throw new Error(restriction);
+  }
 }
 
 const MAX_RECOMMENDATIONS = 8;
@@ -125,7 +135,17 @@ export async function createQuickTemplate(
     module: 'quick-record',
     event: 'template_created',
     message: '新增快捷记账模板',
-    context: () => (created ? { after: quickTemplateLogSnapshot(created) } : {}),
+    context: () => ({
+      input: {
+        name: rawInput.name,
+        type: rawInput.type,
+        amountCents: rawInput.amountCents,
+        categoryId: rawInput.categoryId,
+        accountId: rawInput.accountId,
+        note: rawInput.note ?? '',
+      },
+      ...(created ? { after: quickTemplateLogSnapshot(created) } : {}),
+    }),
     run: async (step) => {
       const input = normalizeQuickTemplateInput(rawInput);
       await verifyTemplateReferences(db, input);
@@ -165,6 +185,15 @@ export async function updateQuickTemplate(
     event: 'template_updated',
     message: '更新快捷记账模板',
     context: () => ({
+      input: {
+        id,
+        name: rawInput.name,
+        type: rawInput.type,
+        amountCents: rawInput.amountCents,
+        categoryId: rawInput.categoryId,
+        accountId: rawInput.accountId,
+        note: rawInput.note ?? '',
+      },
       ...(before ? { before: quickTemplateLogSnapshot(before) } : {}),
       ...(after ? { after: quickTemplateLogSnapshot(after) } : {}),
     }),

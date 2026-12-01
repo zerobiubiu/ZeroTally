@@ -61,7 +61,8 @@ export async function getReimbursementRecordByTxId(
 
 export async function upsertPendingReimbursementRecord(
   db: SqlExecutor,
-  params: { transactionId: string; expectedCents: number; note?: string }
+  params: { transactionId: string; expectedCents: number; note?: string },
+  options?: { mergeInto?: TraceStep }
 ): Promise<ReimbursementRecord> {
   const expectedCents = validateReimbursementExpectedCents(params.expectedCents);
   const records = await listRawReimbursementRecords(db);
@@ -82,7 +83,10 @@ export async function upsertPendingReimbursementRecord(
     };
     const next = [...records];
     next[existingIdx] = updated;
-    await saveRawReimbursementRecords(db, next, { event: 'reimbursement_updated' });
+    await saveRawReimbursementRecords(db, next, {
+      event: 'reimbursement_updated',
+      mergeInto: options?.mergeInto,
+    });
     return updated;
   }
 
@@ -99,7 +103,10 @@ export async function upsertPendingReimbursementRecord(
     createdAt: now,
     updatedAt: now,
   };
-  await saveRawReimbursementRecords(db, [created, ...records], { event: 'reimbursement_marked' });
+  await saveRawReimbursementRecords(db, [created, ...records], {
+    event: 'reimbursement_marked',
+    mergeInto: options?.mergeInto,
+  });
   return created;
 }
 

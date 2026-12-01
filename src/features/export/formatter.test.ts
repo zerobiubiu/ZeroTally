@@ -406,5 +406,26 @@ describe('export 完整 JSON 备份格式化与导入校验', () => {
     expect(lent?.templateType).toBe('lent');
     expect(lent?.counterparty).toBe('李四');
     expect(lent?.interestRateBp).toBe(360);
+
+    // 回归：备份仅含不可记支出模板（如 investment/lent）时拒绝导入；旧备份含已废弃 iconStylePreference 时宽容忽略
+    const nonSpendable = JSON.parse(serializeLedgerToJson(base)) as Record<string, unknown>;
+    nonSpendable.accounts = (nonSpendable.accounts as Record<string, unknown>[]).map((acc) => ({
+      ...acc,
+      templateType: 'investment',
+      category: 'investment',
+      kind: 'asset',
+      statementDay: null,
+      repaymentDay: null,
+      creditLimitCents: null,
+    }));
+    nonSpendable.transactions = [];
+    expect(() => validateLedgerImportJson(JSON.stringify(nonSpendable))).toThrow(
+      '可记支出的账户'
+    );
+
+    const legacyIconPref = JSON.parse(serializeLedgerToJson(base)) as Record<string, unknown>;
+    (legacyIconPref.settings as Record<string, unknown>).iconStylePreference = 'color';
+    const validatedLegacyPref = validateLedgerImportJson(JSON.stringify(legacyIconPref));
+    expect(validatedLegacyPref.payload.settings.themePreference).toBe('system');
   });
 });

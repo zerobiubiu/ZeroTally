@@ -113,7 +113,18 @@ export async function createAccount(
     module: 'accounts',
     event: 'account_created',
     message: '创建账户',
-    context: () => (created ? { after: accountLogSnapshot(created) } : {}),
+    context: () => ({
+      input: {
+        name: rawInput.name,
+        category: rawInput.category,
+        templateType: rawInput.templateType ?? templateForCategory(rawInput.category),
+        initialBalanceCents: rawInput.initialBalanceCents,
+        icon: rawInput.icon,
+        color: rawInput.color,
+        hasCardInfo: Boolean(rawInput.cardNumber),
+      },
+      ...(created ? { after: accountLogSnapshot(created) } : {}),
+    }),
     run: async (step) => {
       const input = normalizeCreateAccountInput(rawInput);
       const templateType = input.templateType ?? templateForCategory(input.category);
@@ -337,7 +348,7 @@ export async function restoreAccount(db: SqlExecutor, id: string): Promise<Accou
     module: 'accounts',
     event: 'account_restored',
     message: '恢复已归档账户',
-    level: 'warn',
+    level: 'info',
     context: () => ({
       ...(before ? { before: accountLogSnapshot(before) } : {}),
       ...(after ? { after: accountLogSnapshot(after) } : {}),

@@ -110,6 +110,7 @@ export function SalaryPostSheet({
         }
         backdropLabel="关闭发薪确认"
         expandable={false}
+        scrollable
         avoidKeyboard
         includeBottomInset={false}
         footer={

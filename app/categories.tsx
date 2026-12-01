@@ -52,7 +52,7 @@ import {
   saveExportArtifactToDirectory,
   shareExportArtifact,
 } from '../src/features/export/native-io';
-import { logDebug } from '../src/shared/diagnostics/logger';
+import { logDebug, logWarn } from '../src/shared/diagnostics/logger';
 import {
   hapticLight,
   hapticSelection,
@@ -628,9 +628,14 @@ export default function CategoriesScreen(): React.JSX.Element {
       });
     } catch (err) {
       hapticWarning();
+      const message = err instanceof Error ? err.message : '无法解析分类配置';
+      logWarn('categories', 'categories_import_validate_failed', '分类 JSON 导入校验失败', {
+        mode,
+        error: message,
+      });
       setNoticeDialog({
         title: '分类 JSON 校验未通过',
-        message: err instanceof Error ? err.message : '无法解析分类配置',
+        message,
         tone: 'destructive',
         icon: 'alert-circle-outline',
       });

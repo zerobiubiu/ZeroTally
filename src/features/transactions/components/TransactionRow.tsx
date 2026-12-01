@@ -12,6 +12,8 @@ import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/mone
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
+import { maskSensitiveAmount } from '../../security/rules';
+import { useSecurity } from '../../security/security-context';
 import { buildRowActions, rowActionColors, type RowAction } from '../row-actions-rules';
 import type { TransactionListItem } from '../types';
 import type { TransactionPressMenuControls } from './useTransactionListInteractions';
@@ -58,6 +60,7 @@ export function TransactionRow({
   pressMenuControls,
 }: TransactionRowProps): React.JSX.Element {
   const { theme } = useTheme();
+  const { amountsHidden } = useSecurity();
 
   const isTransfer = item.type === 'transfer';
   const isRefund = item.type === 'refund';
@@ -240,6 +243,9 @@ export function TransactionRow({
     } else {
       subtitleParts.push('账户转账');
     }
+    if (item.counterparty) {
+      subtitleParts.push(`对方 ${item.counterparty}`);
+    }
   } else if (isRepayment) {
     if (item.toAccountName) {
       if (perspectiveAccountId && item.toAccountId === perspectiveAccountId) {
@@ -308,10 +314,15 @@ export function TransactionRow({
     onPress(item);
   };
 
+  const displayAmountText = maskSensitiveAmount(amountText, amountsHidden);
+  const displayRefundText = isExactFullRefund
+    ? '已全额退款'
+    : `已退 ${maskSensitiveAmount(formatCentsToYuan(item.refundedCents), amountsHidden)}`;
+
   const rowBody = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${title}，${amountText}${hasRefund ? `，已退 ${formatCentsToYuan(item.refundedCents)}` : ''}${item.note ? `，备注 ${item.note}` : ''}`}
+      accessibilityLabel={`${title}，${displayAmountText}${hasRefund ? `，${displayRefundText}` : ''}${item.note ? `，备注 ${item.note}` : ''}`}
       onPress={handleRowPress}
       style={({ pressed }) => [
         styles.row,
@@ -372,7 +383,7 @@ export function TransactionRow({
             },
           ]}
         >
-          {amountText}
+          {displayAmountText}
         </Text>
         {hasRefund ? (
           <Text
@@ -385,7 +396,7 @@ export function TransactionRow({
               },
             ]}
           >
-            {isExactFullRefund ? '已全额退款' : `已退 ${formatCentsToYuan(item.refundedCents)}`}
+            {displayRefundText}
           </Text>
         ) : null}
       </View>

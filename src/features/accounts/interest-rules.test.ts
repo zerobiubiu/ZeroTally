@@ -163,4 +163,29 @@ describe('投资理财固定存款（整期计息：本金×年利率×存期/12
     expect(formatAnnualRatePercent(0)).toBe('0.00%');
     expect(formatAnnualRatePercent(10000)).toBe('100.00%');
   });
+
+  it('回归：固定存款负余额不计息，且超大本金采用 BigInt 四舍五入无精度溢出', () => {
+    expect(
+      computeDepositInterestCents({ principalCents: -500_000, interestRateBp: 300, depositTermMonths: 12 })
+    ).toBe(0);
+    // 999_999_999.99 元（MAX_AMOUNT_CENTS）× 100.00% × 600 月 / 12 = 99_999_999_999 × 50 = 4_999_999_999_950 分
+    expect(
+      computeDepositInterestCents({
+        principalCents: 99_999_999_999,
+        interestRateBp: 10000,
+        depositTermMonths: 600,
+      })
+    ).toBe(4_999_999_999_950);
+    // 欠款/借出大本金按日单利 BigInt 精度精确到分
+    expect(
+      computeDailySimpleInterestCents({
+        balanceCents: 99_999_999_999,
+        kind: 'lent',
+        flows: [],
+        interestRateBp: 365,
+        interestStartDate: '2026-01-01',
+        asOfIso: '2026-12-31',
+      })
+    ).toBe(3_650_000_000);
+  });
 });

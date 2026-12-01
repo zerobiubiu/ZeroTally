@@ -46,7 +46,6 @@ import {
 } from '../src/features/accounts/service';
 import {
   ACCOUNT_CATEGORY_METAS,
-  ACCOUNT_COLOR_OPTIONS,
   ACCOUNT_TEMPLATE_METAS,
   type Account,
   type AccountCategory,
@@ -65,7 +64,7 @@ import {
   parseYuanToCents,
   truncateExcessDecimalsInput,
 } from '../src/shared/money/money';
-import { isBrandIconName, isBrandLineIconName } from '../src/shared/ui/brand-icons';
+import { isFullColorBrandIconName } from '../src/shared/ui/brand-icons';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { Button } from '../src/shared/ui/Button';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
@@ -107,10 +106,10 @@ export default function AccountFormScreen(): React.JSX.Element {
   /** 初始留空以浅灰占位提示 0.00，直接键入即可免手删 */
   const [initialInput, setInitialInput] = useState('');
   const [amountFocused, setAmountFocused] = useState(false);
-  const [icon, setIcon] = useState<string>('card-outline');
+  const [icon, setIcon] = useState<string>(() => getAccountCategoryMeta('bank').defaultIcon);
   /** 新建态本次会话主动通过选择器切换过的图标；null 表示未切换，默认名跟随账户类型 */
   const [iconOverride, setIconOverride] = useState<string | null>(null);
-  const [color, setColor] = useState<string>(ACCOUNT_COLOR_OPTIONS[0] ?? '#0F766E');
+  const [color, setColor] = useState<string>(() => getAccountCategoryMeta('bank').defaultColor);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
   const [includeInTotalAssets, setIncludeInTotalAssets] = useState(true);
   const [includeInNetWorth, setIncludeInNetWorth] = useState(true);
@@ -160,16 +159,26 @@ export default function AccountFormScreen(): React.JSX.Element {
   const isInvestmentTemplate = templateType === 'investment';
   const hasDueDay = isCreditTemplate || isDebtOrLent;
   const hasInterestRate = isDebtOrLent || isInvestmentTemplate;
+  const hasFixedDepositReady =
+    isInvestmentTemplate &&
+    depositTermInput.trim().length > 0 &&
+    depositStartDate.trim().length > 0;
+  const showDueReminder =
+    (hasDueDay && repaymentDay.trim().length > 0) || hasFixedDepositReady;
   const dueDayLabel = templateType === 'lent' ? '每月收款日' : '每月还款日';
-  const isFullColorBrandIcon = isBrandIconName(icon) && !isBrandLineIconName(icon);
-  /** 新建态默认账户名：手动切换过图标取其显示名（含品牌图标中文名），否则取当前类型 label；编辑态不参与 */
+  const isFullColorBrandIcon = isFullColorBrandIconName(icon);
+  /** 新建态默认账户名：手动切换过图标取其显示名（含品牌图标中文名），否则取当前类型简称（信用卡避免斜杠）；编辑态不参与 */
   const defaultAccountName = useMemo(() => {
     if (isEditing) {
       return '';
     }
-    return iconOverride !== null
-      ? getIconDisplayLabel(iconOverride)
-      : getAccountCategoryMeta(category).label;
+    if (iconOverride !== null) {
+      return getIconDisplayLabel(iconOverride);
+    }
+    if (category === 'credit') {
+      return '信用卡';
+    }
+    return getAccountCategoryMeta(category).label;
   }, [isEditing, iconOverride, category]);
   const visibleCategoryMetas = ACCOUNT_CATEGORY_METAS.filter((meta) =>
     templateMeta.categories.includes(meta.value)
@@ -259,10 +268,12 @@ export default function AccountFormScreen(): React.JSX.Element {
     }
     hapticLight();
     setCategory(nextCat);
-    setIconOverride(null);
     const meta = ACCOUNT_CATEGORY_METAS.find((m) => m.value === nextCat);
     if (meta) {
-      setIcon(meta.defaultIcon);
+      // 用户未手动挑过图标时跟随子类型默认图标；已手动选过图标则保留图标与对应默认名占位
+      if (iconOverride === null) {
+        setIcon(meta.defaultIcon);
+      }
       setColor(meta.defaultColor);
     }
     scrollCategoryIntoView(nextCat, true);
@@ -277,10 +288,11 @@ export default function AccountFormScreen(): React.JSX.Element {
     setTemplateType(nextTemplate);
     const nextCategory = getAccountTemplateMeta(nextTemplate).categories[0]!;
     setCategory(nextCategory);
-    setIconOverride(null);
     const meta = ACCOUNT_CATEGORY_METAS.find((m) => m.value === nextCategory);
     if (meta) {
-      setIcon(meta.defaultIcon);
+      if (iconOverride === null) {
+        setIcon(meta.defaultIcon);
+      }
       setColor(meta.defaultColor);
     }
     scrollCategoryIntoView(nextCategory, false);
@@ -332,8 +344,8 @@ export default function AccountFormScreen(): React.JSX.Element {
       let depositTermMonths: number | null = null;
       if (isInvestmentTemplate && depositTermInput.trim()) {
         const value = Number(depositTermInput.trim());
-        if (!Number.isInteger(value) || value < 1) {
-          throw new Error('存期须为正整数月');
+        if (!Number.isInteger(value) || value < 1 || value > 600) {
+          throw new Error('存期须为 1-600 的整数月');
         }
         depositTermMonths = value;
       }
@@ -346,7 +358,7 @@ export default function AccountFormScreen(): React.JSX.Element {
         interestStartDate: isDebtOrLent ? interestStartDate || null : null,
         depositTermMonths,
         depositStartDate: isInvestmentTemplate ? depositStartDate || null : null,
-        reminderDaysBefore: hasDueDay ? reminderDaysBefore : null,
+        reminderDaysBefore: showDueReminder ? reminderDaysBefore : null,
       };
     } catch (err) {
       hapticWarning();
@@ -356,6 +368,7 @@ export default function AccountFormScreen(): React.JSX.Element {
   }, [
     isCreditTemplate,
     hasDueDay,
+    showDueReminder,
     isDebtOrLent,
     isInvestmentTemplate,
     hasInterestRate,
@@ -1178,7 +1191,13 @@ export default function AccountFormScreen(): React.JSX.Element {
                     <TextInput
                       accessibilityLabel="每月还款日"
                       value={repaymentDay}
-                      onChangeText={(text) => setRepaymentDay(text.replace(/[^0-9]/g, '').slice(0, 2))}
+                      onChangeText={(text) => {
+                        const cleaned = text.replace(/[^0-9]/g, '').slice(0, 2);
+                        setRepaymentDay(cleaned);
+                        if (!cleaned) {
+                          setReminderDaysBefore(0);
+                        }
+                      }}
                       keyboardType="number-pad"
                       placeholder="1-31"
                       placeholderTextColor={theme.colors.placeholder}
@@ -1231,31 +1250,51 @@ export default function AccountFormScreen(): React.JSX.Element {
                   <View style={[styles.verticalDivider, { backgroundColor: theme.colors.divider }]} />
                   <View style={styles.twoColRight}>
                     <Text style={[styles.gridLabel, { color: theme.colors.textMuted }]}>起息日</Text>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel="选择起息日"
-                      onPress={() => {
-                        Keyboard.dismiss();
-                        hapticLight();
-                        setDatePickerTarget('interestStart');
-                        setDatePickerOpen(true);
-                      }}
-                      style={({ pressed }) => [
-                        styles.gridDateTrigger,
-                        pressed && { opacity: theme.opacity.pressed },
-                      ]}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[
-                          styles.tabular,
-                          styles.gridDateText,
-                          { color: interestStartDate ? theme.colors.text : theme.colors.placeholder },
+                    <View style={styles.gridDateRow}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel="选择起息日"
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          hapticLight();
+                          setDatePickerTarget('interestStart');
+                          setDatePickerOpen(true);
+                        }}
+                        style={({ pressed }) => [
+                          styles.gridDateTrigger,
+                          pressed && { opacity: theme.opacity.pressed },
                         ]}
                       >
-                        {interestStartDate || '选择日期'}
-                      </Text>
-                    </Pressable>
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.tabular,
+                            styles.gridDateText,
+                            { color: interestStartDate ? theme.colors.text : theme.colors.placeholder },
+                          ]}
+                        >
+                          {interestStartDate || '选择日期'}
+                        </Text>
+                      </Pressable>
+                      {interestStartDate ? (
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel="清除起息日"
+                          hitSlop={8}
+                          onPress={() => {
+                            hapticLight();
+                            setInterestStartDate('');
+                          }}
+                          style={styles.gridDateAction}
+                        >
+                          <AppIcon
+                            name="close-circle"
+                            size={16}
+                            color={theme.colors.placeholder}
+                          />
+                        </Pressable>
+                      ) : null}
+                    </View>
                   </View>
                 </View>
                 <View style={[styles.insetDivider, { backgroundColor: theme.colors.divider }]} />
@@ -1266,7 +1305,13 @@ export default function AccountFormScreen(): React.JSX.Element {
                   <TextInput
                     accessibilityLabel={dueDayLabel}
                     value={repaymentDay}
-                    onChangeText={(text) => setRepaymentDay(text.replace(/[^0-9]/g, '').slice(0, 2))}
+                    onChangeText={(text) => {
+                      const cleaned = text.replace(/[^0-9]/g, '').slice(0, 2);
+                      setRepaymentDay(cleaned);
+                      if (!cleaned) {
+                        setReminderDaysBefore(0);
+                      }
+                    }}
                     keyboardType="number-pad"
                     placeholder="选填，1-31"
                     placeholderTextColor={theme.colors.placeholder}
@@ -1344,6 +1389,21 @@ export default function AccountFormScreen(): React.JSX.Element {
                       {depositStartDate || '选择日期'}
                     </Text>
                   </Pressable>
+                  {depositStartDate ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="清除起存日"
+                      hitSlop={8}
+                      onPress={() => {
+                        hapticLight();
+                        setDepositStartDate('');
+                        setReminderDaysBefore(0);
+                      }}
+                      style={styles.gridDateAction}
+                    >
+                      <AppIcon name="close-circle" size={16} color={theme.colors.placeholder} />
+                    </Pressable>
+                  ) : null}
                 </View>
                 <Text style={[styles.fieldHint, { color: theme.colors.textMuted }]}>
                   三项齐备即按固定存款整期计息（本金×年利率×存期/12），到期手动入账，不自动计提。
@@ -1352,13 +1412,13 @@ export default function AccountFormScreen(): React.JSX.Element {
             </View>
           ) : null}
 
-          {/* 3e. 到期提醒（credit / debt / lent 且已设还款/收款日） */}
-          {hasDueDay && repaymentDay.trim() ? (
+          {/* 3e. 到期提醒（credit / debt / lent 已设还款/收款日，或投资理财固定存款已填存期与起存日） */}
+          {showDueReminder ? (
             <View style={styles.moduleGap}>
               <Text
                 style={[styles.sectionTitle, styles.sectionTitleCard, { color: theme.colors.textMuted }]}
               >
-                到期提醒
+                {hasFixedDepositReady ? '定存到期提醒' : '到期提醒'}
               </Text>
               <View style={[styles.card, cardSurfaceStyle, styles.reminderRow]}>
                 {[0, 1, 2, 3, 7].map((days) => {
@@ -1591,11 +1651,11 @@ export default function AccountFormScreen(): React.JSX.Element {
         visible={iconPickerOpen}
         selectedIcon={icon}
         onSelect={(nextIcon) => {
-          setIcon(nextIcon);
-          // 新建态主动切换图标后默认名改用图标显示名，后续切换类型不再覆盖
-          if (!isEditing) {
+          // 仅当真正切换到不同于当前默认图标的新图标（或已有手动覆盖）时才覆盖默认名，避免误点当前默认图标改名
+          if (!isEditing && (iconOverride !== null || nextIcon !== icon)) {
             setIconOverride(nextIcon);
           }
+          setIcon(nextIcon);
         }}
         onClose={() => setIconPickerOpen(false)}
       />

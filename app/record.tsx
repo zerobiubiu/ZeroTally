@@ -402,7 +402,13 @@ export default function RecordScreen(): React.JSX.Element {
       const visibleAccounts = allAccounts.filter(
         (acc) =>
           (!acc.isArchived && acc.isSelectable) ||
-          (existingTx && (acc.id === existingTx.accountId || acc.id === existingTx.toAccountId))
+          (existingTx && (acc.id === existingTx.accountId || acc.id === existingTx.toAccountId)) ||
+          (!existingTx &&
+            !acc.isArchived &&
+            prefilledType === 'transfer' &&
+            prefilledAccountId === acc.id &&
+            ((acc.templateType === 'debt' && acc.balanceCents < 0) ||
+              (acc.templateType === 'lent' && acc.balanceCents > 0)))
       );
       setAccountUsage(usage);
 
@@ -442,16 +448,26 @@ export default function RecordScreen(): React.JSX.Element {
         ) {
           setTxType(templateTx.type);
           setAmountExpr(centsToInputString(templateTx.amountCents));
-          setCategoryId(
+          const copiedCategoryId =
             templateTx.categoryId && visibleCategories.some((c) => c.id === templateTx.categoryId)
               ? templateTx.categoryId
-              : null
-          );
+              : null;
+          setCategoryId(copiedCategoryId);
           setExpandedRootId(undefined);
-          const copiedSource =
-            visibleAccounts.find((a) => a.id === templateTx.accountId)?.id ??
-            visibleAccounts[0]?.id ??
-            '';
+          const rawCopiedAccount = visibleAccounts.find((a) => a.id === templateTx.accountId);
+          const copiedSourceValid =
+            rawCopiedAccount && isAccountSelectableForTxType(rawCopiedAccount, templateTx.type);
+          const copiedSource = copiedSourceValid
+            ? rawCopiedAccount.id
+            : templateTx.type === 'transfer'
+              ? (visibleAccounts[0]?.id ?? '')
+              : resolveRememberedAccountId({
+                  txType: templateTx.type,
+                  categoryId: copiedCategoryId,
+                  categories: visibleCategories,
+                  accounts: visibleAccounts,
+                  memory,
+                });
           const copiedTarget =
             (templateTx.toAccountId &&
               visibleAccounts.find((a) => a.id === templateTx.toAccountId)?.id) ||
@@ -462,7 +478,7 @@ export default function RecordScreen(): React.JSX.Element {
           setOccurredOn(getTodayIsoDate());
           setNote(templateTx.note);
           setCounterparty(templateTx.counterparty);
-          setAccountLocked(true);
+          setAccountLocked(Boolean(copiedSourceValid));
         } else {
           const initialType: RecordableTransactionType =
             prefilledType === 'income' || prefilledType === 'transfer' ? prefilledType : 'expense';
@@ -728,6 +744,9 @@ export default function RecordScreen(): React.JSX.Element {
   };
 
   const handleSave = async (continueRecording: boolean) => {
+    if (saving) {
+      return;
+    }
     Keyboard.dismiss();
     setFormError(null);
 

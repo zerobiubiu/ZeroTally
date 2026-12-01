@@ -796,7 +796,7 @@ export function CategoryEditorDialog({
                           ]}
                         >
                           <AppIcon
-                            name={root.icon}
+                            name={toCategoryLineIcon(root.icon)}
                             size={14}
                             color={selected ? root.color : theme.colors.textMuted}
                           />

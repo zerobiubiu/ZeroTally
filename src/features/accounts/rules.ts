@@ -243,6 +243,7 @@ export function normalizeAccountExtraInfo(
   const hasDailyInterest = templateType === 'debt' || templateType === 'lent';
   const hasInterestRate = hasDailyInterest || templateType === 'investment';
   const isInvestment = templateType === 'investment';
+  const hasReminder = hasDueDay || isInvestment;
 
   const counterpartyRaw = (input.counterparty ?? '').trim();
   if (counterpartyRaw.length > MAX_COUNTERPARTY_LENGTH) {
@@ -286,7 +287,7 @@ export function normalizeAccountExtraInfo(
   }
 
   let reminderDaysBefore: number | null = null;
-  if (hasDueDay && input.reminderDaysBefore !== null && input.reminderDaysBefore !== undefined) {
+  if (hasReminder && input.reminderDaysBefore !== null && input.reminderDaysBefore !== undefined) {
     if (
       !Number.isInteger(input.reminderDaysBefore) ||
       input.reminderDaysBefore < 0 ||
@@ -328,7 +329,13 @@ export function formatAccountCardCopyText(
     | 'repaymentDay'
     | 'creditLimitCents'
     | 'templateType'
-  >
+  > &
+    Partial<
+      Pick<
+        Account,
+        'interestRateBp' | 'interestStartDate' | 'depositTermMonths' | 'depositStartDate' | 'note'
+      >
+    >
 ): string {
   const lines: string[] = [`名称：${account.name}`];
   if (account.counterparty) {
@@ -355,6 +362,21 @@ export function formatAccountCardCopyText(
   }
   if (account.creditLimitCents !== null) {
     lines.push(`额度：${formatCentsToYuan(account.creditLimitCents)}`);
+  }
+  if (account.interestRateBp !== undefined && account.interestRateBp !== null) {
+    lines.push(`年利率：${(account.interestRateBp / 100).toFixed(2)}%`);
+  }
+  if (account.interestStartDate) {
+    lines.push(`起息日：${account.interestStartDate}`);
+  }
+  if (account.depositTermMonths !== undefined && account.depositTermMonths !== null) {
+    lines.push(`固定存期：${account.depositTermMonths} 个月`);
+  }
+  if (account.depositStartDate) {
+    lines.push(`起存日：${account.depositStartDate}`);
+  }
+  if (account.note) {
+    lines.push(`备注：${account.note}`);
   }
   return lines.join('\n');
 }

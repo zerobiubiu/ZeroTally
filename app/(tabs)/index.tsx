@@ -38,7 +38,9 @@ import {
   getCurrentYear,
   shiftMonthKey,
 } from '../../src/shared/date/date';
-import { formatCentsPlain, formatCentsToYuan } from '../../src/shared/money/money';
+import { maskSensitiveAmount } from '../../src/features/security/rules';
+import { useSecurity } from '../../src/features/security/security-context';
+import { formatCentsToYuan } from '../../src/shared/money/money';
 import { EmptyState } from '../../src/shared/ui/EmptyState';
 import { useTheme } from '../../src/theme/theme-context';
 
@@ -57,7 +59,8 @@ export default function LedgerScreen(): React.JSX.Element {
   const router = useRouter();
   const isFocused = useIsFocused();
   const { db, revision } = useDatabase();
-  const { isDrawerOpen, ledgerPeriodMode: periodMode } = useMainDrawer();
+  const { amountsHidden } = useSecurity();
+  const { isDrawerOpen, ledgerPeriodMode: periodMode, setTabPressMenu } = useMainDrawer();
 
   const [monthKey, setMonthKey] = useState<string>(() => getCurrentMonthKey());
   const [year, setYear] = useState<number>(() => getCurrentYear());
@@ -109,7 +112,10 @@ export default function LedgerScreen(): React.JSX.Element {
   const contentHeightRef = useRef(0);
   const scrollOffsetYRef = useRef(0);
 
-  const interactions = useTransactionListInteractions();
+  const interactions = useTransactionListInteractions({
+    externalPressMenuHost: setTabPressMenu,
+    bottomSafeExtra: 84,
+  });
   const closeAllSwipes = interactions.closeAllSwipes;
 
   useEffect(() => {
@@ -347,8 +353,24 @@ export default function LedgerScreen(): React.JSX.Element {
           <View style={{ marginTop: theme.spacing.xl, gap: theme.spacing.lg }}>
             {sections.map((section) => {
               const showBalance = balanceDays.has(section.occurredOn);
+              const hasDayTotals = section.expenseCents > 0 || section.incomeCents > 0;
               // 当日结余 = 当日收（含退款）− 当日支，单位分，可为负
               const dayBalanceCents = section.incomeCents - section.expenseCents;
+              const rawDayBalanceText =
+                dayBalanceCents > 0
+                  ? `+${formatCentsToYuan(dayBalanceCents)}`
+                  : dayBalanceCents < 0
+                    ? `-${formatCentsToYuan(-dayBalanceCents)}`
+                    : formatCentsToYuan(0);
+              const displayDayBalance = maskSensitiveAmount(rawDayBalanceText, amountsHidden);
+              const displayDayExpense = maskSensitiveAmount(
+                formatCentsToYuan(section.expenseCents),
+                amountsHidden
+              );
+              const displayDayIncome = maskSensitiveAmount(
+                formatCentsToYuan(section.incomeCents),
+                amountsHidden
+              );
               return (
                 <View key={section.occurredOn}>
                   <View style={[styles.sectionHeader, { marginBottom: theme.spacing.sm }]}>
@@ -366,62 +388,64 @@ export default function LedgerScreen(): React.JSX.Element {
                       })}
                     </Text>
 
-                    <Pressable
-                      style={styles.sectionTotals}
-                      accessibilityRole="button"
-                      accessibilityLabel={
-                        showBalance
-                          ? `当日结余 ${formatCentsToYuan(dayBalanceCents)}，点按切换为收支显示`
-                          : '当日收支小计，点按切换为结余显示'
-                      }
-                      hitSlop={8}
-                      onPress={() => toggleDayBalance(section.occurredOn)}
-                    >
-                      {showBalance ? (
-                        <Text
-                          style={[
-                            styles.tabular,
-                            {
-                              color:
-                                dayBalanceCents > 0
-                                  ? theme.colors.income
-                                  : dayBalanceCents < 0
-                                    ? theme.colors.expense
-                                    : theme.colors.textMuted,
-                              fontSize: theme.fontSize.xs,
-                            },
-                          ]}
-                        >
-                          结余{' '}
-                          {dayBalanceCents > 0
-                            ? `+${formatCentsPlain(dayBalanceCents)}`
-                            : formatCentsPlain(dayBalanceCents)}
-                        </Text>
-                      ) : (
-                        <>
-                          {section.expenseCents > 0 ? (
-                            <Text
-                              style={[
-                                styles.tabular,
-                                { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
-                              ]}
-                            >
-                              支 {formatCentsToYuan(section.expenseCents)}
-                            </Text>
-                          ) : null}
-                          {section.incomeCents > 0 ? (
-                            <Text
-                              style={[
-                                styles.tabular,
-                                { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
-                              ]}
-                            >
-                              收 {formatCentsToYuan(section.incomeCents)}
-                            </Text>
-                          ) : null}
-                        </>
-                      )}
-                    </Pressable>
+                    {hasDayTotals ? (
+                      <Pressable
+                        style={({ pressed }) => [
+                          styles.sectionTotals,
+                          pressed && { opacity: theme.opacity.pressed },
+                        ]}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          showBalance
+                            ? `当日结余 ${displayDayBalance}，点按切换为收支显示`
+                            : '当日收支小计，点按切换为结余显示'
+                        }
+                        hitSlop={10}
+                        onPress={() => toggleDayBalance(section.occurredOn)}
+                      >
+                        {showBalance ? (
+                          <Text
+                            style={[
+                              styles.tabular,
+                              {
+                                color:
+                                  dayBalanceCents > 0
+                                    ? theme.colors.income
+                                    : dayBalanceCents < 0
+                                      ? theme.colors.expense
+                                      : theme.colors.textMuted,
+                                fontSize: theme.fontSize.xs,
+                              },
+                            ]}
+                          >
+                            结余 {displayDayBalance}
+                          </Text>
+                        ) : (
+                          <>
+                            {section.expenseCents > 0 ? (
+                              <Text
+                                style={[
+                                  styles.tabular,
+                                  { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
+                                ]}
+                              >
+                                支 {displayDayExpense}
+                              </Text>
+                            ) : null}
+                            {section.incomeCents > 0 ? (
+                              <Text
+                                style={[
+                                  styles.tabular,
+                                  { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
+                                ]}
+                              >
+                                收 {displayDayIncome}
+                              </Text>
+                            ) : null}
+                          </>
+                        )}
+                      </Pressable>
+                    ) : null}
                   </View>
 
                   <View
@@ -504,7 +528,11 @@ const styles = StyleSheet.create({
   },
   sectionTotals: {
     flexDirection: 'row',
+    alignItems: 'center',
     gap: 12,
+    minHeight: 32,
+    paddingVertical: 6,
+    paddingLeft: 12,
   },
   sectionCard: {
     overflow: 'hidden',

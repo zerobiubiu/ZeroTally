@@ -11,7 +11,7 @@ import { useDatabase } from '../src/db/database-context';
 import { getDatabaseStats, resetDatabase, type DatabaseStats } from '../src/db/seed';
 import { syncDailyReminderSchedule } from '../src/features/reminders/native-reminder';
 import { getDailyReminderConfig } from '../src/features/reminders/repository';
-import { suppressAutoCloudBackup } from '../src/features/cloud-backup/service';
+import { clearAutoBackupPending } from '../src/features/cloud-backup/service';
 import {
   pickJsonFileText,
   saveExportArtifactToDirectory,
@@ -25,6 +25,7 @@ import {
 import type { ValidatedLedgerImport } from '../src/features/export/types';
 import { ClearLedgerDialog } from '../src/features/settings/components/ClearLedgerDialog';
 import { getDiagnosticConfig } from '../src/features/settings/repository';
+import { logWarn } from '../src/shared/diagnostics/logger';
 import {
   hapticLight,
   hapticMedium,
@@ -102,7 +103,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
           hapticSuccess();
           setNoticeDialog({
             title: '导出成功',
-            message: `${artifact.filename}（含 ${artifact.transactionCount} 笔账目、${artifact.accountCount} 个账户、${artifact.categoryCount} 个分类及全部应用设置，已附完整性校验）。含账户模板与账期等新字段，旧版本导入仅恢复核心账本。`,
+            message: `${artifact.filename}（含 ${artifact.transactionCount} 笔账目、${artifact.accountCount} 个账户、${artifact.categoryCount} 个分类及全部应用设置，v7 格式并附完整性校验）。`,
             tone: 'primary',
             icon: 'checkmark-circle-outline',
           });
@@ -138,9 +139,13 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
       });
     } catch (err) {
       hapticWarning();
+      const message = err instanceof Error ? err.message : '无法解析所选文件';
+      logWarn('export', 'ledger_import_validate_failed', '本地 JSON 备份校验失败', {
+        error: message,
+      });
       setNoticeDialog({
         title: 'JSON 校验未通过',
-        message: err instanceof Error ? err.message : '无法解析所选文件',
+        message,
         tone: 'destructive',
         icon: 'alert-circle-outline',
       });
@@ -154,12 +159,14 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
     setImporting(true);
     setImportError(null);
     try {
-      suppressAutoCloudBackup(25_000);
-      const summary = await importFullLedgerBackup(db, pendingImport.validated.payload);
+      const summary = await importFullLedgerBackup(db, pendingImport.validated.payload, {
+        source: { channel: 'local', filename: pendingImport.filename },
+      });
+      await clearAutoBackupPending(db);
       setPreference(summary.themePreference);
       await syncDailyReminderSchedule(await getDailyReminderConfig(db)).catch(() => undefined);
       setPendingImport(null);
-      notifyChange();
+      notifyChange({ skipAutoBackup: true });
       hapticSuccess();
       setNoticeDialog({
         title: '导入恢复成功',
@@ -189,10 +196,10 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
     setClearing(true);
     setClearError(null);
     try {
-      suppressAutoCloudBackup(25_000);
       await resetDatabase(db);
+      await clearAutoBackupPending(db);
       setClearConfirmSheetOpen(false);
-      notifyChange();
+      notifyChange({ skipAutoBackup: true });
       hapticSuccess();
       setNoticeDialog({
         title: '账本已清空',

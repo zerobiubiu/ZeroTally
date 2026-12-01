@@ -8,8 +8,6 @@ import { Stack, useRouter } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useDatabase } from '../src/db/database-context';
-import { getDiagnosticConfig, setDiagnosticConfig } from '../src/features/settings/repository';
 import { hapticLight, hapticSuccess } from '../src/shared/haptics/haptics';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { InsetDivider } from '../src/shared/ui/InsetDivider';
@@ -26,8 +24,7 @@ export default function AboutScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { db, notifyChange } = useDatabase();
-  const appVersion = Constants.expoConfig?.version ?? '2.3.0';
+  const appVersion = Constants.expoConfig?.version ?? '2.3.1';
   const tapCountRef = useRef(0);
   const lastTapMsRef = useRef(0);
   const [tapHint, setTapHint] = useState<string | null>(null);
@@ -44,14 +41,8 @@ export default function AboutScreen(): React.JSX.Element {
       tapCountRef.current = 0;
       setTapHint(null);
       hapticSuccess();
-      void (async () => {
-        const cfg = await getDiagnosticConfig(db);
-        if (!cfg.unlocked) {
-          await setDiagnosticConfig(db, { ...cfg, unlocked: true });
-          notifyChange();
-        }
-        router.push('/diagnostics');
-      })();
+      // 仅直达隐藏诊断页，不擅自改写「在高级设置显示入口」开关（默认保持关闭，由用户在诊断页自主决定）
+      router.push('/diagnostics');
       return;
     }
 

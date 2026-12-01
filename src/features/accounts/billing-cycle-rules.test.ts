@@ -87,6 +87,11 @@ describe('信用账期归属规则（出账日当天消费归下一期）', () =
     expect(enumerateBillingCycles(20, '2026-11-30', null).map((c) => c.statementDate)).toEqual([
       '2026-12-20',
     ]);
+
+    // 回归：最早消费日期位于未来账期时直接返回当前期，避免 1200 期死循环
+    expect(
+      enumerateBillingCycles(20, '2026-11-30', '2027-03-10').map((c) => c.statementDate)
+    ).toEqual(['2026-12-20']);
   });
 });
 

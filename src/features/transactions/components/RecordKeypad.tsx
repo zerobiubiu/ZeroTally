@@ -682,7 +682,9 @@ export function RecordKeypad({
             ) : null}
 
             {accounts
-              .filter((acc) => isAccountSelectableForTxType(acc, txType))
+              .filter(
+                (acc) => isAccountSelectableForTxType(acc, txType) || acc.id === selectedAccountId
+              )
               .map((acc) => {
               const selected = acc.id === selectedAccountId;
               const isCounterpart = Boolean(counterpartAccountId && acc.id === counterpartAccountId);
