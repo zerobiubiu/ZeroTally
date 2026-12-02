@@ -1,8 +1,8 @@
 /**
  * 全应用图标目录（分类图标 + 账户图标 + icongo 双模式真实矢量品牌/银行扩展包）：
  * - 分类图标覆盖 13 大主题、340+ 精选图标（含生活细分场景与恒线框的商业消费 App 矢量图标）；
- * - 账户图标覆盖 9 个分组（通用、支付与App/国内银行/国际卡/专户各分全彩与线框两组，组内纯净），双模式品牌图标以两种变体分组罗列；
- * - 统一提供中英文关键词检索、展示名查询与兼容 `brand:` / `brand-line:` 的分组定位。
+ * - 账户图标覆盖 10 个纯净分组（通用、支付与App、银行、国际卡与跨境、专户与理财各分全彩与线框两组，全量 1:1 一一对应）；
+ * - 统一提供中英文关键词检索、展示名查询与兼容 `brand:` / `brand-line:` 及存量通用图标名的分组定位。
  */
 import { IFONT_BANK_SEEDS, type IfontBankSeed } from './icongo-vectors';
 import { getBrandIconSpec, toBrandIconVariant } from './brand-icons';
@@ -467,37 +467,71 @@ function splitBrandGroupByMode(group: {
 
 const ACCOUNT_GENERAL_GROUP: IconCatalogGroup = {
   key: 'general',
-  label: '通用账户',
+  label: '通用',
   icons: [
-    'wallet-outline',
-    'cash-outline',
-    'card-outline',
-    'phone-portrait-outline',
-    'trending-up-outline',
-    'business-outline',
-    'receipt-outline',
-    'layers-outline',
-    'mci:piggy-bank-outline',
-    'mci:bank-outline',
-    'mci:safe-square-outline',
-    'mci:cash-multiple',
-    'mci:credit-card-chip-outline',
-    'mci:wallet-membership',
-    'mci:wallet-giftcard',
-    'mci:hand-coin-outline',
-    'mci:currency-cny',
-    'mci:currency-usd',
-    'mci:currency-eur',
-    'mci:currency-jpy',
-    'mci:currency-gbp',
-    'mci:gold',
-    'ant:stock',
-    'ant:fund',
-    'ant:insurance',
-    'ant:property-safety',
-    'mci:chart-areaspline',
-    'mci:briefcase-outline',
+    'brand:general-wallet',
+    'brand:general-cash',
+    'brand:general-card',
+    'brand:general-mobile-pay',
+    'brand:general-invest',
+    'brand:general-institution',
+    'brand:general-bill',
+    'brand:general-multi',
+    'brand:general-piggy',
+    'brand:general-bank',
+    'brand:general-safe',
+    'brand:general-banknotes',
+    'brand:general-chip-card',
+    'brand:general-member-card',
+    'brand:general-gift-card',
+    'brand:general-loan',
+    'brand:general-cny',
+    'brand:general-usd',
+    'brand:general-eur',
+    'brand:general-jpy',
+    'brand:general-gbp',
+    'brand:general-gold',
+    'brand:general-stock',
+    'brand:general-fund',
+    'brand:general-insurance',
+    'brand:general-property',
+    'brand:general-trend',
+    'brand:general-salary',
   ],
+};
+
+/** 存量旧版通用矢量图标名到新版双模式线框 ID 的映射，供历史账户打开图标选择器时精准定位分组 */
+const LEGACY_GENERAL_ICON_ALIAS: Readonly<Record<string, string>> = {
+  'wallet-outline': 'brand-line:general-wallet',
+  'cash-outline': 'brand-line:general-cash',
+  'card-outline': 'brand-line:general-card',
+  'phone-portrait-outline': 'brand-line:general-mobile-pay',
+  'trending-up-outline': 'brand-line:general-invest',
+  'business-outline': 'brand-line:general-institution',
+  'receipt-outline': 'brand-line:general-bill',
+  'layers-outline': 'brand-line:general-multi',
+  'gift-outline': 'brand-line:general-gift-card',
+  'hand-left-outline': 'brand-line:general-loan',
+  'mci:piggy-bank-outline': 'brand-line:general-piggy',
+  'mci:bank-outline': 'brand-line:general-bank',
+  'mci:safe-square-outline': 'brand-line:general-safe',
+  'mci:cash-multiple': 'brand-line:general-banknotes',
+  'mci:credit-card-chip-outline': 'brand-line:general-chip-card',
+  'mci:wallet-membership': 'brand-line:general-member-card',
+  'mci:wallet-giftcard': 'brand-line:general-gift-card',
+  'mci:hand-coin-outline': 'brand-line:general-loan',
+  'mci:currency-cny': 'brand-line:general-cny',
+  'mci:currency-usd': 'brand-line:general-usd',
+  'mci:currency-eur': 'brand-line:general-eur',
+  'mci:currency-jpy': 'brand-line:general-jpy',
+  'mci:currency-gbp': 'brand-line:general-gbp',
+  'mci:gold': 'brand-line:general-gold',
+  'ant:stock': 'brand-line:general-stock',
+  'ant:fund': 'brand-line:general-fund',
+  'ant:insurance': 'brand-line:general-insurance',
+  'ant:property-safety': 'brand-line:general-property',
+  'mci:chart-areaspline': 'brand-line:general-trend',
+  'mci:briefcase-outline': 'brand-line:general-salary',
 };
 
 const ACCOUNT_PAYMENT_GROUP: IconCatalogGroup = {
@@ -534,7 +568,7 @@ const ACCOUNT_PAYMENT_GROUP: IconCatalogGroup = {
   ],
 };
 
-/** 境内银行：国有与股份制（含互联网银行）、城商行、农商与农信三组 */
+/** 境内银行：合并国有/股份/互联网银行、城商行与农商农信，按主流优先排序，只按全彩与线框分两组 */
 function bankIconNames(group: IfontBankSeed['group']): string[] {
   return IFONT_BANK_SEEDS.filter((seed) => seed.group === group).map((seed) => `brand:${seed.id}`);
 }
@@ -542,19 +576,13 @@ function bankIconNames(group: IfontBankSeed['group']): string[] {
 const ACCOUNT_BANKS_CN_GROUP: IconCatalogGroup = {
   key: 'banks_cn',
   label: '银行',
-  icons: [...bankIconNames('national'), 'brand:bank-webank', 'brand:bank-mybank'],
-};
-
-const ACCOUNT_BANKS_CITY_GROUP: IconCatalogGroup = {
-  key: 'banks_city',
-  label: '城商行',
-  icons: bankIconNames('city'),
-};
-
-const ACCOUNT_BANKS_RURAL_GROUP: IconCatalogGroup = {
-  key: 'banks_rural',
-  label: '农商农信',
-  icons: bankIconNames('rural'),
+  icons: [
+    ...bankIconNames('national'),
+    'brand:bank-webank',
+    'brand:bank-mybank',
+    ...bankIconNames('city'),
+    ...bankIconNames('rural'),
+  ],
 };
 
 const ACCOUNT_GLOBAL_CARDS_GROUP: IconCatalogGroup = {
@@ -596,11 +624,9 @@ const ACCOUNT_SPECIAL_GROUP: IconCatalogGroup = {
 };
 
 export const ACCOUNT_ICON_GROUPS: readonly IconCatalogGroup[] = [
-  ACCOUNT_GENERAL_GROUP,
+  ...splitBrandGroupByMode(ACCOUNT_GENERAL_GROUP),
   ...splitBrandGroupByMode(ACCOUNT_PAYMENT_GROUP),
   ...splitBrandGroupByMode(ACCOUNT_BANKS_CN_GROUP),
-  ...splitBrandGroupByMode(ACCOUNT_BANKS_CITY_GROUP),
-  ...splitBrandGroupByMode(ACCOUNT_BANKS_RURAL_GROUP),
   ...splitBrandGroupByMode(ACCOUNT_GLOBAL_CARDS_GROUP),
   ...splitBrandGroupByMode(ACCOUNT_SPECIAL_GROUP),
 ];
@@ -701,6 +727,11 @@ export function getIconDisplayLabel(iconName: string): string {
   return GENERIC_ICON_LABELS[iconName] ?? iconName.replace(/^[a-z0-9]+:/, '');
 }
 
+/** 将存量旧版通用矢量图标名归一为新版账户图标目录中的对应线框名（便于高亮当前图标） */
+export function resolveAccountCatalogIconName(iconName: string): string {
+  return LEGACY_GENERAL_ICON_ALIAS[iconName] ?? iconName;
+}
+
 /**
  * 查找指定图标所属的分组 key（兼容 `brand:` 与 `brand-line:` 变体，找不到时回退到第一组）。
  * 账户目录按变体拆分纯净分组：优先精确命中自身变体所在组，再回退另一变体（兼容存量数据定位）。
@@ -709,9 +740,16 @@ export function findIconGroupKey(
   groups: readonly IconCatalogGroup[],
   iconName: string
 ): string {
-  for (const group of groups) {
-    if (group.icons.includes(iconName)) {
-      return group.key;
+  const candidates = [iconName];
+  const legacyMapped = LEGACY_GENERAL_ICON_ALIAS[iconName];
+  if (legacyMapped) {
+    candidates.push(legacyMapped);
+  }
+  for (const candidate of candidates) {
+    for (const group of groups) {
+      if (group.icons.includes(candidate)) {
+        return group.key;
+      }
     }
   }
   const colorVariant = toBrandIconVariant(iconName, 'color');

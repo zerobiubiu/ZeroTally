@@ -72,6 +72,8 @@ export interface BottomSheetProps {
   ref?: React.Ref<BottomSheetHandle>;
   visible: boolean;
   onClose: () => void;
+  /** 可选：拦截 Android 硬件返回键，返回 true 表示已内部处理（如二级选择视图退回一级），阻止关闭整个弹窗 */
+  onHardwareBack?: () => boolean;
   /** 遮罩无障碍关闭文案 */
   backdropLabel?: string;
   /** 标准顶部标题（传入后自动渲染统一标题栏与右侧关闭按钮，无需重复手写 header） */
@@ -127,6 +129,7 @@ export function BottomSheet({
   ref,
   visible,
   onClose,
+  onHardwareBack,
   backdropLabel = '关闭弹窗',
   title,
   subtitle,
@@ -455,7 +458,7 @@ export function BottomSheet({
     runOnJS: true,
     activeOffsetY: expandable ? [-10, 10] : 10,
     failOffsetY: expandable ? undefined : -10,
-    failOffsetX: scrollable || dragHandleOnly ? [-24, 24] : [-14, 14],
+    failOffsetX: dragHandleOnly ? [-14, 14] : scrollable ? [-24, 24] : [-14, 14],
     onActivate: () => {
       if (closingRef.current) {
         return;
@@ -756,6 +759,8 @@ export function BottomSheet({
         theme.elevation.floating,
         {
           backgroundColor: theme.colors.surfaceRaised,
+          borderTopColor: theme.colors.border,
+          borderTopWidth: theme.mode === 'dark' ? theme.borderWidth.hairline : 0,
           borderTopLeftRadius: theme.radius.lg,
           borderTopRightRadius: theme.radius.lg,
           paddingBottom:
@@ -848,7 +853,12 @@ export function BottomSheet({
       transparent
       animationType="none"
       statusBarTranslucent
-      onRequestClose={() => dismiss()}
+      onRequestClose={() => {
+        if (onHardwareBack?.()) {
+          return;
+        }
+        dismiss();
+      }}
     >
       <GestureHandlerRootView style={styles.flex}>
         {avoidKeyboard ? (

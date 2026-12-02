@@ -17,6 +17,7 @@ import {
   type AccountTemplateType,
   type CreateAccountInput,
   type NetWorthSummary,
+  type StatementDayRule,
   type UpdateAccountInput,
 } from './types';
 
@@ -35,6 +36,7 @@ export const MAX_REMINDER_DAYS_BEFORE = 7;
 /** 账户信息扩展字段（各模板按需开放，未开放一律归 null） */
 export interface AccountExtraInfo {
   statementDay: number | null;
+  statementDayRule: StatementDayRule;
   repaymentDay: number | null;
   creditLimitCents: number | null;
   counterparty: string | null;
@@ -47,6 +49,7 @@ export interface AccountExtraInfo {
 
 export interface AccountExtraInfoInput {
   statementDay?: number | null;
+  statementDayRule?: StatementDayRule;
   repaymentDay?: number | null;
   creditLimitCents?: number | null;
   counterparty?: string | null;
@@ -298,8 +301,17 @@ export function normalizeAccountExtraInfo(
     reminderDaysBefore = input.reminderDaysBefore;
   }
 
+  let statementDayRule: StatementDayRule = 'next';
+  if (isCredit && input.statementDayRule !== undefined) {
+    if (input.statementDayRule !== 'next' && input.statementDayRule !== 'current') {
+      throw new Error('出账日消费归属规则无效');
+    }
+    statementDayRule = input.statementDayRule;
+  }
+
   return {
     statementDay: isCredit ? normalizeDayOfMonth(input.statementDay, '出账日') : null,
+    statementDayRule,
     repaymentDay: hasDueDay ? normalizeDayOfMonth(input.repaymentDay, '还款 / 收款日') : null,
     creditLimitCents,
     counterparty: counterpartyRaw || null,
@@ -333,7 +345,12 @@ export function formatAccountCardCopyText(
     Partial<
       Pick<
         Account,
-        'interestRateBp' | 'interestStartDate' | 'depositTermMonths' | 'depositStartDate' | 'note'
+        | 'statementDayRule'
+        | 'interestRateBp'
+        | 'interestStartDate'
+        | 'depositTermMonths'
+        | 'depositStartDate'
+        | 'note'
       >
     >
 ): string {
@@ -354,7 +371,9 @@ export function formatAccountCardCopyText(
     lines.push(`开户日期：${account.openedOn}`);
   }
   if (account.statementDay !== null) {
-    lines.push(`出账日：每月 ${account.statementDay} 日`);
+    const ruleText =
+      account.statementDayRule === 'current' ? '（当天消费计入本期）' : '（当天消费计入下一期）';
+    lines.push(`出账日：每月 ${account.statementDay} 日${ruleText}`);
   }
   if (account.repaymentDay !== null) {
     const label = account.templateType === 'lent' ? '收款日' : '还款日';
@@ -424,7 +443,7 @@ export function normalizeCreateAccountInput(input: CreateAccountInput): CreateAc
 
 /** 编辑规整：模板类型与子类型创建后锁定（沿用原值），其余字段可改 */
 export function normalizeUpdateAccountInput(
-  existing: Pick<Account, 'templateType' | 'category'>,
+  existing: Pick<Account, 'templateType' | 'category'> & Partial<Pick<Account, 'statementDayRule'>>,
   input: UpdateAccountInput
 ): UpdateAccountInput {
   const name = validateAccountName(input.name);
@@ -442,7 +461,10 @@ export function normalizeUpdateAccountInput(
     ...switches,
     note,
     ...normalizeAccountCardInfo(input),
-    ...normalizeAccountExtraInfo(existing.templateType, input),
+    ...normalizeAccountExtraInfo(existing.templateType, {
+      ...input,
+      statementDayRule: input.statementDayRule ?? existing.statementDayRule ?? 'next',
+    }),
   };
 }
 

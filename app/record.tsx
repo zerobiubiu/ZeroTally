@@ -86,7 +86,7 @@ import { AppIcon } from '../src/shared/ui/AppIcon';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { useTheme } from '../src/theme/theme-context';
 
-type RecordableTransactionType = Exclude<TransactionType, 'refund' | 'repayment'>;
+type RecordableTransactionType = Exclude<TransactionType, 'refund' | 'repayment' | 'adjustment'>;
 
 const TYPE_TABS: readonly { value: RecordableTransactionType; label: string }[] = [
   { value: 'expense', label: '支出' },
@@ -430,7 +430,12 @@ export default function RecordScreen(): React.JSX.Element {
       if (isFirstInit) {
         initializedKeyRef.current = initKey;
 
-        if (existingTx && existingTx.type !== 'refund' && existingTx.type !== 'repayment') {
+        if (
+          existingTx &&
+          existingTx.type !== 'refund' &&
+          existingTx.type !== 'repayment' &&
+          existingTx.type !== 'adjustment'
+        ) {
           setTxType(existingTx.type);
           setAmountExpr(centsToInputString(existingTx.amountCents));
           setCategoryId(existingTx.categoryId);
@@ -444,7 +449,8 @@ export default function RecordScreen(): React.JSX.Element {
         } else if (
           templateTx &&
           templateTx.type !== 'refund' &&
-          templateTx.type !== 'repayment'
+          templateTx.type !== 'repayment' &&
+          templateTx.type !== 'adjustment'
         ) {
           setTxType(templateTx.type);
           setAmountExpr(centsToInputString(templateTx.amountCents));

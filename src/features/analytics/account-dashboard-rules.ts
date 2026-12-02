@@ -1,11 +1,10 @@
 /**
  * 单账户统计看板纯规则（只读聚合口径，零 SQL、零副作用）：
  * - 账户资金流水视角（流入、流出恒非负，避免跨期/异户退款造成负流出或柱图消失）：
- *   流入 = 收入 + 转入 + 退款入账 + 收到还款；
- *   流出 = 支出 + 转出 + 转出还款（手续费作为独立支出流水自然计入）；
- *   净流水 = 流入 − 流出（与原净支出抵扣口径数学恒等）。
- * - 平账 / 初始余额无流水，不参与任何聚合（页面页脚声明）。
- * - 支出分类构成复用 buildCategoryBreakdown 权威口径（二级并入一级、退款抵扣、正净额占比）。
+ *   流入 = 收入 + 转入 + 退款入账 + 收到还款 + 正向调账（期初/平账/利息调增）；
+ *   流出 = 支出 + 转出 + 转出还款（手续费作为独立支出流水自然计入）+ 负向调账（期初/平账/利息调减）；
+ *   净流水 = 流入 − 流出（与账户真实余额变动数学一致；旧版升级前未入流水的存量余额变动不回溯）。
+ * - 支出分类构成复用 buildCategoryBreakdown 权威口径（二级并入一级、退款抵扣、正净额占比；调账不计入消费分类）。
  */
 import { shiftIsoDate, shiftMonthKey } from '../../shared/date/date';
 import type { TransactionListItem } from '../transactions/types';
@@ -60,7 +59,9 @@ export interface AccountDashboardReport {
 
 /** 单笔流水对本账户的流入 / 流出贡献（分），与本账户无关返回 null */
 export function computeAccountFlowContribution(
-  item: Pick<TransactionListItem, 'type' | 'amountCents' | 'accountId' | 'toAccountId'>,
+  item: Pick<TransactionListItem, 'type' | 'amountCents' | 'accountId' | 'toAccountId'> & {
+    adjustmentDeltaCents?: number | null;
+  },
   accountId: string
 ): { inflowCents: number; outflowCents: number } | null {
   if (item.type === 'expense' && item.accountId === accountId) {
@@ -90,6 +91,15 @@ export function computeAccountFlowContribution(
       return { inflowCents: 0, outflowCents: item.amountCents };
     }
     return null;
+  }
+  if (item.type === 'adjustment' && item.accountId === accountId) {
+    const delta = item.adjustmentDeltaCents;
+    if (typeof delta !== 'number' || delta === 0) {
+      return null;
+    }
+    return delta > 0
+      ? { inflowCents: delta, outflowCents: 0 }
+      : { inflowCents: 0, outflowCents: Math.abs(delta) };
   }
   return null;
 }

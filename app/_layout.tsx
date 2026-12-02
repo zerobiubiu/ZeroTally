@@ -287,6 +287,18 @@ function RootNavigator(): React.JSX.Element {
           }}
         />
         <Stack.Screen
+          name="account-info"
+          options={{
+            title: '账户信息',
+          }}
+        />
+        <Stack.Screen
+          name="credit-cycle-detail"
+          options={{
+            title: '账期详情',
+          }}
+        />
+        <Stack.Screen
           name="account-dashboard"
           options={{
             title: '账户看板',

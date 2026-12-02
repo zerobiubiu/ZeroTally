@@ -1,8 +1,8 @@
 /**
  * 约束简报（Workflow B）：
- * - 基于统一 BottomSheet（可上滑展开 + 内置滚动 + 软键盘避让 + 贴底操作栏）承载 WebDAV 服务器与凭据配置
+ * - 基于统一 BottomSheet（可上滑展开 + 内置滚动 + 软键盘避让 + 贴底操作栏）承载 WebDAV 备份点的新增与编辑
  * - 凭据安全：密码输入带显隐切换；已保存密码编辑态留空默认沿用原密码，避免回显明文；默认要求 HTTPS，HTTP 开关附带警示条
- * - Modal 互斥：点击「断开连接」经 sheetRef.dismiss 收起后再交由父页弹出确认框，杜绝 Android 双层 Modal 叠加
+ * - Modal 互斥：点击「删除备份点」经 sheetRef.dismiss 收起后再交由父页弹出确认框，杜绝 Android 双层 Modal 叠加
  */
 import React, { useRef, useState } from 'react';
 import {
@@ -18,38 +18,44 @@ import { AppIcon } from '../../../shared/ui/AppIcon';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import { Button } from '../../../shared/ui/Button';
 import { useTheme } from '../../../theme/theme-context';
-import { WEBDAV_PRESETS } from '../rules';
-import type { SaveWebDavInput, WebDavConfig } from '../types';
+import { inferWebDavEndpointName, WEBDAV_PRESETS } from '../rules';
+import type { SaveWebDavEndpointInput, WebDavEndpoint } from '../types';
 
 export interface WebDavConfigSheetProps {
   visible: boolean;
-  config: WebDavConfig;
+  /** 编辑态传入已有备份点；新增态传 null */
+  endpoint: WebDavEndpoint | null;
   hasSavedPassword: boolean;
   onClose: () => void;
-  onTest: (input: SaveWebDavInput) => Promise<void>;
-  onSave: (input: SaveWebDavInput) => Promise<void>;
-  onRequestDisconnect: () => void;
+  onTest: (input: SaveWebDavEndpointInput) => Promise<void>;
+  onSave: (input: SaveWebDavEndpointInput) => Promise<void>;
+  onRequestRemove?: () => void;
 }
 
 export function WebDavConfigSheet({
   visible,
-  config,
+  endpoint,
   hasSavedPassword,
   onClose,
   onTest,
   onSave,
-  onRequestDisconnect,
+  onRequestRemove,
 }: WebDavConfigSheetProps): React.JSX.Element {
   const { theme } = useTheme();
   const sheetRef = useRef<BottomSheetHandle>(null);
 
   const [prevVisible, setPrevVisible] = useState(false);
-  const [serverUrl, setServerUrl] = useState(config.serverUrl);
-  const [username, setUsername] = useState(config.username);
+  const [name, setName] = useState(endpoint?.name ?? '');
+  const [serverUrl, setServerUrl] = useState(endpoint?.serverUrl ?? '');
+  const [username, setUsername] = useState(endpoint?.username ?? '');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [remoteDirectory, setRemoteDirectory] = useState(config.remoteDirectory || '/ZeroTally');
-  const [allowInsecureHttp, setAllowInsecureHttp] = useState(config.allowInsecureHttp);
+  const [remoteDirectory, setRemoteDirectory] = useState(
+    endpoint?.remoteDirectory || '/ZeroTally'
+  );
+  const [allowInsecureHttp, setAllowInsecureHttp] = useState(
+    endpoint?.allowInsecureHttp ?? false
+  );
   const [activePresetId, setActivePresetId] = useState<string>('custom');
 
   const [testing, setTesting] = useState(false);
@@ -61,17 +67,19 @@ export function WebDavConfigSheet({
 
   if (visible && !prevVisible) {
     setPrevVisible(true);
-    setServerUrl(config.serverUrl);
-    setUsername(config.username);
+    setName(endpoint?.name ?? '');
+    setServerUrl(endpoint?.serverUrl ?? '');
+    setUsername(endpoint?.username ?? '');
     setPassword('');
     setShowPassword(false);
-    setRemoteDirectory(config.remoteDirectory || '/ZeroTally');
-    setAllowInsecureHttp(config.allowInsecureHttp);
+    setRemoteDirectory(endpoint?.remoteDirectory || '/ZeroTally');
+    setAllowInsecureHttp(endpoint?.allowInsecureHttp ?? false);
     setFeedback(null);
 
-    if (config.serverUrl.includes('jianguoyun.com')) {
+    const url = endpoint?.serverUrl ?? '';
+    if (url.includes('jianguoyun.com')) {
       setActivePresetId('jianguoyun');
-    } else if (config.serverUrl.includes('/remote.php/dav')) {
+    } else if (url.includes('/remote.php/dav')) {
       setActivePresetId('nextcloud');
     } else {
       setActivePresetId('custom');
@@ -81,14 +89,17 @@ export function WebDavConfigSheet({
   }
 
   const busy = testing || saving;
+  const isEditing = endpoint !== null;
 
-  const buildInput = (): SaveWebDavInput => ({
+  const buildInput = (): SaveWebDavEndpointInput => ({
+    id: endpoint?.id,
+    name: name.trim() || undefined,
     serverUrl,
     username,
     password: password || undefined,
     remoteDirectory,
     allowInsecureHttp,
-    enabled: true,
+    enabled: endpoint?.enabled ?? true,
   });
 
   const handleSelectPreset = (presetId: string) => {
@@ -145,7 +156,7 @@ export function WebDavConfigSheet({
       hapticWarning();
       setFeedback({
         tone: 'error',
-        message: err instanceof Error ? err.message : '保存配置失败',
+        message: err instanceof Error ? err.message : '保存备份点失败',
       });
     } finally {
       setSaving(false);
@@ -153,19 +164,21 @@ export function WebDavConfigSheet({
   };
 
   const activePreset = WEBDAV_PRESETS.find((item) => item.id === activePresetId);
-  const canDisconnect = hasSavedPassword || config.serverUrl.length > 0;
+  const namePlaceholder = serverUrl.trim()
+    ? `默认：${inferWebDavEndpointName(serverUrl)}`
+    : '如 坚果云、家庭 NAS（留空自动命名）';
 
   return (
     <BottomSheet
       ref={sheetRef}
       visible={visible}
       onClose={onClose}
-      title="配置 WebDAV"
+      title={isEditing ? '编辑 WebDAV 备份点' : '添加 WebDAV 备份点'}
       subtitle="密码由系统硬件安全区加密存储"
       expandable
       scrollable
       avoidKeyboard
-      collapsedRatio={0.74}
+      collapsedRatio={0.76}
       contentContainerStyle={{
         paddingHorizontal: theme.spacing.lg,
         paddingTop: theme.spacing.sm,
@@ -195,7 +208,7 @@ export function WebDavConfigSheet({
             style={styles.footerBtn}
           />
           <Button
-            label="保存配置"
+            label={isEditing ? '保存修改' : '添加备份点'}
             variant="primary"
             loading={saving}
             disabled={testing}
@@ -205,6 +218,40 @@ export function WebDavConfigSheet({
         </View>
       }
     >
+      {/* 备份点名称 */}
+      <View style={{ gap: theme.spacing.xs }}>
+        <Text
+          style={{
+            color: theme.colors.textSecondary,
+            fontSize: theme.fontSize.xs,
+            fontWeight: theme.fontWeight.semibold,
+          }}
+        >
+          备份点名称
+        </Text>
+        <TextInput
+          value={name}
+          onChangeText={(text) => {
+            setName(text);
+            setFeedback(null);
+          }}
+          placeholder={namePlaceholder}
+          placeholderTextColor={theme.colors.textMuted}
+          maxLength={32}
+          editable={!busy}
+          style={[
+            styles.input,
+            {
+              color: theme.colors.text,
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.borderStrong,
+              borderRadius: theme.radius.md,
+              fontSize: theme.fontSize.sm,
+            },
+          ]}
+        />
+      </View>
+
       {/* 常用服务快捷预设 */}
       <View style={{ gap: theme.spacing.xs }}>
         <Text
@@ -359,7 +406,11 @@ export function WebDavConfigSheet({
               setPassword(text);
               setFeedback(null);
             }}
-            placeholder={hasSavedPassword ? '已加密保存，留空保持不变' : '请输入密码或应用密码'}
+            placeholder={
+              isEditing && hasSavedPassword
+                ? '已加密保存，留空保持不变'
+                : '请输入密码或应用密码'
+            }
             placeholderTextColor={theme.colors.textMuted}
             secureTextEntry={!showPassword}
             autoCapitalize="none"
@@ -512,21 +563,21 @@ export function WebDavConfigSheet({
         </View>
       ) : null}
 
-      {canDisconnect ? (
+      {isEditing && onRequestRemove ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="断开 WebDAV 并清除密码"
+          accessibilityLabel="删除该 WebDAV 备份点并清除密码"
           disabled={busy}
           onPress={() => {
             hapticLight();
-            sheetRef.current?.dismiss(onRequestDisconnect);
+            sheetRef.current?.dismiss(onRequestRemove);
           }}
           style={({ pressed }) => [
             styles.disconnectBtn,
             pressed && { opacity: theme.opacity.pressed },
           ]}
         >
-          <AppIcon name="unlink-outline" size={16} color={theme.colors.expense} />
+          <AppIcon name="trash-outline" size={16} color={theme.colors.expense} />
           <Text
             style={{
               color: theme.colors.expense,
@@ -534,7 +585,7 @@ export function WebDavConfigSheet({
               fontWeight: theme.fontWeight.semibold,
             }}
           >
-            断开连接并清除加密密码
+            删除备份点并清除加密密码
           </Text>
         </Pressable>
       ) : null}

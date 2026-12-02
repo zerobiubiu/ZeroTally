@@ -12,6 +12,7 @@ import type { ThemePreference } from '../../theme/theme-context';
 const THEME_PREFERENCE_KEY = 'theme_preference';
 export const DIAGNOSTICS_CONFIG_KEY = 'diagnostics_config';
 const CLOUD_BACKUP_CONFIG_KEY = 'cloud_backup_config';
+export const SETTLE_CATEGORY_MEMORY_KEY = 'settle_category_memory_v1';
 
 /**
  * 允许随全量备份导出/恢复的非敏感配置键白名单：
@@ -29,6 +30,7 @@ export const EXPORTABLE_SETTING_KEYS: readonly string[] = [
   'privacy_security_config_v1',
   'onboarding_tips_seen_v1',
   'categories_seeded_version',
+  SETTLE_CATEGORY_MEMORY_KEY,
 ];
 
 const EXPORTABLE_SETTING_KEY_SET = new Set(EXPORTABLE_SETTING_KEYS);
@@ -42,6 +44,7 @@ export const LEDGER_REFERENCING_SETTING_KEYS: readonly string[] = [
   'recurring_plans_v1',
   'reimbursement_config_v1',
   'reimbursement_records_v1',
+  SETTLE_CATEGORY_MEMORY_KEY,
 ];
 
 /**
@@ -113,26 +116,34 @@ function snapshotSettingValue(key: string, value: string | null): Record<string,
   }
   const obj = parsed as Record<string, unknown>;
   if (key === CLOUD_BACKUP_CONFIG_KEY) {
-    const channel = (raw: unknown): Record<string, unknown> => {
+    const summarizeEndpoint = (raw: unknown): Record<string, unknown> => {
       const c = (raw ?? {}) as Record<string, unknown>;
       const identity = [c.serverUrl, c.username, c.clientId, c.accountEmail, c.folderId];
       return {
+        id: c.id ?? null,
+        provider: c.provider ?? null,
         enabled: c.enabled,
         configured: identity.some((item) => typeof item === 'string' && item.length > 0),
         connectionFingerprint: computeJsonChecksum(identity.map((item) => item ?? null)),
         remoteDirectory: c.remoteDirectory ?? null,
+        folderName: c.folderName ?? null,
         allowInsecureHttp: c.allowInsecureHttp ?? null,
         lastBackupAt: c.lastBackupAt ?? null,
         lastStatus: c.lastStatus ?? null,
         lastError: c.lastError ?? null,
       };
     };
+    if (Array.isArray(obj.endpoints)) {
+      return {
+        present: true,
+        endpointCount: obj.endpoints.length,
+        endpoints: obj.endpoints.map(summarizeEndpoint),
+      };
+    }
     return {
       present: true,
-      autoBackupEnabled: obj.autoBackupEnabled,
-      maxSnapshots: obj.maxSnapshots,
-      webdav: channel(obj.webdav),
-      googleDrive: channel(obj.googleDrive),
+      webdav: summarizeEndpoint(obj.webdav),
+      googleDrive: summarizeEndpoint(obj.googleDrive),
     };
   }
   return { present: true, ...obj };
@@ -235,4 +246,55 @@ export async function setDiagnosticConfig(
     event: 'config_updated',
     ...options,
   });
+}
+
+/** 平账生成记录时的最近所选分类记忆（收入 / 支出分别记忆） */
+export interface SettleCategoryMemory {
+  incomeCategoryId: string | null;
+  expenseCategoryId: string | null;
+}
+
+export function parseSettleCategoryMemory(raw: string | null): SettleCategoryMemory {
+  if (!raw) {
+    return { incomeCategoryId: null, expenseCategoryId: null };
+  }
+  try {
+    const obj = JSON.parse(raw) as Record<string, unknown>;
+    return {
+      incomeCategoryId:
+        typeof obj.incomeCategoryId === 'string' && obj.incomeCategoryId.trim()
+          ? obj.incomeCategoryId.trim()
+          : null,
+      expenseCategoryId:
+        typeof obj.expenseCategoryId === 'string' && obj.expenseCategoryId.trim()
+          ? obj.expenseCategoryId.trim()
+          : null,
+    };
+  } catch {
+    return { incomeCategoryId: null, expenseCategoryId: null };
+  }
+}
+
+export async function getSettleCategoryMemory(db: SqlExecutor): Promise<SettleCategoryMemory> {
+  return parseSettleCategoryMemory(await getAppSetting(db, SETTLE_CATEGORY_MEMORY_KEY));
+}
+
+export async function saveSettleCategoryMemory(
+  db: SqlExecutor,
+  patch: Partial<SettleCategoryMemory>,
+  updatedAt?: string,
+  options?: SetAppSettingOptions
+): Promise<SettleCategoryMemory> {
+  const current = await getSettleCategoryMemory(db);
+  const next: SettleCategoryMemory = {
+    incomeCategoryId:
+      patch.incomeCategoryId !== undefined ? patch.incomeCategoryId : current.incomeCategoryId,
+    expenseCategoryId:
+      patch.expenseCategoryId !== undefined ? patch.expenseCategoryId : current.expenseCategoryId,
+  };
+  await setAppSetting(db, SETTLE_CATEGORY_MEMORY_KEY, JSON.stringify(next), updatedAt, {
+    event: 'settle_category_memory_updated',
+    ...options,
+  });
+  return next;
 }

@@ -17,11 +17,11 @@ import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSh
 import { EmptyState } from '../../../shared/ui/EmptyState';
 import { useTheme } from '../../../theme/theme-context';
 import { formatCloudTimestamp, formatSnapshotSize, isAutoCloudSnapshotFilename } from '../rules';
-import type { CloudProviderId, CloudSnapshotItem } from '../types';
+import type { CloudSnapshotItem } from '../types';
 
 export interface CloudSnapshotsSheetProps {
   visible: boolean;
-  provider: CloudProviderId | null;
+  endpointName: string | null;
   snapshots: readonly CloudSnapshotItem[];
   loading: boolean;
   error: string | null;
@@ -33,7 +33,7 @@ export interface CloudSnapshotsSheetProps {
 
 export function CloudSnapshotsSheet({
   visible,
-  provider,
+  endpointName,
   snapshots,
   loading,
   error,
@@ -45,18 +45,18 @@ export function CloudSnapshotsSheet({
   const { theme } = useTheme();
   const sheetRef = useRef<BottomSheetHandle>(null);
 
-  const providerTitle = provider === 'google-drive' ? 'Google Drive' : 'WebDAV';
+  const titlePrefix = endpointName?.trim() || '云备份';
 
   return (
     <BottomSheet
       ref={sheetRef}
       visible={visible}
       onClose={onClose}
-      title={`${providerTitle} 历史快照`}
+      title={`${titlePrefix} · 快照`}
       subtitle={
         loading
           ? '正在读取云端文件列表…'
-          : `共 ${snapshots.length} 份可用备份，选择任意版本校验并恢复`
+          : `共 ${snapshots.length} 份可用备份`
       }
       expandable
       scrollable
@@ -109,7 +109,7 @@ export function CloudSnapshotsSheet({
         <View style={styles.loadingWrap}>
           <ActivityIndicator size="small" color={theme.colors.action} />
           <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.sm }}>
-            正在从 {providerTitle} 拉取快照…
+            正在拉取快照…
           </Text>
         </View>
       ) : error ? (

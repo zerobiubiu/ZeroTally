@@ -126,6 +126,8 @@ export function ConfirmDialog({
             theme.elevation.floating,
             {
               backgroundColor: theme.colors.surfaceRaised,
+              borderColor: theme.colors.border,
+              borderWidth: theme.mode === 'dark' ? theme.borderWidth.hairline : 0,
               borderRadius: theme.radius.lg,
               padding: theme.spacing.lg,
               opacity: opacityAnim,

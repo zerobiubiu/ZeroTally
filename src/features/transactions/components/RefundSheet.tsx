@@ -5,7 +5,7 @@
  * - 交互形态：基于统一 BottomSheet（内置软键盘避让 + 顶部抓手/标题栏随时跟手下拉关闭），日期选择器平级挂载避免 Android 嵌套 Modal
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../../db/database-context';
 import {
@@ -25,6 +25,7 @@ import { AppIcon } from '../../../shared/ui/AppIcon';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import { Button } from '../../../shared/ui/Button';
 import { useTheme } from '../../../theme/theme-context';
+import { AccountListPickerView } from '../../accounts/components/AccountListPickerView';
 import { listAccounts } from '../../accounts/service';
 import type { Account } from '../../accounts/types';
 import {
@@ -78,8 +79,16 @@ export function RefundSheet({
   const [saving, setSaving] = useState(false);
   const [dateSheetOpen, setDateSheetOpen] = useState(false);
   const [accountUsage, setAccountUsage] = useState<Record<string, number>>({});
+  const [step, setStep] = useState<'main' | 'account'>('main');
 
   const visible = target !== null;
+  const [prevVisible, setPrevVisible] = useState(false);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setStep('main');
+    }
+  }
 
   useEffect(() => {
     if (!target) {
@@ -245,36 +254,60 @@ export function RefundSheet({
         ref={sheetRef}
         visible={visible}
         onClose={onClose}
-        title={isEdit ? '编辑退款' : '记录退款'}
+        onHardwareBack={() => {
+          if (step === 'account') {
+            setStep('main');
+            return true;
+          }
+          return false;
+        }}
+        title={step === 'account' ? undefined : isEdit ? '编辑退款' : '记录退款'}
         backdropLabel="关闭退款弹窗"
-        expandable
+        expandable={step !== 'account'}
         collapsedRatio={0.68}
-        scrollable
-        avoidKeyboard
-        includeBottomInset={false}
-        contentContainerStyle={{ padding: theme.spacing.lg }}
+        scrollable={step !== 'account'}
+        dragHandleOnly={step === 'account'}
+        avoidKeyboard={step !== 'account'}
+        includeBottomInset={step === 'account'}
+        contentContainerStyle={step === 'account' ? undefined : { padding: theme.spacing.lg }}
         footer={
-          <View
-            style={[
-              styles.footerBar,
-              {
-                borderTopColor: theme.colors.border,
-                borderTopWidth: theme.borderWidth.hairline,
-                paddingHorizontal: theme.spacing.lg,
-                paddingTop: theme.spacing.md,
-                paddingBottom: Math.max(insets.bottom, theme.spacing.lg),
-              },
-            ]}
-          >
-            <Button
-              label={isEdit ? '保存修改' : '确认退款'}
-              onPress={() => void handleSubmit()}
-              loading={saving}
-              disabled={saving}
-            />
-          </View>
+          step === 'account' ? undefined : (
+            <View
+              style={[
+                styles.footerBar,
+                {
+                  borderTopColor: theme.colors.border,
+                  borderTopWidth: theme.borderWidth.hairline,
+                  paddingHorizontal: theme.spacing.lg,
+                  paddingTop: theme.spacing.md,
+                  paddingBottom: Math.max(insets.bottom, theme.spacing.lg),
+                },
+              ]}
+            >
+              <Button
+                label={isEdit ? '保存修改' : '确认退款'}
+                onPress={() => void handleSubmit()}
+                loading={saving}
+                disabled={saving}
+              />
+            </View>
+          )
         }
       >
+        {step === 'account' ? (
+          <AccountListPickerView
+            accounts={orderedAccounts}
+            selectedAccountId={accountId}
+            title="选择退回账户"
+            backLabel="返回"
+            onSelect={(nextId) => {
+              setAccountId(nextId);
+              setStep('main');
+            }}
+            onBack={() => setStep('main')}
+          />
+        ) : (
+          <>
             {/* 原支出概览 */}
             {originalExpense ? (
               <View
@@ -436,7 +469,7 @@ export function RefundSheet({
               </View>
             </View>
 
-            {/* 退回账户 */}
+            {/* 退回账户（点按进入二级账户垂直选择视图） */}
             <View style={{ marginTop: theme.spacing.lg }}>
               <Text
                 style={{
@@ -448,47 +481,37 @@ export function RefundSheet({
               >
                 退回账户
               </Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={{ gap: theme.spacing.sm }}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="选择退回账户"
+                onPress={() => {
+                  Keyboard.dismiss();
+                  hapticLight();
+                  setStep('account');
+                }}
+                style={({ pressed }) => [
+                  styles.accountPickerRow,
+                  {
+                    backgroundColor: theme.colors.surface,
+                    borderColor: theme.colors.border,
+                    borderRadius: theme.radius.md,
+                  },
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
               >
-                {orderedAccounts.map((acc) => {
-                  const selected = acc.id === accountId;
-                  return (
-                    <Pressable
-                      key={acc.id}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      onPress={() => setAccountId(acc.id)}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: selected
-                            ? theme.colors.actionSubtle
-                            : theme.colors.surface,
-                          borderColor: selected ? theme.colors.action : theme.colors.border,
-                          borderRadius: theme.radius.full,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: selected
-                            ? theme.colors.actionTextOnSubtle
-                            : theme.colors.textSecondary,
-                          fontSize: theme.fontSize.sm,
-                          fontWeight: selected
-                            ? theme.fontWeight.semibold
-                            : theme.fontWeight.regular,
-                        }}
-                      >
-                        {acc.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    flex: 1,
+                    color: accountId ? theme.colors.text : theme.colors.placeholder,
+                    fontSize: theme.fontSize.sm,
+                    fontWeight: theme.fontWeight.semibold,
+                  }}
+                >
+                  {orderedAccounts.find((a) => a.id === accountId)?.name ?? '请选择退回账户'}
+                </Text>
+                <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
+              </Pressable>
             </View>
 
             {/* 退款日期 */}
@@ -644,6 +667,8 @@ export function RefundSheet({
                 </Text>
               </View>
             ) : null}
+          </>
+        )}
       </BottomSheet>
 
       <DatePickerSheet
@@ -678,6 +703,14 @@ const styles = StyleSheet.create({
   clearAmountBtn: {
     marginLeft: 6,
     padding: 2,
+  },
+  accountPickerRow: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
   },
   chip: {
     minHeight: 36,

@@ -425,23 +425,34 @@ describe('db 历史版本增量迁移', () => {
     const legacy = conn.db;
     try {
       const now = new Date().toISOString();
-      // 直接以当前 Schema 建库后模拟 v6 存量：手工造 loan / investment / stored 前身账户
+      // 直接以当前 Schema 建库后回退 transactions 表结构与版本标记模拟 v6 存量
       await initializeSchema(legacy);
       await legacy.run(
         `INSERT INTO accounts (id, name, kind, category, template_type, balance_cents, include_in_net_worth, include_in_total_assets, icon, color, note, is_archived, sort_order, created_at, updated_at)
          VALUES ('acc_loan_old', '旧借款', 'liability', 'loan', 'funds', -100000, 1, 0, 'receipt-outline', '#C25A00', '', 0, 10, ?, ?)`,
         [now, now]
       );
-      // 回退到 v6 版本标记并还原旧 template_type 语义，重跑迁移验证幂等回填
       await legacy.run('DELETE FROM schema_migrations WHERE version >= 7');
+      await legacy.exec('PRAGMA foreign_keys = OFF;');
       await legacy.exec(`
-        DROP INDEX idx_transactions_fee_of_id;
-        ALTER TABLE transactions DROP COLUMN fee_of_id;
-        ALTER TABLE transactions DROP COLUMN cycle_statement_date;
-        ALTER TABLE transactions DROP COLUMN counterparty;
+        DROP TABLE transactions;
+        CREATE TABLE transactions (
+          id TEXT PRIMARY KEY NOT NULL,
+          type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer', 'refund', 'repayment')),
+          amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+          category_id TEXT REFERENCES categories(id),
+          account_id TEXT NOT NULL REFERENCES accounts(id),
+          to_account_id TEXT REFERENCES accounts(id),
+          refund_of_id TEXT REFERENCES transactions(id),
+          occurred_on TEXT NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
       `);
+      await legacy.exec('PRAGMA foreign_keys = ON;');
       await legacy.run('UPDATE accounts SET template_type = ? WHERE id = ?', ['funds', 'acc_loan_old']);
-      // v7 重建按 category 回填：loan → debt
+      // v7 重建按 category 回填：loan → debt，并继续平滑升至当前最新版
       await initializeSchema(legacy);
       const loan = await legacy.getFirst<{ template_type: string; include_in_net_worth: number }>(
         'SELECT template_type, include_in_net_worth FROM accounts WHERE id = ?',
@@ -457,19 +468,31 @@ describe('db 历史版本增量迁移', () => {
     }
   });
 
-  it('v7 → v8 升级：手续费按备注回填关联并清掉内部 ID，其余流水不受影响', async () => {
+  it('v7 → v8 → v9 → v10 升级：手续费回填关联、扩容 adjustment 调账约束与信用出账日规则列', async () => {
     const conn = createNodeTestDatabase(':memory:');
     const legacy = conn.db;
     try {
       const now = new Date().toISOString();
       await initializeSchema(legacy);
+      await legacy.exec('PRAGMA foreign_keys = OFF;');
       await legacy.exec(`
-        DROP INDEX idx_transactions_fee_of_id;
-        ALTER TABLE transactions DROP COLUMN fee_of_id;
-        ALTER TABLE transactions DROP COLUMN cycle_statement_date;
-        ALTER TABLE transactions DROP COLUMN counterparty;
-        DELETE FROM schema_migrations WHERE version = 8;
+        DROP TABLE transactions;
+        CREATE TABLE transactions (
+          id TEXT PRIMARY KEY NOT NULL,
+          type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer', 'refund', 'repayment')),
+          amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+          category_id TEXT REFERENCES categories(id),
+          account_id TEXT NOT NULL REFERENCES accounts(id),
+          to_account_id TEXT REFERENCES accounts(id),
+          refund_of_id TEXT REFERENCES transactions(id),
+          occurred_on TEXT NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        DELETE FROM schema_migrations WHERE version >= 8;
       `);
+      await legacy.exec('PRAGMA foreign_keys = ON;');
       for (const [id, kind, category, template] of [
         ['acc_c', 'liability', 'credit', 'credit'],
         ['acc_b', 'asset', 'bank', 'funds'],
@@ -497,13 +520,86 @@ describe('db 历史版本增量迁移', () => {
 
       await initializeSchema(legacy);
       const rows = await legacy.getAll(
-        'SELECT id, fee_of_id, note, counterparty FROM transactions WHERE type = ? ORDER BY id',
+        'SELECT id, fee_of_id, note, counterparty, adjustment_kind, adjustment_delta_cents FROM transactions WHERE type = ? ORDER BY id',
         ['expense']
       );
       expect(rows).toEqual([
-        { id: 'fee', fee_of_id: 'tx_12', note: '还款手续费', counterparty: '' },
-        { id: 'plain', fee_of_id: null, note: '还款手续费 手工记的', counterparty: '' },
+        {
+          id: 'fee',
+          fee_of_id: 'tx_12',
+          note: '还款手续费',
+          counterparty: '',
+          adjustment_kind: null,
+          adjustment_delta_cents: null,
+        },
+        {
+          id: 'plain',
+          fee_of_id: null,
+          note: '还款手续费 手工记的',
+          counterparty: '',
+          adjustment_kind: null,
+          adjustment_delta_cents: null,
+        },
       ]);
+
+      // v9 合法 adjustment 写入通过
+      await legacy.run(
+        `INSERT INTO transactions (
+           id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
+           fee_of_id, cycle_statement_date, counterparty,
+           adjustment_kind, adjustment_delta_cents, balance_before_cents, balance_after_cents,
+           occurred_on, note, created_at, updated_at
+         ) VALUES ('tx_adj_ok', 'adjustment', 500, NULL, 'acc_b', NULL, NULL, NULL, NULL, '', 'settle', -500, 1000, 500, '2026-12-01', '', ?, ?)`,
+        [now, now]
+      );
+
+      // 非法 adjustment（差额绝对值不等于 amount_cents / 前后余额差不等 delta / 携带分类）被 CHECK 拦截
+      await expect(
+        legacy.run(
+          `INSERT INTO transactions (
+             id, type, amount_cents, category_id, account_id,
+             adjustment_kind, adjustment_delta_cents, balance_before_cents, balance_after_cents,
+             occurred_on, note, created_at, updated_at
+           ) VALUES ('tx_adj_bad1', 'adjustment', 500, NULL, 'acc_b', 'settle', 400, 0, 400, '2026-12-01', '', ?, ?)`,
+          [now, now]
+        )
+      ).rejects.toThrow();
+
+      await expect(
+        legacy.run(
+          `INSERT INTO transactions (
+             id, type, amount_cents, category_id, account_id,
+             adjustment_kind, adjustment_delta_cents, balance_before_cents, balance_after_cents,
+             occurred_on, note, created_at, updated_at
+           ) VALUES ('tx_adj_bad2', 'adjustment', 500, NULL, 'acc_b', 'opening', 500, 100, 500, '2026-12-01', '', ?, ?)`,
+          [now, now]
+        )
+      ).rejects.toThrow();
+
+      await expect(
+        legacy.run(
+          `INSERT INTO transactions (
+             id, type, amount_cents, category_id, account_id,
+             adjustment_kind, adjustment_delta_cents, balance_before_cents, balance_after_cents,
+             occurred_on, note, created_at, updated_at
+           ) VALUES ('tx_adj_bad3', 'adjustment', 500, 'cat', 'acc_b', 'interest', 500, 0, 500, '2026-12-01', '', ?, ?)`,
+          [now, now]
+        )
+      ).rejects.toThrow();
+
+      const fkIssues = await legacy.getAll('PRAGMA foreign_key_check;');
+      expect(fkIssues).toHaveLength(0);
+
+      // v10：accounts 表新增 statement_day_rule 列，老账户自动默认 'next' 且 CHECK 拦截非法值
+      const accRule = await legacy.getFirst<{ statement_day_rule: string }>(
+        'SELECT statement_day_rule FROM accounts WHERE id = ?',
+        ['acc_b']
+      );
+      expect(accRule?.statement_day_rule).toBe('next');
+      await legacy.run("UPDATE accounts SET statement_day_rule = 'current' WHERE id = ?", ['acc_b']);
+      await expect(
+        legacy.run("UPDATE accounts SET statement_day_rule = 'invalid' WHERE id = ?", ['acc_b'])
+      ).rejects.toThrow();
     } finally {
       conn.close();
     }

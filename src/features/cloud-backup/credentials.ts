@@ -1,3 +1,7 @@
+import {
+  LEGACY_GOOGLE_DRIVE_ENDPOINT_ID,
+  LEGACY_WEBDAV_ENDPOINT_ID,
+} from './config-repository';
 import type { CloudCredentialStore, GoogleDriveTokenSet } from './types';
 
 /**
@@ -31,35 +35,53 @@ export function parseStoredGoogleTokens(raw: string | null): GoogleDriveTokenSet
 }
 
 /**
- * 纯内存凭据存储，供 Node Vitest 单元测试注入使用。
+ * 纯内存凭据存储，供 Node Vitest 单元测试注入使用（支持多备份点按 ID 隔离，并兼容旧单槽位初始值）。
  */
 export function createMemoryCredentialStore(initial?: {
   webdavPassword?: string | null;
   googleDriveTokens?: GoogleDriveTokenSet | null;
+  webdavPasswordsById?: Record<string, string>;
+  googleDriveTokensById?: Record<string, GoogleDriveTokenSet>;
 }): CloudCredentialStore {
-  let webdavPassword: string | null = initial?.webdavPassword ?? null;
-  let googleTokens: GoogleDriveTokenSet | null = initial?.googleDriveTokens
-    ? { ...initial.googleDriveTokens }
-    : null;
+  const webdavPasswords = new Map<string, string>();
+  const googleTokens = new Map<string, GoogleDriveTokenSet>();
+
+  if (initial?.webdavPassword) {
+    webdavPasswords.set(LEGACY_WEBDAV_ENDPOINT_ID, initial.webdavPassword);
+  }
+  if (initial?.googleDriveTokens) {
+    googleTokens.set(LEGACY_GOOGLE_DRIVE_ENDPOINT_ID, { ...initial.googleDriveTokens });
+  }
+  if (initial?.webdavPasswordsById) {
+    for (const [id, pwd] of Object.entries(initial.webdavPasswordsById)) {
+      webdavPasswords.set(id, pwd);
+    }
+  }
+  if (initial?.googleDriveTokensById) {
+    for (const [id, tokens] of Object.entries(initial.googleDriveTokensById)) {
+      googleTokens.set(id, { ...tokens });
+    }
+  }
 
   return {
-    async getWebDavPassword() {
-      return webdavPassword;
+    async getWebDavPassword(endpointId: string) {
+      return webdavPasswords.get(endpointId) ?? null;
     },
-    async setWebDavPassword(password: string) {
-      webdavPassword = password;
+    async setWebDavPassword(endpointId: string, password: string) {
+      webdavPasswords.set(endpointId, password);
     },
-    async deleteWebDavPassword() {
-      webdavPassword = null;
+    async deleteWebDavPassword(endpointId: string) {
+      webdavPasswords.delete(endpointId);
     },
-    async getGoogleDriveTokens() {
-      return googleTokens ? { ...googleTokens } : null;
+    async getGoogleDriveTokens(endpointId: string) {
+      const stored = googleTokens.get(endpointId);
+      return stored ? { ...stored } : null;
     },
-    async setGoogleDriveTokens(tokens: GoogleDriveTokenSet) {
-      googleTokens = { ...tokens };
+    async setGoogleDriveTokens(endpointId: string, tokens: GoogleDriveTokenSet) {
+      googleTokens.set(endpointId, { ...tokens });
     },
-    async deleteGoogleDriveTokens() {
-      googleTokens = null;
+    async deleteGoogleDriveTokens(endpointId: string) {
+      googleTokens.delete(endpointId);
     },
   };
 }

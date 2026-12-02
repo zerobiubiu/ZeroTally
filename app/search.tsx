@@ -11,7 +11,6 @@ import {
   FlatList,
   Keyboard,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -68,6 +67,7 @@ const TYPE_OPTIONS: readonly { value: TransactionType | 'all'; label: string }[]
   { value: 'transfer', label: '转账' },
   { value: 'refund', label: '退款' },
   { value: 'repayment', label: '还款' },
+  { value: 'adjustment', label: '调账' },
 ];
 
 type SearchFlatRow =
@@ -84,7 +84,8 @@ function parseTypeParam(raw: string | undefined): TransactionType | 'all' {
     raw === 'income' ||
     raw === 'transfer' ||
     raw === 'refund' ||
-    raw === 'repayment'
+    raw === 'repayment' ||
+    raw === 'adjustment'
   ) {
     return raw;
   }
@@ -524,14 +525,9 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
         </Pressable>
       </View>
 
-      {/* 快捷类型胶囊栏 + 已选高级筛选标签 */}
+      {/* 快捷类型胶囊栏 + 已选高级筛选标签（折行展示，无横向滑动） */}
       <View style={{ backgroundColor: theme.colors.surfaceRaised, paddingBottom: 10 }}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={styles.typeStrip}
-        >
+        <View style={styles.typeStrip}>
           {TYPE_OPTIONS.map((opt) => {
             const active = selectedType === opt.value;
             return (
@@ -568,14 +564,10 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
               </Pressable>
             );
           })}
-        </ScrollView>
+        </View>
 
         {activeTags.length > 0 ? (
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={[styles.typeStrip, { marginTop: 8 }]}
-          >
+          <View style={[styles.typeStrip, { marginTop: 8 }]}>
             {activeTags.map((tag) => (
               <Pressable
                 key={tag.key}
@@ -618,7 +610,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
             >
               <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>重置</Text>
             </Pressable>
-          </ScrollView>
+          </View>
         ) : null}
       </View>
 
@@ -1137,6 +1129,8 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   typeStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
     paddingHorizontal: 16,
     paddingTop: 8,
     gap: 8,

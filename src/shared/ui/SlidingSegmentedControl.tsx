@@ -207,7 +207,7 @@ export function SlidingSegmentedControl<T extends string>({
   const trackBg = trackTone === 'surface' ? theme.colors.surface : theme.colors.surfaceRaised;
   const thumbBg = activeOption?.activeBackgroundColor ?? theme.colors.actionSubtle;
   const thumbBorderColor =
-    theme.mode === 'dark' ? 'rgba(255, 255, 255, 0.09)' : 'rgba(17, 18, 31, 0.06)';
+    theme.mode === 'dark' ? 'rgba(237, 242, 247, 0.13)' : 'rgba(17, 18, 31, 0.06)';
   const resolvedFontSize =
     textSize === 'xs'
       ? theme.fontSize.xs

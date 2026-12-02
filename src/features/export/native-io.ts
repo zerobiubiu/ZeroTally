@@ -46,15 +46,24 @@ export async function pickJsonFileText(): Promise<{
   content?: string;
 }> {
   try {
+    // expo-file-system 58 的对象参数重载固定返回 PickSingleFileResult（{ result, canceled }）
     const picked = await File.pickFileAsync({
       mimeTypes: ['application/json', 'text/plain', '*/*'],
     });
-    const file = Array.isArray(picked) ? picked[0] : picked;
-    if (!file) {
+    if (picked.canceled || !picked.result) {
       return { cancelled: true };
     }
+    const file = picked.result;
     const content = await file.text();
-    const rawName = file.name || decodeURIComponent(file.uri.split('/').pop() ?? 'backup.json');
+    let rawName = file.name;
+    if (!rawName) {
+      const tail = file.uri.split('/').pop() ?? 'backup.json';
+      try {
+        rawName = decodeURIComponent(tail);
+      } catch {
+        rawName = tail;
+      }
+    }
     return {
       cancelled: false,
       filename: rawName,

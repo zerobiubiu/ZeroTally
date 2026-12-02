@@ -29,6 +29,36 @@ export interface BrandIconSpec {
 type BrandSeed = Omit<BrandIconSpec, 'name' | 'lineName'>;
 
 const BRAND_SEEDS: readonly BrandSeed[] = [
+  // ==================== 通用账户（28 项全彩与线框一一对应） ====================
+  { id: 'general-wallet', label: '钱包', keywords: '钱包 通用 零钱 wallet general' },
+  { id: 'general-cash', label: '现金', keywords: '现金 纸币 钞票 cash general' },
+  { id: 'general-card', label: '银行卡', keywords: '银行卡 储蓄卡 借记卡 信用卡 card debit credit' },
+  { id: 'general-mobile-pay', label: '移动支付', keywords: '移动支付 手机支付 扫码 mobile phone pay' },
+  { id: 'general-invest', label: '理财', keywords: '理财 投资 收益 增长 invest wealth' },
+  { id: 'general-institution', label: '机构', keywords: '机构 公司 企业 单位 institution business' },
+  { id: 'general-bill', label: '账单借据', keywords: '账单 借据 欠款 凭证 bill receipt loan' },
+  { id: 'general-multi', label: '综合账户', keywords: '综合账户 其他 多账户 layers multi other' },
+  { id: 'general-piggy', label: '存钱罐', keywords: '存钱罐 储蓄 存款 攒钱 piggy savings' },
+  { id: 'general-bank', label: '银行', keywords: '银行 通用银行 储蓄 bank general' },
+  { id: 'general-safe', label: '保险箱', keywords: '保险箱 定期 储备 备用金 safe vault' },
+  { id: 'general-banknotes', label: '现钞', keywords: '现钞 现金 备用金 banknotes cash' },
+  { id: 'general-chip-card', label: '芯片卡', keywords: '芯片卡 信用卡 银行卡 chip card credit' },
+  { id: 'general-member-card', label: '会员卡', keywords: '会员卡 储值卡 VIP member card' },
+  { id: 'general-gift-card', label: '礼品卡', keywords: '礼品卡 购物卡 储值卡 礼券 gift card stored' },
+  { id: 'general-loan', label: '借款', keywords: '借款 借出 欠款 借贷 loan lent debt' },
+  { id: 'general-cny', label: '人民币', keywords: '人民币 货币 现金 rmb cny yuan' },
+  { id: 'general-usd', label: '美元', keywords: '美元 外币 美金 usd dollar' },
+  { id: 'general-eur', label: '欧元', keywords: '欧元 外币 eur euro' },
+  { id: 'general-jpy', label: '日元', keywords: '日元 外币 jpy yen' },
+  { id: 'general-gbp', label: '英镑', keywords: '英镑 外币 gbp pound' },
+  { id: 'general-gold', label: '黄金', keywords: '黄金 贵金属 积存金 gold' },
+  { id: 'general-stock', label: '股票', keywords: '股票 证券 投资 stock equity' },
+  { id: 'general-fund', label: '基金', keywords: '基金 定投 理财 fund' },
+  { id: 'general-insurance', label: '保险', keywords: '保险 保障 理财险 insurance' },
+  { id: 'general-property', label: '房产资产', keywords: '房产 固定资产 房子 不动产 property house' },
+  { id: 'general-trend', label: '收益趋势', keywords: '收益 趋势 理财 曲线 trend chart' },
+  { id: 'general-salary', label: '薪酬账户', keywords: '薪酬 工资卡 收入 办公 salary briefcase' },
+
   // ==================== 电子支付与金融 App ====================
   { id: 'wechat-pay', label: '微信支付', keywords: '微信 零钱 支付 wechat weixin wx pay' },
   { id: 'wechat-lqt', label: '零钱通', keywords: '微信 零钱通 理财 货币基金 wechat lqt' },

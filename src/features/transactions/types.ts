@@ -2,18 +2,27 @@
  * 支出、收入与转账交易领域类型定义
  */
 
-export type TransactionType = 'expense' | 'income' | 'transfer' | 'refund' | 'repayment';
+export type TransactionType =
+  | 'expense'
+  | 'income'
+  | 'transfer'
+  | 'refund'
+  | 'repayment'
+  | 'adjustment';
+
+/** 余额调账子类型：平账 / 利息入账 / 建户期初余额 */
+export type AdjustmentKind = 'settle' | 'interest' | 'opening';
 
 export interface Transaction {
   id: string;
   type: TransactionType;
-  /** 交易金额（恒为正整数，单位：分） */
+  /** 交易金额（恒为正整数，单位：分）；adjustment 时等于 Math.abs(adjustmentDeltaCents) */
   amountCents: number;
-  /** 支出、收入或退款归属分类 ID（退款沿用原支出分类）；转账与还款为 null */
+  /** 支出、收入或退款归属分类 ID（退款沿用原支出分类）；转账、还款与调账为 null */
   categoryId: string | null;
-  /** 支出账户 / 收入账户 / 转账转出账户 / 退款入账账户 / 还款负债账户 ID */
+  /** 支出账户 / 收入账户 / 转账转出账户 / 退款入账账户 / 还款负债账户 / 调账目标账户 ID */
   accountId: string;
-  /** 转账转入账户 ID 或还款资金来源资产账户 ID（无账户直接还款为 null） */
+  /** 转账转入账户 ID 或还款资金来源资产账户 ID（无账户直接还款与调账为 null） */
   toAccountId: string | null;
   /** 关联的原支出交易 ID；仅 refund 类型非空 */
   refundOfId: string | null;
@@ -23,6 +32,14 @@ export interface Transaction {
   cycleStatementDate: string | null;
   /** 欠款 / 借出账户转账的对方；空串表示沿用账户默认对方 */
   counterparty: string;
+  /** 调账子类型（仅 adjustment 非空）：settle 平账 / interest 利息入账 / opening 期初余额 */
+  adjustmentKind: AdjustmentKind | null;
+  /** 调账有符号余额变动量（分，仅 adjustment 非空且非 0；正数增余额/减欠款，负数减余额/增欠款） */
+  adjustmentDeltaCents: number | null;
+  /** 调账前账户净余额（分，仅 adjustment 可非空） */
+  balanceBeforeCents: number | null;
+  /** 调账后账户净余额（分，仅 adjustment 可非空） */
+  balanceAfterCents: number | null;
   /** 交易日期（YYYY-MM-DD） */
   occurredOn: string;
   note: string;
@@ -47,7 +64,7 @@ export interface TransactionListItem extends Transaction {
 }
 
 export interface CreateTransactionInput {
-  type: Exclude<TransactionType, 'refund' | 'repayment'>;
+  type: Exclude<TransactionType, 'refund' | 'repayment' | 'adjustment'>;
   amountCents: number;
   categoryId: string | null;
   accountId: string;

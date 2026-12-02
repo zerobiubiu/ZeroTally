@@ -22,7 +22,7 @@ import type {
 } from '../accounts/types';
 import type { Category, CategoryType } from '../categories/types';
 import type { QuickTemplate } from '../quick-record/types';
-import type { TransactionListItem, TransactionType } from '../transactions/types';
+import type { AdjustmentKind, TransactionListItem, TransactionType } from '../transactions/types';
 import type {
   ExportedAccount,
   ExportedCategory,
@@ -32,7 +32,7 @@ import type {
   ValidatedLedgerImport,
 } from './types';
 
-export const EXPORT_SCHEMA_VERSION = 7;
+export const EXPORT_SCHEMA_VERSION = 8;
 
 const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
   expense: '支出',
@@ -40,6 +40,7 @@ const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
   transfer: '转账',
   refund: '退款',
   repayment: '还款',
+  adjustment: '调账',
 };
 
 const VALID_ACCOUNT_KINDS: ReadonlySet<string> = new Set<AccountKind>(['asset', 'liability']);
@@ -69,6 +70,12 @@ const VALID_TX_TYPES: ReadonlySet<string> = new Set<TransactionType>([
   'transfer',
   'refund',
   'repayment',
+  'adjustment',
+]);
+const VALID_ADJUSTMENT_KINDS: ReadonlySet<string> = new Set<AdjustmentKind>([
+  'settle',
+  'interest',
+  'opening',
 ]);
 const VALID_THEME_PREFS: ReadonlySet<string> = new Set<ThemePreference>([
   'system',
@@ -127,6 +134,7 @@ export function buildLedgerExportPayload(params: {
     bankBranch: acc.bankBranch,
     openedOn: acc.openedOn,
     statementDay: acc.statementDay,
+    statementDayRule: acc.statementDayRule,
     repaymentDay: acc.repaymentDay,
     creditLimitCents: acc.creditLimitCents,
     counterparty: acc.counterparty,
@@ -187,6 +195,10 @@ export function buildLedgerExportPayload(params: {
     feeOfId: tx.feeOfId,
     cycleStatementDate: tx.cycleStatementDate,
     counterparty: tx.counterparty,
+    adjustmentKind: tx.adjustmentKind,
+    adjustmentDeltaCents: tx.adjustmentDeltaCents,
+    balanceBeforeCents: tx.balanceBeforeCents,
+    balanceAfterCents: tx.balanceAfterCents,
     refundedCents: tx.refundedCents,
     note: tx.note,
     createdAt: tx.createdAt,
@@ -250,7 +262,7 @@ export function buildExportFilename(now: Date = new Date()): string {
 }
 
 /**
- * 严格校验全量账本与配置 JSON（兼容 v1 ~ v7，校验字段类型、引用外键、银行卡规范与完整性校验指纹）。
+ * 严格校验全量账本与配置 JSON（兼容 v1 ~ v8，校验字段类型、引用外键、银行卡规范与完整性校验指纹）。
  */
 export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport {
   let parsed: unknown;
@@ -334,8 +346,19 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
       bankBranch: typeof a.bankBranch === 'string' ? a.bankBranch : '',
       openedOn: typeof a.openedOn === 'string' ? a.openedOn : '',
     });
+    if (
+      a.statementDayRule !== undefined &&
+      a.statementDayRule !== 'next' &&
+      a.statementDayRule !== 'current'
+    ) {
+      throw new Error(`账户「${name}」的 statementDayRule 无效`);
+    }
     const extraInfo = normalizeAccountExtraInfo(templateType, {
       statementDay: typeof a.statementDay === 'number' ? a.statementDay : null,
+      statementDayRule:
+        a.statementDayRule === 'current' || a.statementDayRule === 'next'
+          ? a.statementDayRule
+          : 'next',
       repaymentDay: typeof a.repaymentDay === 'number' ? a.repaymentDay : null,
       creditLimitCents: typeof a.creditLimitCents === 'number' ? a.creditLimitCents : null,
       counterparty: typeof a.counterparty === 'string' ? a.counterparty : null,
@@ -526,11 +549,25 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
         ? t.cycleStatementDate
         : null;
     const counterparty = typeof t.counterparty === 'string' ? t.counterparty.trim() : '';
+    let adjustmentKind: AdjustmentKind | null = null;
+    let adjustmentDeltaCents: number | null = null;
+    let balanceBeforeCents: number | null = null;
+    let balanceAfterCents: number | null = null;
     if (feeOfId !== null && type !== 'expense') {
       throw new Error(`交易 ${id} 不能携带手续费关联`);
     }
     if (cycleStatementDate !== null && (type !== 'repayment' || !isValidIsoDate(cycleStatementDate))) {
       throw new Error(`交易 ${id} 的还款账期无效`);
+    }
+    if (type !== 'adjustment') {
+      if (
+        (t.adjustmentKind !== undefined && t.adjustmentKind !== null) ||
+        (t.adjustmentDeltaCents !== undefined && t.adjustmentDeltaCents !== null) ||
+        (t.balanceBeforeCents !== undefined && t.balanceBeforeCents !== null) ||
+        (t.balanceAfterCents !== undefined && t.balanceAfterCents !== null)
+      ) {
+        throw new Error(`非调账交易 ${id} 不能携带调账字段`);
+      }
     }
 
     if (type === 'transfer') {
@@ -554,6 +591,41 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
       if (toAccountId !== null) {
         throw new Error(`退款交易 ${id} 不能携带转入账户`);
       }
+    } else if (type === 'adjustment') {
+      if (categoryId !== null || toAccountId !== null || refundOfId !== null) {
+        throw new Error(`调账交易 ${id} 不能携带分类、对手账户或退款关联`);
+      }
+      if (typeof t.adjustmentKind !== 'string' || !VALID_ADJUSTMENT_KINDS.has(t.adjustmentKind)) {
+        throw new Error(`调账交易 ${id} 的调账子类型无效`);
+      }
+      if (
+        typeof t.adjustmentDeltaCents !== 'number' ||
+        !Number.isSafeInteger(t.adjustmentDeltaCents) ||
+        t.adjustmentDeltaCents === 0 ||
+        Math.abs(t.adjustmentDeltaCents) !== amountCents
+      ) {
+        throw new Error(`调账交易 ${id} 的变动差额无效`);
+      }
+      const hasBefore = t.balanceBeforeCents !== undefined && t.balanceBeforeCents !== null;
+      const hasAfter = t.balanceAfterCents !== undefined && t.balanceAfterCents !== null;
+      if (hasBefore !== hasAfter) {
+        throw new Error(`调账交易 ${id} 的调账前后余额必须成对存在或同时为空`);
+      }
+      if (hasBefore && hasAfter) {
+        if (
+          typeof t.balanceBeforeCents !== 'number' ||
+          !Number.isSafeInteger(t.balanceBeforeCents) ||
+          typeof t.balanceAfterCents !== 'number' ||
+          !Number.isSafeInteger(t.balanceAfterCents) ||
+          t.balanceAfterCents - t.balanceBeforeCents !== t.adjustmentDeltaCents
+        ) {
+          throw new Error(`调账交易 ${id} 的调账前后余额与差额不一致`);
+        }
+        balanceBeforeCents = t.balanceBeforeCents;
+        balanceAfterCents = t.balanceAfterCents;
+      }
+      adjustmentKind = t.adjustmentKind as AdjustmentKind;
+      adjustmentDeltaCents = t.adjustmentDeltaCents;
     } else {
       const cat = categoryId ? categoryMap.get(categoryId) : undefined;
       if (!cat || cat.type !== type) {
@@ -582,6 +654,10 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
       feeOfId,
       cycleStatementDate,
       counterparty,
+      adjustmentKind,
+      adjustmentDeltaCents,
+      balanceBeforeCents,
+      balanceAfterCents,
       refundedCents: typeof t.refundedCents === 'number' ? t.refundedCents : 0,
       note: typeof t.note === 'string' ? t.note : '',
       createdAt: typeof t.createdAt === 'string' && t.createdAt ? t.createdAt : fallbackNow,

@@ -1,11 +1,12 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 基于全应用统一 BottomSheet（单段不可展开，仅下滑收起）承接平账操作，内置 4×4 数字计算键盘，彻底杜绝唤起系统软键盘
- * - 信息层级：主（顶部当前值对照 + 大号等宽金额读数 + 键盘唯一主色「确认 / =」按钮）、次（实时差额与收支方向提示、勾选「生成平账记录」及可选一级分类）、弱（备注预览与退格/清空键）
- * - 架构边界：纯 UI 组件，金额计算规则归属本模块 settle-keypad-rules.ts，通过 onSubmit 回调交由页面调用 transactions/service.ts 的 settleAccountBalance，不反向依赖 transactions
+ * - 基于全应用统一 BottomSheet 承接平账操作，内置 4×4 数字计算键盘，彻底杜绝唤起系统软键盘
+ * - 信息层级：主（顶部当前值对照 + 大号等宽金额读数 + 键盘唯一主色「确认 / =」按钮）、次（实时差额与方向提示、默认不勾选的「生成平账记录」及二级页面归属分类入口）、弱（备注预览与退格/清空键）
+ * - 二级分类选择与记忆：彻底移除横向滑动条；点按归属分类进入记一笔同款 5 列一二级网格二级选择视图，并持久化记住上次收入/支出平账分类（勾选开关每次仍默认不勾选）
+ * - 架构边界：纯 UI 组件，通过 renderCategoryPicker 插槽由页面注入分类选择器，不反向依赖 categories 或 transactions
  */
 import React, { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   hapticLight,
@@ -22,6 +23,7 @@ import {
 } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import type { Category } from '../../categories/types';
 import {
@@ -33,11 +35,26 @@ import {
 } from '../settle-keypad-rules';
 import type { Account } from '../types';
 
+export interface SettleCategoryPickerRenderProps {
+  type: 'income' | 'expense';
+  selectedCategoryId: string;
+  onConfirm: (categoryId: string) => void;
+  onBack: () => void;
+}
+
 export interface SettleBalanceSheetProps {
   visible: boolean;
   account: Account;
-  /** 全部启用中的收支分类，用于在勾选生成平账记录时选择归属分类 */
+  /** 全部启用中的一二级收支分类，用于在勾选生成平账记录时展示与回退默认分类 */
   categories: readonly Category[];
+  /** 持久化记住的上次平账收入分类 ID */
+  rememberedIncomeCategoryId?: string | null;
+  /** 持久化记住的上次平账支出分类 ID */
+  rememberedExpenseCategoryId?: string | null;
+  /** 用户在二级分类页选中或确认生成平账记录时回调持久化记忆 */
+  onRememberCategory?: (type: 'income' | 'expense', categoryId: string) => void;
+  /** 二级分类选择视图插槽（由页面注入记一笔同款 CategoryPickerView，守住 accounts 与 categories 独立边界） */
+  renderCategoryPicker?: (props: SettleCategoryPickerRenderProps) => React.ReactNode;
   /** 打开时预填目标金额（分，内部净余额口径：负债为负）；如「利息计入余额」预填当前±应计利息 */
   initialTargetCents?: number | null;
   /** 是否为「利息计入余额」通道（确认后将同步更新计息起点） */
@@ -54,6 +71,10 @@ export function SettleBalanceSheet({
   visible,
   account,
   categories,
+  rememberedIncomeCategoryId = null,
+  rememberedExpenseCategoryId = null,
+  onRememberCategory,
+  renderCategoryPicker,
   initialTargetCents,
   interestPosting = false,
   onClose,
@@ -64,6 +85,7 @@ export function SettleBalanceSheet({
   const sheetRef = useRef<BottomSheetHandle>(null);
 
   const [wasVisible, setWasVisible] = useState(visible);
+  const [step, setStep] = useState<'main' | 'category'>('main');
   const [amountExpr, setAmountExpr] = useState('');
   const [generateRecord, setGenerateRecord] = useState(false);
   const [selectedIncomeCatId, setSelectedIncomeCatId] = useState<string>('');
@@ -74,6 +96,7 @@ export function SettleBalanceSheet({
   if (visible !== wasVisible) {
     setWasVisible(visible);
     if (visible) {
+      setStep('main');
       setAmountExpr(
         initialTargetCents !== null && initialTargetCents !== undefined
           ? centsToSettleExpression(
@@ -131,34 +154,80 @@ export function SettleBalanceSheet({
   const canGenerateRecord = !isVirtualTransferOnly && !recordDisallowedByDirection;
   const effectiveGenerateRecord = canGenerateRecord && generateRecord;
 
-  const incomeCategories = useMemo(
-    () => categories.filter((c) => !c.isArchived && c.type === 'income' && c.parentId === null),
+  const activeCategories = useMemo(
+    () => categories.filter((c) => !c.isArchived),
     [categories]
   );
-  const expenseCategories = useMemo(
-    () => categories.filter((c) => !c.isArchived && c.type === 'expense' && c.parentId === null),
-    [categories]
+  const activeCategoryById = useMemo(
+    () => new Map(activeCategories.map((c) => [c.id, c])),
+    [activeCategories]
   );
 
-  const activeTypeCategories = recordType === 'income' ? incomeCategories : expenseCategories;
   const defaultCategoryId = useMemo(() => {
     if (!recordType) {
       return '';
     }
+    // 优先使用持久化记忆的同类型启用分类，再回退「其他收入 / 其他支出」与首个启用一级分类
+    const rememberedId =
+      recordType === 'income' ? rememberedIncomeCategoryId : rememberedExpenseCategoryId;
+    if (rememberedId) {
+      const hit = activeCategoryById.get(rememberedId);
+      if (hit && hit.type === recordType) {
+        return hit.id;
+      }
+    }
     const fallbackId = recordType === 'income' ? 'cat_inc_other' : 'cat_exp_other';
+    const typeRoots = activeCategories.filter(
+      (c) => c.type === recordType && c.parentId === null
+    );
     return (
-      activeTypeCategories.find((c) => c.id === fallbackId)?.id ??
-      activeTypeCategories[0]?.id ??
+      typeRoots.find((c) => c.id === fallbackId)?.id ??
+      typeRoots[0]?.id ??
       ''
     );
-  }, [activeTypeCategories, recordType]);
+  }, [
+    activeCategories,
+    activeCategoryById,
+    recordType,
+    rememberedExpenseCategoryId,
+    rememberedIncomeCategoryId,
+  ]);
 
-  const effectiveCategoryId =
-    recordType === 'income'
-      ? selectedIncomeCatId || defaultCategoryId
-      : recordType === 'expense'
-        ? selectedExpenseCatId || defaultCategoryId
-        : '';
+  const effectiveCategoryId = useMemo(() => {
+    if (!recordType) {
+      return '';
+    }
+    const picked = recordType === 'income' ? selectedIncomeCatId : selectedExpenseCatId;
+    if (picked) {
+      const hit = activeCategoryById.get(picked);
+      if (hit && hit.type === recordType) {
+        return hit.id;
+      }
+    }
+    return defaultCategoryId;
+  }, [
+    activeCategoryById,
+    defaultCategoryId,
+    recordType,
+    selectedExpenseCatId,
+    selectedIncomeCatId,
+  ]);
+
+  const selectedCategory = effectiveCategoryId
+    ? activeCategoryById.get(effectiveCategoryId) ?? null
+    : null;
+  const selectedCategoryDisplayPath = useMemo(() => {
+    if (!selectedCategory) {
+      return '选择分类';
+    }
+    if (!selectedCategory.parentId) {
+      return selectedCategory.name;
+    }
+    const parent = activeCategoryById.get(selectedCategory.parentId);
+    return parent ? `${parent.name} · ${selectedCategory.name}` : selectedCategory.name;
+  }, [activeCategoryById, selectedCategory]);
+
+  const isCategoryPickerStep = step === 'category' && recordType !== null && Boolean(renderCategoryPicker);
 
   const canConfirm = parsedTargetCents !== null && deltaCents !== null && deltaCents !== 0;
 
@@ -238,6 +307,9 @@ export function SettleBalanceSheet({
 
     setSubmitting(true);
     try {
+      if (effectiveGenerateRecord && effectiveCategoryId && recordType) {
+        onRememberCategory?.(recordType, effectiveCategoryId);
+      }
       await onSubmit({
         targetBalanceCents: parsedTargetCents,
         generateRecord: effectiveGenerateRecord,
@@ -335,18 +407,44 @@ export function SettleBalanceSheet({
       ref={sheetRef}
       visible={visible}
       onClose={onClose}
-      title={interestPosting ? '利息计入余额' : '平账'}
+      onHardwareBack={() => {
+        if (isCategoryPickerStep) {
+          setStep('main');
+          return true;
+        }
+        return false;
+      }}
+      title={isCategoryPickerStep ? undefined : interestPosting ? '利息计入余额' : '平账'}
       subtitle={
-        interestPosting
-          ? `${account.name} · 确认后将更新余额并顺延计息起点`
-          : `${account.name} · 当前${isLiability ? '待还' : '余额'} ${formatCentsToYuan(currentDisplayCents)}`
+        isCategoryPickerStep
+          ? undefined
+          : interestPosting
+            ? `${account.name} · 确认后将更新余额并顺延计息起点`
+            : `${account.name} · 当前${isLiability ? '待还' : '余额'} ${formatCentsToYuan(currentDisplayCents)}`
       }
       backdropLabel="关闭平账弹窗"
       expandable={false}
+      dragHandleOnly={isCategoryPickerStep}
       avoidKeyboard={false}
-      includeBottomInset={false}
+      includeBottomInset={isCategoryPickerStep}
       maxHeight="88%"
     >
+      {isCategoryPickerStep && recordType && renderCategoryPicker ? (
+        renderCategoryPicker({
+          type: recordType,
+          selectedCategoryId: effectiveCategoryId,
+          onConfirm: (categoryId) => {
+            if (recordType === 'income') {
+              setSelectedIncomeCatId(categoryId);
+            } else {
+              setSelectedExpenseCatId(categoryId);
+            }
+            onRememberCategory?.(recordType, categoryId);
+            setStep('main');
+          },
+          onBack: () => setStep('main'),
+        })
+      ) : (
       <View>
         {/* 上方平账信息区（无 TextInput，绝不触发系统软键盘） */}
         <View style={{ paddingHorizontal: theme.spacing.lg, paddingVertical: theme.spacing.md }}>
@@ -372,8 +470,8 @@ export function SettleBalanceSheet({
                 ]}
               >
                 {deltaCents > 0
-                  ? `收入 +${formatCentsToYuan(deltaCents)}`
-                  : `支出 -${formatCentsToYuan(Math.abs(deltaCents))}`}
+                  ? `${effectiveGenerateRecord ? '收入' : '调增'} +${formatCentsToYuan(deltaCents)}`
+                  : `${effectiveGenerateRecord ? '支出' : '调减'} -${formatCentsToYuan(Math.abs(deltaCents))}`}
               </Text>
             ) : null}
           </View>
@@ -491,7 +589,7 @@ export function SettleBalanceSheet({
             </Pressable>
           ) : null}
 
-          {/* 勾选生成记录且存在差额时：紧凑选择归属分类并预览备注 */}
+          {/* 勾选生成记录且存在差额时：点按进入记一笔同款二级分类选择视图并预览备注 */}
           {effectiveGenerateRecord && recordType && parsedTargetCents !== null && deltaCents !== null ? (
             <View
               style={[
@@ -507,58 +605,59 @@ export function SettleBalanceSheet({
                 },
               ]}
             >
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.categoryScroll}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`选择平账${recordType === 'income' ? '收入' : '支出'}分类，当前${selectedCategoryDisplayPath}`}
+                onPress={() => {
+                  hapticLight();
+                  setStep('category');
+                }}
+                style={({ pressed }) => [
+                  styles.categoryPickerRow,
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
               >
-                {activeTypeCategories.map((cat) => {
-                  const selected = cat.id === effectiveCategoryId;
-                  return (
-                    <Pressable
-                      key={cat.id}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      onPress={() => {
-                        hapticLight();
-                        if (recordType === 'income') {
-                          setSelectedIncomeCatId(cat.id);
-                        } else {
-                          setSelectedExpenseCatId(cat.id);
-                        }
-                      }}
-                      style={({ pressed }) => [
-                        styles.categoryChip,
-                        {
-                          backgroundColor: selected
-                            ? theme.colors.actionSubtle
-                            : theme.colors.surfaceRaised,
-                          borderColor: selected ? theme.colors.action : theme.colors.border,
-                          borderWidth: selected
-                            ? theme.borderWidth.focus
-                            : theme.borderWidth.hairline,
-                          borderRadius: theme.radius.full,
-                        },
-                        pressed && { opacity: theme.opacity.pressed },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: selected
-                            ? theme.colors.actionTextOnSubtle
-                            : theme.colors.textSecondary,
-                          fontSize: theme.fontSize.xs,
-                          fontWeight: selected
-                            ? theme.fontWeight.semibold
-                            : theme.fontWeight.regular,
-                        }}
-                      >
-                        {cat.name}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
+                <View style={styles.categoryPickerLeft}>
+                  <View
+                    style={[
+                      styles.categoryIconDot,
+                      {
+                        backgroundColor: theme.colors.actionSubtle,
+                        borderRadius: theme.radius.full,
+                      },
+                    ]}
+                  >
+                    <AppIcon
+                      name={toCategoryLineIcon(selectedCategory?.icon ?? 'ellipsis-horizontal-outline')}
+                      size={14}
+                      color={theme.colors.actionTextOnSubtle}
+                    />
+                  </View>
+                  <Text
+                    style={{
+                      color: theme.colors.textMuted,
+                      fontSize: theme.fontSize.xs,
+                    }}
+                  >
+                    平账分类
+                  </Text>
+                </View>
+
+                <View style={styles.categoryPickerRight}>
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: theme.colors.text,
+                      fontSize: theme.fontSize.sm,
+                      fontWeight: theme.fontWeight.semibold,
+                      flexShrink: 1,
+                    }}
+                  >
+                    {selectedCategoryDisplayPath}
+                  </Text>
+                  <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
+                </View>
+              </Pressable>
 
               <Text
                 numberOfLines={1}
@@ -725,6 +824,7 @@ export function SettleBalanceSheet({
           </View>
         </View>
       </View>
+      )}
     </BottomSheet>
   );
 }
@@ -758,13 +858,31 @@ const styles = StyleSheet.create({
     minHeight: 34,
   },
   previewCard: {},
-  categoryScroll: {
-    gap: 8,
-    paddingVertical: 2,
+  categoryPickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    minHeight: 34,
+    gap: 12,
   },
-  categoryChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 5,
+  categoryPickerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  categoryIconDot: {
+    width: 24,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  categoryPickerRight: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 4,
+    minWidth: 0,
   },
   errorBox: {
     flexDirection: 'row',

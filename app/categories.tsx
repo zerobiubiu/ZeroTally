@@ -614,11 +614,30 @@ export default function CategoriesScreen(): React.JSX.Element {
   };
 
   const handlePickCategoryImport = async (mode: CategoryImportMode) => {
+    let picked: Awaited<ReturnType<typeof pickJsonFileText>>;
     try {
-      const picked = await pickJsonFileText();
-      if (picked.cancelled || picked.content === undefined) {
-        return;
-      }
+      picked = await pickJsonFileText();
+    } catch (err) {
+      hapticWarning();
+      const message = err instanceof Error ? err.message : '无法读取所选文件';
+      logWarn('categories', 'categories_import_read_failed', '分类 JSON 文件读取失败', {
+        mode,
+        error: message,
+      });
+      setNoticeDialog({
+        title: '读取文件失败',
+        message,
+        tone: 'destructive',
+        icon: 'alert-circle-outline',
+      });
+      return;
+    }
+
+    if (picked.cancelled || picked.content === undefined) {
+      return;
+    }
+
+    try {
       const validated = validateCategoriesImportJson(picked.content);
       setImportError(null);
       setPendingImport({

@@ -1395,8 +1395,11 @@ export function QuickRecordSheet({
                 backgroundColor: actionError
                   ? theme.colors.expense
                   : theme.mode === 'dark'
-                    ? 'rgba(20, 32, 29, 0.90)'
-                    : 'rgba(18, 28, 25, 0.86)',
+                    ? theme.colors.surfaceOverlay
+                    : 'rgba(18, 28, 25, 0.88)',
+                borderColor:
+                  !actionError && theme.mode === 'dark' ? theme.colors.borderStrong : 'transparent',
+                borderWidth: !actionError && theme.mode === 'dark' ? theme.borderWidth.hairline : 0,
                 borderRadius: theme.radius.full,
               },
             ]}
@@ -1404,14 +1407,24 @@ export function QuickRecordSheet({
             <AppIcon
               name={actionError ? 'alert-circle' : 'checkmark-circle'}
               size={15}
-              color={theme.colors.onAction}
+              color={
+                actionError
+                  ? theme.colors.onAction
+                  : theme.mode === 'dark'
+                    ? theme.colors.action
+                    : theme.colors.heroText
+              }
             />
             <Text
               numberOfLines={1}
               style={[
                 styles.tabular,
                 {
-                  color: theme.colors.onAction,
+                  color: actionError
+                    ? theme.colors.onAction
+                    : theme.mode === 'dark'
+                      ? theme.colors.text
+                      : theme.colors.heroText,
                   fontSize: theme.fontSize.xs,
                   fontWeight: theme.fontWeight.semibold,
                   marginLeft: 6,

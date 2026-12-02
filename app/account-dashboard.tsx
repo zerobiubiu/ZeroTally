@@ -793,7 +793,7 @@ export default function AccountDashboardScreen(): React.JSX.Element {
             paddingHorizontal: theme.spacing.xs,
           }}
         >
-          口径：流入 = 收入 + 转入 + 退款入账 + 收到还款；流出 = 支出 + 转出 + 转出还款（含还款手续费）；净流水 = 流入 − 流出。平账与初始余额无流水，不参与统计。
+          口径：流入 = 收入 + 转入 + 退款入账 + 收到还款；流出 = 支出 + 转出 + 转出还款（含还款手续费）；净流水 = 流入 − 流出。期初余额与未生成记录的平账不参与统计。
         </Text>
       </ScrollView>
     </SafeScreen>

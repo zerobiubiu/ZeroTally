@@ -3,7 +3,7 @@
  * 统一承接「固定支出（房租/宽带/订阅）」「弹性月薪」「房贷（等额本息/等额本金）」「信用卡账单/还款日」四种模式。
  */
 import React, { useMemo, useRef, useState } from 'react';
-import { Keyboard, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { Keyboard, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hapticLight, hapticSuccess, hapticWarning } from '../../../shared/haptics/haptics';
 import {
@@ -11,10 +11,17 @@ import {
   parseYuanToCents,
   truncateExcessDecimalsInput,
 } from '../../../shared/money/money';
+import { AppIcon } from '../../../shared/ui/AppIcon';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
+import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { Button } from '../../../shared/ui/Button';
 import { useTheme } from '../../../theme/theme-context';
+import { AccountListPickerView } from '../../accounts/components/AccountListPickerView';
 import type { Account } from '../../accounts/types';
+import {
+  CategoryPickerView,
+  formatCategoryDisplayPath,
+} from '../../categories/components/CategoryPickerView';
 import type { Category } from '../../categories/types';
 import { isAccountSelectableForTxType } from '../../transactions/rules';
 import type {
@@ -114,10 +121,12 @@ export function RecurringEditorSheet({
 
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [step, setStep] = useState<'main' | 'account' | 'category'>('main');
 
   const nextSession = visible ? editingPlan?.id ?? '__new__' : '';
   if (visible && nextSession !== sessionKey) {
     setSessionKey(nextSession);
+    setStep('main');
     setError(null);
     if (editingPlan) {
       setKind(editingPlan.kind);
@@ -201,7 +210,6 @@ export function RecurringEditorSheet({
     const existing = accounts.find((a) => a.id === editingPlan.accountId);
     return existing ? [existing, ...base] : base;
   }, [accounts, creditAccounts, editingPlan, expenseAccounts, incomeAccounts, kind]);
-  const visibleCats = kind === 'salary' ? incomeCats : expenseCats;
 
   const handleSubmit = async () => {
     if (saving) {
@@ -304,42 +312,96 @@ export function RecurringEditorSheet({
     }
   };
 
+  const selectedAccount = useMemo(
+    () => visibleAccounts.find((a) => a.id === accountId) ?? null,
+    [accountId, visibleAccounts]
+  );
+  const selectedCategory = useMemo(
+    () => (categoryId ? categories.find((c) => c.id === categoryId) ?? null : null),
+    [categories, categoryId]
+  );
+  const categoryType: 'income' | 'expense' = kind === 'salary' ? 'income' : 'expense';
+  const accountLabel =
+    kind === 'credit_card'
+      ? '绑定信用账户'
+      : kind === 'salary'
+        ? '发薪入账账户'
+        : '扣款账户';
+  const isPickerStep = step !== 'main';
+
   return (
     <BottomSheet
       ref={sheetRef}
       visible={visible}
       onClose={onClose}
-      title={editingPlan ? '编辑周期计划' : '新增周期计划'}
+      onHardwareBack={() => {
+        if (isPickerStep) {
+          setStep('main');
+          return true;
+        }
+        return false;
+      }}
+      title={isPickerStep ? undefined : editingPlan ? '编辑周期计划' : '新增周期计划'}
       backdropLabel="关闭周期计划编辑"
       expandable={false}
-      scrollable
+      scrollable={!isPickerStep}
+      dragHandleOnly={isPickerStep}
       scrollMaxHeight={520}
-      avoidKeyboard
-      includeBottomInset={false}
-      contentContainerStyle={{ padding: 16, gap: 14 }}
+      avoidKeyboard={!isPickerStep}
+      includeBottomInset={isPickerStep}
+      contentContainerStyle={isPickerStep ? undefined : { padding: 16, gap: 14 }}
       footer={
-        <View
-          style={[
-            styles.footer,
-            { borderTopColor: theme.colors.divider, paddingBottom: Math.max(insets.bottom, 14) },
-          ]}
-        >
-          <Button
-            label="取消"
-            variant="secondary"
-            onPress={() => sheetRef.current?.dismiss()}
-            disabled={saving}
-            style={styles.flex}
-          />
-          <Button
-            label="保存计划"
-            onPress={() => void handleSubmit()}
-            loading={saving}
-            style={styles.flex}
-          />
-        </View>
+        isPickerStep ? undefined : (
+          <View
+            style={[
+              styles.footer,
+              { borderTopColor: theme.colors.divider, paddingBottom: Math.max(insets.bottom, 14) },
+            ]}
+          >
+            <Button
+              label="取消"
+              variant="secondary"
+              onPress={() => sheetRef.current?.dismiss()}
+              disabled={saving}
+              style={styles.flex}
+            />
+            <Button
+              label="保存计划"
+              onPress={() => void handleSubmit()}
+              loading={saving}
+              style={styles.flex}
+            />
+          </View>
+        )
       }
     >
+      {step === 'account' ? (
+        <AccountListPickerView
+          accounts={visibleAccounts}
+          selectedAccountId={accountId}
+          title={`选择${accountLabel}`}
+          backLabel="返回"
+          onSelect={(nextId) => {
+            setAccountId(nextId);
+            setStep('main');
+          }}
+          onBack={() => setStep('main')}
+        />
+      ) : step === 'category' ? (
+        <CategoryPickerView
+          type={categoryType}
+          categories={categories}
+          selectedCategoryId={categoryId}
+          title={categoryType === 'income' ? '选择收入分类' : '选择支出分类'}
+          backLabel="返回"
+          onConfirm={(nextId) => {
+            setCategoryId(nextId);
+            setStep('main');
+          }}
+          onBack={() => setStep('main')}
+        />
+      ) : (
+        <>
       {/* 类型选择 */}
       {!editingPlan ? (
         <View>
@@ -641,87 +703,80 @@ export function RecurringEditorSheet({
         </View>
       ) : null}
 
-      {/* 账户选择 */}
+      {/* 账户选择（点按进入垂直账户二级选择视图） */}
       <View>
-        <Text style={[styles.label, { color: theme.colors.textMuted }]}>
-          {kind === 'credit_card'
-            ? '绑定信用账户'
-            : kind === 'salary'
-              ? '发薪入账账户'
-              : '扣款账户'}
-        </Text>
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}>
-          {visibleAccounts.map((acc) => {
-            const active = accountId === acc.id;
-            return (
-              <Pressable
-                key={acc.id}
-                accessibilityRole="button"
-                onPress={() => {
-                  hapticLight();
-                  setAccountId(acc.id);
-                }}
-                style={[
-                  styles.pill,
-                  {
-                    backgroundColor: active ? theme.colors.actionSurface : theme.colors.chipInactive,
-                    borderRadius: 10,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: active ? theme.colors.actionTextOnSubtle : theme.colors.textSecondary,
-                    fontSize: 13,
-                    fontWeight: active ? theme.fontWeight.semibold : theme.fontWeight.regular,
-                  }}
-                >
-                  {acc.name}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </ScrollView>
+        <Text style={[styles.label, { color: theme.colors.textMuted }]}>{accountLabel}</Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`选择${accountLabel}`}
+          onPress={() => {
+            Keyboard.dismiss();
+            hapticLight();
+            setStep('account');
+          }}
+          style={({ pressed }) => [
+            styles.selectorRow,
+            { backgroundColor: theme.colors.surfaceGrouped, borderRadius: 10 },
+            pressed && { opacity: theme.opacity.pressed },
+          ]}
+        >
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              color: selectedAccount ? theme.colors.text : theme.colors.placeholder,
+              fontSize: 14,
+              fontWeight: selectedAccount ? theme.fontWeight.semibold : theme.fontWeight.regular,
+            }}
+          >
+            {selectedAccount
+              ? `${selectedAccount.name}${selectedAccount.isArchived ? '（已归档）' : ''}`
+              : '请选择账户'}
+          </Text>
+          <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
+        </Pressable>
       </View>
 
-      {/* 分类选择（非信用卡） */}
+      {/* 分类选择（非信用卡；点按进入记一笔同款一二级分类网格视图） */}
       {kind !== 'credit_card' ? (
         <View>
           <Text style={[styles.label, { color: theme.colors.textMuted }]}>归属分类</Text>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.hScroll}>
-            {visibleCats.map((cat) => {
-              const active = categoryId === cat.id;
-              return (
-                <Pressable
-                  key={cat.id}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    hapticLight();
-                    setCategoryId(cat.id);
-                  }}
-                  style={[
-                    styles.pill,
-                    {
-                      backgroundColor: active
-                        ? theme.colors.actionSurface
-                        : theme.colors.chipInactive,
-                      borderRadius: 10,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: active ? theme.colors.actionTextOnSubtle : theme.colors.textSecondary,
-                      fontSize: 13,
-                      fontWeight: active ? theme.fontWeight.semibold : theme.fontWeight.regular,
-                    }}
-                  >
-                    {cat.name}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </ScrollView>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="选择归属分类"
+            onPress={() => {
+              Keyboard.dismiss();
+              hapticLight();
+              setStep('category');
+            }}
+            style={({ pressed }) => [
+              styles.selectorRow,
+              { backgroundColor: theme.colors.surfaceGrouped, borderRadius: 10 },
+              pressed && { opacity: theme.opacity.pressed },
+            ]}
+          >
+            {selectedCategory ? (
+              <AppIcon
+                name={toCategoryLineIcon(selectedCategory.icon)}
+                size={16}
+                color={theme.colors.actionTextOnSubtle}
+              />
+            ) : null}
+            <Text
+              numberOfLines={1}
+              style={{
+                flex: 1,
+                color: selectedCategory ? theme.colors.text : theme.colors.placeholder,
+                fontSize: 14,
+                fontWeight: selectedCategory
+                  ? theme.fontWeight.semibold
+                  : theme.fontWeight.regular,
+              }}
+            >
+              {selectedCategory ? formatCategoryDisplayPath(categories, categoryId) : '请选择分类'}
+            </Text>
+            <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
+          </Pressable>
         </View>
       ) : null}
 
@@ -765,6 +820,8 @@ export function RecurringEditorSheet({
           {error}
         </Text>
       ) : null}
+        </>
+      )}
     </BottomSheet>
   );
 }
@@ -799,14 +856,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     includeFontPadding: false,
   },
-  hScroll: {
-    gap: 8,
-  },
-  pill: {
-    height: 34,
+  selectorRow: {
+    minHeight: 42,
     paddingHorizontal: 12,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: 8,
   },
   switchRow: {
     flexDirection: 'row',

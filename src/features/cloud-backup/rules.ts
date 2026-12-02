@@ -1,5 +1,4 @@
 import type {
-  CloudRetentionLimit,
   CloudSnapshotItem,
   WebDavPreset,
 } from './types';
@@ -15,15 +14,51 @@ export const GOOGLE_OAUTH_REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revok
 /** 云备份单文件下载体积上限（50 MiB），防止恶意或异常远端大文件触发 OOM */
 export const MAX_CLOUD_BACKUP_BYTES = 50 * 1024 * 1024;
 
-export const CLOUD_RETENTION_OPTIONS: readonly {
-  value: CloudRetentionLimit;
-  label: string;
-}[] = [
-  { value: 5, label: '5 份' },
-  { value: 10, label: '10 份' },
-  { value: 20, label: '20 份' },
-  { value: 0, label: '不限' },
-];
+export const MAX_ENDPOINT_NAME_LENGTH = 32;
+
+/** 规范化备份点展示名称（留空回退默认名，超长截断至 32 字） */
+export function normalizeCloudEndpointName(rawName: string | undefined, fallback: string): string {
+  const trimmed = (rawName ?? '').trim();
+  if (!trimmed) {
+    return fallback.slice(0, MAX_ENDPOINT_NAME_LENGTH);
+  }
+  return trimmed.slice(0, MAX_ENDPOINT_NAME_LENGTH);
+}
+
+/** 校验并规范化 Google Drive 目标文件夹名（禁止路径分隔符与控制字符） */
+export function normalizeGoogleDriveFolderName(rawFolderName?: string): string {
+  const trimmed = (rawFolderName ?? '').trim();
+  if (!trimmed) {
+    return GOOGLE_DRIVE_FOLDER_NAME;
+  }
+  if (trimmed.includes('/') || trimmed.includes('\\') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+    throw new Error('Google Drive 文件夹名称不能包含斜杠或控制字符');
+  }
+  if (trimmed.length > 80) {
+    throw new Error('Google Drive 文件夹名称不能超过 80 个字符');
+  }
+  return trimmed;
+}
+
+/** 根据 WebDAV URL 自动推导友好的默认备份点名称 */
+export function inferWebDavEndpointName(serverUrl: string): string {
+  const lower = serverUrl.toLowerCase();
+  if (lower.includes('jianguoyun.com')) {
+    return '坚果云';
+  }
+  if (lower.includes('/remote.php/dav')) {
+    return 'Nextcloud';
+  }
+  try {
+    const parsed = new URL(serverUrl);
+    if (parsed.hostname) {
+      return parsed.hostname.slice(0, MAX_ENDPOINT_NAME_LENGTH);
+    }
+  } catch {
+    // 忽略无法解析的 URL，回退默认名
+  }
+  return 'WebDAV';
+}
 
 export const WEBDAV_PRESETS: readonly WebDavPreset[] = [
   {
@@ -504,25 +539,6 @@ export function sortCloudSnapshotsDesc(
     }
     return b.filename.localeCompare(a.filename);
   });
-}
-
-/**
- * 根据保留份数策略筛选需要清理的超出上限旧快照（保留最新 maxSnapshots 份；0 表示不限）。
- */
-export function selectSnapshotsToPrune(
-  items: readonly CloudSnapshotItem[],
-  maxSnapshots: CloudRetentionLimit
-): CloudSnapshotItem[] {
-  const manualSnapshots = items.filter((item) => isManualCloudSnapshotFilename(item.filename));
-  if (maxSnapshots <= 0 || manualSnapshots.length <= maxSnapshots) {
-    return [];
-  }
-  const sorted = sortCloudSnapshotsDesc(manualSnapshots);
-  return sorted.slice(maxSnapshots);
-}
-
-export function isValidRetentionLimit(value: unknown): value is CloudRetentionLimit {
-  return value === 5 || value === 10 || value === 20 || value === 0;
 }
 
 /**

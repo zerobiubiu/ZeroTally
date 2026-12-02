@@ -13,7 +13,6 @@ import {
   computePressMenuLayout,
   hitTestPressMenuOption,
   type PressMenuLayout,
-  type PressMenuRowRect,
   type RowAction,
 } from '../row-actions-rules';
 import { deleteTransaction } from '../service';
@@ -23,19 +22,23 @@ import { RefundSheet, type RefundSheetTarget } from './RefundSheet';
 import { TransactionDetailSheet } from './TransactionDetailSheet';
 import { TransactionPressMenuOverlay } from './TransactionPressMenuOverlay';
 
-/** 长按滑选菜单的顶层浮层状态（状态存于 Hook 而非行内，FlatList 回收不影响） */
+/** 长按竖向滑选菜单的顶层浮层状态（状态存于 Hook 而非行内，FlatList 回收不影响） */
 export interface TransactionPressMenuState {
   actions: RowAction[];
   layout: PressMenuLayout;
-  /** 长按激活瞬间的手指屏幕坐标（取消死区原点） */
+  /** 长按激活瞬间的手指屏幕坐标（锚点与静置门槛原点） */
   originX: number;
   originY: number;
   activeIndex: number | null;
+  /** 长按未滑选直接松手后进入停留态，保留菜单供点选动作或点遮罩关闭 */
+  pinned: boolean;
+  onSelectAction: (index: number) => void;
+  onDismiss: () => void;
 }
 
 /** 行上长按 PanGesture 与浮层之间的控制通道 */
 export interface TransactionPressMenuControls {
-  open: (actions: RowAction[], row: PressMenuRowRect, originX: number, originY: number) => void;
+  open: (actions: RowAction[], originX: number, originY: number) => void;
   update: (fingerX: number, fingerY: number) => void;
   finish: (commit: boolean) => void;
 }
@@ -81,6 +84,7 @@ export function useTransactionListInteractions(
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [pressMenu, setPressMenu] = useState<TransactionPressMenuState | null>(null);
   const pressMenuRef = useRef<TransactionPressMenuState | null>(null);
+  const pressMenuEverHighlightedRef = useRef(false);
 
   const publishPressMenu = useCallback((next: TransactionPressMenuState | null) => {
     pressMenuRef.current = next;
@@ -118,6 +122,9 @@ export function useTransactionListInteractions(
   const handleEdit = useCallback(
     (item: TransactionListItem) => {
       setOpenSwipeId(null);
+      if (item.type === 'adjustment') {
+        return;
+      }
       if (item.type === 'refund') {
         setRefundTarget({ mode: 'edit', refund: item });
         return;
@@ -134,7 +141,7 @@ export function useTransactionListInteractions(
   const handleCopy = useCallback(
     (item: TransactionListItem) => {
       setOpenSwipeId(null);
-      if (item.type === 'refund' || item.type === 'repayment') {
+      if (item.type === 'refund' || item.type === 'repayment' || item.type === 'adjustment') {
         return;
       }
       router.push({ pathname: '/record', params: { copyFromId: item.id } });
@@ -156,8 +163,28 @@ export function useTransactionListInteractions(
     setDeleteTarget(item);
   }, []);
 
+  const dismissPressMenu = useCallback(() => {
+    pressMenuEverHighlightedRef.current = false;
+    publishPressMenu(null);
+  }, [publishPressMenu]);
+
+  const selectPressMenuAction = useCallback(
+    (index: number) => {
+      const current = pressMenuRef.current;
+      pressMenuEverHighlightedRef.current = false;
+      publishPressMenu(null);
+      const picked = current?.actions[index];
+      if (!picked) {
+        return;
+      }
+      hapticLight();
+      picked.onPress();
+    },
+    [publishPressMenu]
+  );
+
   const openPressMenu = useCallback(
-    (actions: RowAction[], row: PressMenuRowRect, originX: number, originY: number) => {
+    (actions: RowAction[], originX: number, originY: number) => {
       if (actions.length === 0) {
         return;
       }
@@ -166,21 +193,31 @@ export function useTransactionListInteractions(
         Platform.OS === 'android'
           ? Math.max(insets.top, RNStatusBar.currentHeight ?? 0)
           : insets.top;
-      const layout = computePressMenuLayout(row, window.width, window.height, actions.length, {
+      const layout = computePressMenuLayout(originX, originY, window.width, window.height, actions.length, {
         top: topInset,
         bottom: insets.bottom + bottomSafeExtra,
       });
-      const next: TransactionPressMenuState = { actions, layout, originX, originY, activeIndex: null };
+      pressMenuEverHighlightedRef.current = false;
+      const next: TransactionPressMenuState = {
+        actions,
+        layout,
+        originX,
+        originY,
+        activeIndex: null,
+        pinned: false,
+        onSelectAction: selectPressMenuAction,
+        onDismiss: dismissPressMenu,
+      };
       publishPressMenu(next);
       setOpenSwipeId(null);
       hapticMedium();
     },
-    [bottomSafeExtra, insets.bottom, insets.top, publishPressMenu]
+    [bottomSafeExtra, dismissPressMenu, insets.bottom, insets.top, publishPressMenu, selectPressMenuAction]
   );
 
   const updatePressMenu = useCallback((fingerX: number, fingerY: number) => {
     const current = pressMenuRef.current;
-    if (!current) {
+    if (!current || current.pinned) {
       return;
     }
     const nextIndex = hitTestPressMenuOption(
@@ -190,6 +227,9 @@ export function useTransactionListInteractions(
       current.originX,
       current.originY
     );
+    if (nextIndex !== null) {
+      pressMenuEverHighlightedRef.current = true;
+    }
     if (nextIndex === current.activeIndex) {
       return;
     }
@@ -202,20 +242,26 @@ export function useTransactionListInteractions(
 
   const finishPressMenu = useCallback((commit: boolean) => {
     const current = pressMenuRef.current;
-    if (!current) {
+    if (!current || current.pinned) {
       return;
     }
-    publishPressMenu(null);
-    if (!commit || current.activeIndex === null) {
+    if (!commit) {
+      pressMenuEverHighlightedRef.current = false;
+      publishPressMenu(null);
       return;
     }
-    const picked = current.actions[current.activeIndex];
-    if (!picked) {
+    if (current.activeIndex !== null) {
+      selectPressMenuAction(current.activeIndex);
       return;
     }
-    hapticLight();
-    picked.onPress();
-  }, [publishPressMenu]);
+    // 若用户滑入过选项又滑出菜单松手，视为取消关闭；若长按后未滑选任何选项直接松手，保留菜单进入停留态
+    if (pressMenuEverHighlightedRef.current) {
+      pressMenuEverHighlightedRef.current = false;
+      publishPressMenu(null);
+      return;
+    }
+    publishPressMenu({ ...current, pinned: true, activeIndex: null });
+  }, [publishPressMenu, selectPressMenuAction]);
 
   const pressMenuControls = useMemo<TransactionPressMenuControls>(
     () => ({ open: openPressMenu, update: updatePressMenu, finish: finishPressMenu }),

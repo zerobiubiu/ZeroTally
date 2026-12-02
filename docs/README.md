@@ -90,7 +90,10 @@
 | [changes/0069-ledger-integrity-logging-and-backup-fixes.md](changes/0069-ledger-integrity-logging-and-backup-fixes.md) | 变更记录 | 已执行 | 修复账期归属与还款抵扣、重复计息与重复入账、日志丢失与截断、自动备份漏传、真机外键失效、到期提醒；新增还款归属账期与对方子账（v2.3.0） |
 | [changes/0070-iconfont-domestic-bank-icons.md](changes/0070-iconfont-domestic-bank-icons.md) | 变更记录 | 已执行 | 境内银行改用 iconfont 合集 23316 全彩 logo（219 家），选择器按页按需渲染（v2.3.0） |
 | [changes/0071-full-audit-fixes-and-polish.md](changes/0071-full-audit-fixes-and-polish.md) | 变更记录 | 已执行 | 全量 36 项历史需求与代码健康度审计整改：修复快捷卡片点击/长按菜单坐标/拖拽竞态/图标分页/看板隐私等 P0-P2 缺陷并同步教程文档（v2.3.1） |
+| [changes/0072-unified-ledger-adjustments-and-credit-actions.md](changes/0072-unified-ledger-adjustments-and-credit-actions.md) | 变更记录 | 已执行 | 单源明细与按需平账/期初静默（Schema v9 / 备份 v8）、账户详情主次按钮与小卡配色、通用全彩图标与浮窗手势重构、竖向定格长按菜单、多备份点云备份、本月单日财务分析、深色模式配色重构与 JSON 导入修复（v2.4.0） |
+| [changes/0073-global-picker-overhaul-account-info-and-credit-cycle.md](changes/0073-global-picker-overhaul-account-info-and-credit-cycle.md) | 变更记录 | 已执行 | 全局消除 10 处非必要横向滑动选择（平账改二级分类网格并记忆分类）、账户详情「账户信息 ›」独立二级页、信用账期卡滑切与「账期详情」二级页及逐卡出账日规则 Schema v10（v2.4.0） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
+| [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 
 ## 文档规范
 

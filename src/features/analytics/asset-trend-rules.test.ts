@@ -25,6 +25,7 @@ function makeAccount(overrides: Partial<Account>): Account {
     bankBranch: '',
     openedOn: '',
     statementDay: null,
+    statementDayRule: 'next',
     repaymentDay: null,
     creditLimitCents: null,
     counterparty: null,
@@ -253,5 +254,35 @@ describe('analytics 资产变化趋势锚点逆推规则', () => {
     expect(byKey.get('2026-10')!.netWorthCents).toBe(0);
     // 顶部实时 current 仍展示真实当前锚点余额
     expect(series.current.netWorthCents).toBe(150_000);
+  });
+
+  it('平账与期初调账（adjustment）参与月末逆推回放，还原调账前历史月末余额', () => {
+    // 2026-10 开户期初 +1000 元，2026-11 平账调增 +200 元，当前余额 1200 元
+    // 逆推后：2026-11 = 1200 元，2026-10 = 1000 元，2026-09 = 0 元
+    const accounts = [makeAccount({ id: 'acc_a', balanceCents: 120_000 })];
+    const transactions = [
+      tx({
+        type: 'adjustment',
+        amountCents: 100_000,
+        adjustmentDeltaCents: 100_000,
+        occurredOn: '2026-10-05',
+      }),
+      tx({
+        type: 'adjustment',
+        amountCents: 20_000,
+        adjustmentDeltaCents: 20_000,
+        occurredOn: '2026-11-12',
+      }),
+    ];
+    const series = computeAssetTrendSeries({
+      accounts,
+      transactions,
+      currentMonthKey: '2026-11',
+      range: '6m',
+    });
+    const byKey = new Map(series.points.map((p) => [p.monthKey, p]));
+    expect(byKey.get('2026-11')!.netWorthCents).toBe(120_000);
+    expect(byKey.get('2026-10')!.netWorthCents).toBe(100_000);
+    expect(byKey.get('2026-09')!.netWorthCents).toBe(0);
   });
 });

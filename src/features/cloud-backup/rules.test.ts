@@ -6,20 +6,22 @@ import {
   bytesToBase64Url,
   encodeBasicAuthHeader,
   formatSnapshotSize,
+  GOOGLE_DRIVE_FOLDER_NAME,
   GOOGLE_DRIVE_REDIRECT_URI,
   GOOGLE_DRIVE_SCOPE,
+  inferWebDavEndpointName,
   isCloudSnapshotFilename,
   joinWebDavUrl,
+  normalizeCloudEndpointName,
   normalizeGoogleClientId,
+  normalizeGoogleDriveFolderName,
   normalizeWebDavDirectory,
   normalizeWebDavServerUrl,
   parseGoogleOAuthRedirectUrl,
   parseTimestampFromSnapshotFilename,
   parseWebDavPropfindXml,
-  selectSnapshotsToPrune,
   utf8ToBytes,
 } from './rules';
-import type { CloudSnapshotItem } from './types';
 
 describe('cloud-backup rules', () => {
   describe('Base64 / Base64URL 与 Basic Auth 编码', () => {
@@ -168,7 +170,7 @@ describe('cloud-backup rules', () => {
     });
   });
 
-  describe('快照命名与保留上限裁剪', () => {
+  describe('快照命名与多备份点名称/目录校验', () => {
     it('生成并识别标准快照文件名与时间戳', () => {
       const filename = buildCloudSnapshotFilename(new Date('2026-11-27T07:05:09.000Z'));
       expect(filename).toBe('ZeroTally-2026-11-27T07-05-09Z.json');
@@ -179,57 +181,15 @@ describe('cloud-backup rules', () => {
       expect(formatSnapshotSize(2048)).toBe('2.0 KB');
     });
 
-    it('按时间倒序保留最新 N 份并筛出最旧待清理快照', () => {
-      const items: CloudSnapshotItem[] = [
-        {
-          provider: 'webdav',
-          id: 'ZeroTally-2026-11-01T00-00-00Z.json',
-          filename: 'ZeroTally-2026-11-01T00-00-00Z.json',
-          sizeBytes: 100,
-          modifiedAt: '2026-11-01T00:00:00.000Z',
-        },
-        {
-          provider: 'webdav',
-          id: 'ZeroTally-2026-11-06T00-00-00Z.json',
-          filename: 'ZeroTally-2026-11-06T00-00-00Z.json',
-          sizeBytes: 100,
-          modifiedAt: '2026-11-06T00:00:00.000Z',
-        },
-        {
-          provider: 'webdav',
-          id: 'ZeroTally-2026-11-02T00-00-00Z.json',
-          filename: 'ZeroTally-2026-11-02T00-00-00Z.json',
-          sizeBytes: 100,
-          modifiedAt: '2026-11-02T00:00:00.000Z',
-        },
-        {
-          provider: 'webdav',
-          id: 'ZeroTally-2026-11-05T00-00-00Z.json',
-          filename: 'ZeroTally-2026-11-05T00-00-00Z.json',
-          sizeBytes: 100,
-          modifiedAt: '2026-11-05T00:00:00.000Z',
-        },
-        {
-          provider: 'webdav',
-          id: 'ZeroTally-2026-11-04T00-00-00Z.json',
-          filename: 'ZeroTally-2026-11-04T00-00-00Z.json',
-          sizeBytes: 100,
-          modifiedAt: '2026-11-04T00:00:00.000Z',
-        },
-        {
-          provider: 'webdav',
-          id: 'ZeroTally-2026-11-03T00-00-00Z.json',
-          filename: 'ZeroTally-2026-11-03T00-00-00Z.json',
-          sizeBytes: 100,
-          modifiedAt: '2026-11-03T00:00:00.000Z',
-        },
-      ];
-
-      expect(selectSnapshotsToPrune(items, 0)).toEqual([]);
-      const pruned = selectSnapshotsToPrune(items, 5);
-      expect(pruned.map((item) => item.filename)).toEqual([
-        'ZeroTally-2026-11-01T00-00-00Z.json',
-      ]);
+    it('自动推导 WebDAV 名称并规范化备份点名与 Google Drive 文件夹名', () => {
+      expect(inferWebDavEndpointName('https://dav.jianguoyun.com/dav/')).toBe('坚果云');
+      expect(inferWebDavEndpointName('https://cloud.demo.cn/remote.php/dav/files/u/')).toBe('Nextcloud');
+      expect(inferWebDavEndpointName('https://nas.home.lan/dav/')).toBe('nas.home.lan');
+      expect(normalizeCloudEndpointName('  我的家庭 NAS  ', 'WebDAV')).toBe('我的家庭 NAS');
+      expect(normalizeCloudEndpointName('   ', '坚果云')).toBe('坚果云');
+      expect(normalizeGoogleDriveFolderName('')).toBe(GOOGLE_DRIVE_FOLDER_NAME);
+      expect(normalizeGoogleDriveFolderName('ZeroTally-Work')).toBe('ZeroTally-Work');
+      expect(() => normalizeGoogleDriveFolderName('a/b')).toThrow(/斜杠/);
     });
   });
 });

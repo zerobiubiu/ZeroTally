@@ -13,11 +13,12 @@ import {
   summarizeTransactionsByDateRange,
 } from '../transactions/repository';
 import { computeMonthlySummary } from '../transactions/rules';
-import type { TransactionListItem } from '../transactions/types';
+import type { AdjustmentKind, TransactionListItem } from '../transactions/types';
 import {
   buildAccountBreakdown,
   buildAllYearsTrend,
   buildCategoryBreakdown,
+  buildMonthDailyTrend,
   buildPeriodComparisonSnapshot,
   buildPeriodHighlights,
   buildSixMonthTrend,
@@ -90,48 +91,44 @@ export async function getScopedAnalytics(
   const todayIso = params.todayIso ?? getTodayIsoDate();
 
   if (params.scope === 'month') {
-    const monthly = await getMonthlyAnalytics(db, params.monthKey, todayIso);
+    const monthRange = getMonthDateRange(params.monthKey);
     const prevMonthKey = shiftMonthKey(params.monthKey, -1);
     const yoyMonthKey = shiftMonthKey(params.monthKey, -12);
-    const prevPoint = monthly.trend6Months.find((pt) => pt.monthKey === prevMonthKey);
-    const prevSummary = prevPoint
-      ? {
-          expenseCents: prevPoint.expenseCents,
-          incomeCents: prevPoint.incomeCents,
-          balanceCents: prevPoint.balanceCents,
-        }
-      : { expenseCents: 0, incomeCents: 0, balanceCents: 0 };
-
+    const prevRange = getMonthDateRange(prevMonthKey);
     const yoyRange = getMonthDateRange(yoyMonthKey);
-    const yoySummary = await summarizeTransactionsByDateRange(db, yoyRange.start, yoyRange.end);
+
+    const [monthItems, prevSummary, yoySummary] = await Promise.all([
+      findTransactionsByDateRange(db, monthRange.start, monthRange.end),
+      summarizeTransactionsByDateRange(db, prevRange.start, prevRange.end),
+      summarizeTransactionsByDateRange(db, yoyRange.start, yoyRange.end),
+    ]);
+    const summary = computeMonthlySummary(monthItems);
 
     return {
       scope: 'month',
-      periodKey: monthly.monthKey,
+      periodKey: params.monthKey,
       dateRangeLabel: null,
-      summary: monthly.summary,
-      dailyAvgExpenseCents: monthly.dailyAvgExpenseCents,
-      savingsRatePercent: monthly.savingsRatePercent,
+      summary,
+      dailyAvgExpenseCents: computeDailyAvgExpenseCents(
+        summary.expenseCents,
+        params.monthKey,
+        todayIso
+      ),
+      savingsRatePercent: computeSavingsRatePercent(summary.incomeCents, summary.expenseCents),
       comparison: {
-        previous: buildPeriodComparisonSnapshot('环比上月', monthly.summary, prevSummary),
-        yearOverYear: buildPeriodComparisonSnapshot('同比去年', monthly.summary, yoySummary),
+        previous: buildPeriodComparisonSnapshot('环比上月', summary, prevSummary),
+        yearOverYear: buildPeriodComparisonSnapshot('同比去年', summary, yoySummary),
       },
-      highlights: monthly.highlights,
-      expenseByCategory: monthly.expenseByCategory,
-      incomeByCategory: monthly.incomeByCategory,
-      expenseByAccount: monthly.expenseByAccount,
-      incomeByAccount: monthly.incomeByAccount,
-      topExpenses: monthly.topExpenses,
-      topIncomes: monthly.topIncomes,
-      trendTitle: '近 6 个月趋势',
-      trendGranularity: 'month',
-      trendPoints: monthly.trend6Months.map((pt) => ({
-        key: pt.monthKey,
-        label: pt.label,
-        expenseCents: pt.expenseCents,
-        incomeCents: pt.incomeCents,
-        balanceCents: pt.balanceCents,
-      })),
+      highlights: buildPeriodHighlights(monthItems),
+      expenseByCategory: buildCategoryBreakdown(monthItems, 'expense'),
+      incomeByCategory: buildCategoryBreakdown(monthItems, 'income'),
+      expenseByAccount: buildAccountBreakdown(monthItems, 'expense'),
+      incomeByAccount: buildAccountBreakdown(monthItems, 'income'),
+      topExpenses: buildTopTransactions(monthItems, 'expense', 5),
+      topIncomes: buildTopTransactions(monthItems, 'income', 5),
+      trendTitle: '本月单日分析',
+      trendGranularity: 'day',
+      trendPoints: buildMonthDailyTrend(params.monthKey, monthItems),
     };
   }
 
@@ -172,8 +169,10 @@ export async function getScopedAnalytics(
     };
   }
 
-  // all：全周期汇总
-  const allItems = await findAllTransactionsForExport(db);
+  // all：全周期汇总（隐藏任何历史遗留的期初余额调账项）
+  const allItems = (await findAllTransactionsForExport(db)).filter(
+    (item) => !(item.type === 'adjustment' && item.adjustmentKind === 'opening')
+  );
   const summary = computeMonthlySummary(allItems);
 
   let dateRangeLabel: string | null = null;
@@ -249,6 +248,10 @@ interface AccountDashboardRow {
   account_id: string;
   to_account_id: string | null;
   refund_of_id: string | null;
+  adjustment_kind: AdjustmentKind | null;
+  adjustment_delta_cents: number | null;
+  balance_before_cents: number | null;
+  balance_after_cents: number | null;
   occurred_on: string;
   note: string;
   created_at: string;
@@ -265,7 +268,7 @@ interface AccountDashboardRow {
 /**
  * 单账户统计看板报告：账户身份 + 该账户全部关联流水（两端任一命中）的只读聚合。
  * 单次参数化 SELECT 覆盖累计收支、近 30 天 / 近 12 月趋势与支出分类构成；
- * 口径见 account-dashboard-rules（转账 / 还款按账户视角方向计入，平账无流水不参与）。
+ * 口径见 account-dashboard-rules（转账 / 还款 / 调账均按账户视角方向计入流入或流出）。
  */
 export async function getAccountDashboardReport(
   db: SqlExecutor,
@@ -279,14 +282,17 @@ export async function getAccountDashboardReport(
   const rows = await db.getAll<AccountDashboardRow>(
     `SELECT
        t.id, t.type, t.amount_cents, t.category_id, t.account_id, t.to_account_id,
-       t.refund_of_id, t.occurred_on, t.note, t.created_at, t.updated_at,
+       t.refund_of_id, t.adjustment_kind, t.adjustment_delta_cents,
+       t.balance_before_cents, t.balance_after_cents,
+       t.occurred_on, t.note, t.created_at, t.updated_at,
        c.name AS category_name, c.icon AS category_icon, c.color AS category_color,
        p.id AS category_parent_id, p.name AS category_parent_name,
        p.icon AS category_parent_icon, p.color AS category_parent_color
      FROM transactions t
      LEFT JOIN categories c ON c.id = t.category_id
      LEFT JOIN categories p ON p.id = c.parent_id
-     WHERE t.account_id = ? OR t.to_account_id = ?`,
+     WHERE (t.account_id = ? OR t.to_account_id = ?)
+       AND NOT (t.type = 'adjustment' AND t.adjustment_kind = 'opening')`,
     [accountId, accountId]
   );
   const items: TransactionListItem[] = rows.map((row) => ({
@@ -300,6 +306,10 @@ export async function getAccountDashboardReport(
     feeOfId: null,
     cycleStatementDate: null,
     counterparty: '',
+    adjustmentKind: row.adjustment_kind,
+    adjustmentDeltaCents: row.adjustment_delta_cents,
+    balanceBeforeCents: row.balance_before_cents,
+    balanceAfterCents: row.balance_after_cents,
     occurredOn: row.occurred_on,
     note: row.note,
     createdAt: row.created_at,

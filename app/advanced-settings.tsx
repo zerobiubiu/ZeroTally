@@ -12,6 +12,7 @@ import { getDatabaseStats, resetDatabase, type DatabaseStats } from '../src/db/s
 import { syncDailyReminderSchedule } from '../src/features/reminders/native-reminder';
 import { getDailyReminderConfig } from '../src/features/reminders/repository';
 import { clearAutoBackupPending } from '../src/features/cloud-backup/service';
+import { EXPORT_SCHEMA_VERSION } from '../src/features/export/formatter';
 import {
   pickJsonFileText,
   saveExportArtifactToDirectory,
@@ -103,7 +104,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
           hapticSuccess();
           setNoticeDialog({
             title: '导出成功',
-            message: `${artifact.filename}（含 ${artifact.transactionCount} 笔账目、${artifact.accountCount} 个账户、${artifact.categoryCount} 个分类及全部应用设置，v7 格式并附完整性校验）。`,
+            message: `${artifact.filename}（含 ${artifact.transactionCount} 笔账目、${artifact.accountCount} 个账户、${artifact.categoryCount} 个分类及全部应用设置，v${EXPORT_SCHEMA_VERSION} 格式并附完整性校验）。`,
             tone: 'primary',
             icon: 'checkmark-circle-outline',
           });
@@ -126,11 +127,29 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
 
   const handlePickImportFile = async () => {
     hapticLight();
+    let res: Awaited<ReturnType<typeof pickJsonFileText>>;
     try {
-      const res = await pickJsonFileText();
-      if (res.cancelled || res.content === undefined) {
-        return;
-      }
+      res = await pickJsonFileText();
+    } catch (err) {
+      hapticWarning();
+      const message = err instanceof Error ? err.message : '无法读取所选文件';
+      logWarn('export', 'ledger_import_read_failed', '本地 JSON 备份文件读取失败', {
+        error: message,
+      });
+      setNoticeDialog({
+        title: '读取文件失败',
+        message,
+        tone: 'destructive',
+        icon: 'alert-circle-outline',
+      });
+      return;
+    }
+
+    if (res.cancelled || res.content === undefined) {
+      return;
+    }
+
+    try {
       const validated = parseAndValidateFullBackup(res.content);
       setImportError(null);
       setPendingImport({

@@ -78,6 +78,51 @@
         "900": "#6b1c00"
       }
     },
+    "darkColor": {
+      "neutral": {
+        "50": "#edf2f7",
+        "200": "#a8b4c4",
+        "300": "#8b99ad",
+        "500": "#5e6b7e",
+        "650": "#3b4657",
+        "750": "#28303d",
+        "800": "#242b35",
+        "825": "#222832",
+        "850": "#202630",
+        "900": "#181c23",
+        "950": "#0f1216"
+      },
+      "primary": {
+        "50": "#f0fdfa",
+        "200": "#86e8dc",
+        "250": "#7eeae0",
+        "400": "#2dd4bf",
+        "750": "#214e49",
+        "850": "#143835",
+        "900": "#102c29",
+        "950": "#071e1c"
+      },
+      "expense": {
+        "100": "#fecdd3",
+        "400": "#fb7185",
+        "900": "#3b1923"
+      },
+      "income": {
+        "100": "#bbf7d0",
+        "400": "#4ade80",
+        "900": "#133526"
+      },
+      "transfer": {
+        "100": "#bfdbfe",
+        "400": "#60a5fa",
+        "900": "#172c47"
+      },
+      "warning": {
+        "100": "#fde68a",
+        "400": "#fbbf24",
+        "900": "#382813"
+      }
+    },
     "spacing": [4, 8, 12, 16, 24, 32, 48, 64],
     "fontSize": [12, 14, 16, 18, 20, 24, 30, 36],
     "fontWeight": ["400", "600"],
@@ -119,22 +164,35 @@
     { "name": "Light: warning on card", "fg": "#a54100", "bg": "#ffffff", "size": "normal" },
     { "name": "Light: warningBadgeText on warningSubtle", "fg": "#6b1c00", "bg": "#fffceb", "size": "normal" },
 
-    { "name": "Dark: text on page", "fg": "#fafdff", "bg": "#11121f", "size": "normal" },
-    { "name": "Dark: text on card", "fg": "#fafdff", "bg": "#222435", "size": "normal" },
-    { "name": "Dark: textSecondary on card", "fg": "#d3dee4", "bg": "#222435", "size": "normal" },
-    { "name": "Dark: textMuted on card", "fg": "#b1c0c8", "bg": "#222435", "size": "normal" },
-    { "name": "Dark: textMuted on page", "fg": "#919eac", "bg": "#11121f", "size": "normal" },
-    { "name": "Dark: onAction on action", "fg": "#11121f", "bg": "#28cbc0", "size": "normal" },
-    { "name": "Dark: actionText on actionSubtle", "fg": "#98fffc", "bg": "#00522f", "size": "normal" },
-    { "name": "Dark: heroText on heroBg", "fg": "#fafdff", "bg": "#00522f", "size": "normal" },
-    { "name": "Dark: heroSubtext on heroBg", "fg": "#98fffc", "bg": "#00522f", "size": "normal" },
-    { "name": "Dark: expense on card", "fg": "#ff75c1", "bg": "#222435", "size": "normal" },
-    { "name": "Dark: expenseBadgeText on expenseSubtle", "fg": "#ffebf6", "bg": "#6b000a", "size": "normal" },
-    { "name": "Dark: income on card", "fg": "#52f0d6", "bg": "#222435", "size": "normal" },
-    { "name": "Dark: incomeBadgeText on incomeSubtle", "fg": "#ebffff", "bg": "#006b33", "size": "normal" },
-    { "name": "Dark: transfer on card", "fg": "#5ae1ff", "bg": "#222435", "size": "normal" },
-    { "name": "Dark: transferBadgeText on transferSubtle", "fg": "#ebffff", "bg": "#00266b", "size": "normal" },
-    { "name": "Dark: warning on card", "fg": "#ffd965", "bg": "#222435", "size": "normal" },
-    { "name": "Dark: warningBadgeText on warningSubtle", "fg": "#fffceb", "bg": "#6b1c00", "size": "normal" }
+    { "name": "Dark: text on page", "fg": "#edf2f7", "bg": "#0f1216", "size": "normal" },
+    { "name": "Dark: text on card", "fg": "#edf2f7", "bg": "#181c23", "size": "normal" },
+    { "name": "Dark: text on overlay", "fg": "#edf2f7", "bg": "#222832", "size": "normal" },
+    { "name": "Dark: textSecondary on card", "fg": "#a8b4c4", "bg": "#181c23", "size": "normal" },
+    { "name": "Dark: textSecondary on overlay", "fg": "#a8b4c4", "bg": "#222832", "size": "normal" },
+    { "name": "Dark: textSecondary on chipInactive", "fg": "#a8b4c4", "bg": "#242b35", "size": "normal" },
+    { "name": "Dark: textMuted on page", "fg": "#8b99ad", "bg": "#0f1216", "size": "normal" },
+    { "name": "Dark: textMuted on card", "fg": "#8b99ad", "bg": "#181c23", "size": "normal" },
+    { "name": "Dark: textMuted on sunken", "fg": "#8b99ad", "bg": "#202630", "size": "normal" },
+    { "name": "Dark: textMuted on chipInactive", "fg": "#8b99ad", "bg": "#242b35", "size": "normal" },
+    { "name": "Dark: onAction on action", "fg": "#071e1c", "bg": "#2dd4bf", "size": "normal" },
+    { "name": "Dark: onAction on expense", "fg": "#071e1c", "bg": "#fb7185", "size": "normal" },
+    { "name": "Dark: onAction on warning", "fg": "#071e1c", "bg": "#fbbf24", "size": "normal" },
+    { "name": "Dark: action on card", "fg": "#2dd4bf", "bg": "#181c23", "size": "normal" },
+    { "name": "Dark: action on actionSubtle", "fg": "#2dd4bf", "bg": "#143835", "size": "normal" },
+    { "name": "Dark: actionText on actionSubtle", "fg": "#7eeae0", "bg": "#143835", "size": "normal" },
+    { "name": "Dark: heroText on heroBg", "fg": "#f0fdfa", "bg": "#102c29", "size": "normal" },
+    { "name": "Dark: heroSubtext on heroBg", "fg": "#86e8dc", "bg": "#102c29", "size": "normal" },
+    { "name": "Dark: expense on card", "fg": "#fb7185", "bg": "#181c23", "size": "normal" },
+    { "name": "Dark: expense on expenseSubtle", "fg": "#fb7185", "bg": "#3b1923", "size": "normal" },
+    { "name": "Dark: expenseBadgeText on expenseSubtle", "fg": "#fecdd3", "bg": "#3b1923", "size": "normal" },
+    { "name": "Dark: income on card", "fg": "#4ade80", "bg": "#181c23", "size": "normal" },
+    { "name": "Dark: income on incomeSubtle", "fg": "#4ade80", "bg": "#133526", "size": "normal" },
+    { "name": "Dark: incomeBadgeText on incomeSubtle", "fg": "#bbf7d0", "bg": "#133526", "size": "normal" },
+    { "name": "Dark: transfer on card", "fg": "#60a5fa", "bg": "#181c23", "size": "normal" },
+    { "name": "Dark: transfer on transferSubtle", "fg": "#60a5fa", "bg": "#172c47", "size": "normal" },
+    { "name": "Dark: transferBadgeText on transferSubtle", "fg": "#bfdbfe", "bg": "#172c47", "size": "normal" },
+    { "name": "Dark: warning on card", "fg": "#fbbf24", "bg": "#181c23", "size": "normal" },
+    { "name": "Dark: warning on warningSubtle", "fg": "#fbbf24", "bg": "#382813", "size": "normal" },
+    { "name": "Dark: warningBadgeText on warningSubtle", "fg": "#fde68a", "bg": "#382813", "size": "normal" }
   ]
 }

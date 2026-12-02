@@ -126,7 +126,7 @@ export default function DiagnosticsScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { db, revision, notifyChange } = useDatabase();
-  const appVersion = Constants.expoConfig?.version ?? '2.3.1';
+  const appVersion = Constants.expoConfig?.version ?? '2.4.0';
 
   const [config, setConfig] = useState<DiagnosticConfig>(DEFAULT_DIAGNOSTIC_CONFIG);
   const [entries, setEntries] = useState<readonly DiagnosticEntry[]>(() => getDiagnosticEntries());
@@ -403,59 +403,53 @@ export default function DiagnosticsScreen(): React.JSX.Element {
               <Text style={[styles.policyLabel, { color: theme.colors.textMuted }]}>
                 最多保留条目
               </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={styles.chipRow}>
-                  {DIAGNOSTIC_MAX_ENTRIES_OPTIONS.map((value) => (
-                    <OptionChip
-                      key={value}
-                      label={value === 0 ? '不限' : String(value)}
-                      selected={config.maxEntries === value}
-                      onPress={() => {
-                        hapticSelection();
-                        void updateConfig({ maxEntries: value });
-                      }}
-                    />
-                  ))}
-                </View>
-              </ScrollView>
+              <View style={styles.chipRow}>
+                {DIAGNOSTIC_MAX_ENTRIES_OPTIONS.map((value) => (
+                  <OptionChip
+                    key={value}
+                    label={value === 0 ? '不限' : String(value)}
+                    selected={config.maxEntries === value}
+                    onPress={() => {
+                      hapticSelection();
+                      void updateConfig({ maxEntries: value });
+                    }}
+                  />
+                ))}
+              </View>
 
               <Text style={[styles.policyLabel, { color: theme.colors.textMuted }]}>
                 保留天数
               </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={styles.chipRow}>
-                  {DIAGNOSTIC_RETENTION_DAYS_OPTIONS.map((value) => (
-                    <OptionChip
-                      key={value}
-                      label={value === 0 ? '不限' : `${value} 天`}
-                      selected={config.retentionDays === value}
-                      onPress={() => {
-                        hapticSelection();
-                        void updateConfig({ retentionDays: value });
-                      }}
-                    />
-                  ))}
-                </View>
-              </ScrollView>
+              <View style={styles.chipRow}>
+                {DIAGNOSTIC_RETENTION_DAYS_OPTIONS.map((value) => (
+                  <OptionChip
+                    key={value}
+                    label={value === 0 ? '不限' : `${value} 天`}
+                    selected={config.retentionDays === value}
+                    onPress={() => {
+                      hapticSelection();
+                      void updateConfig({ retentionDays: value });
+                    }}
+                  />
+                ))}
+              </View>
 
               <Text style={[styles.policyLabel, { color: theme.colors.textMuted }]}>
                 日志文件容量
               </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={styles.chipRow}>
-                  {DIAGNOSTIC_MAX_BYTES_OPTIONS.map((value) => (
-                    <OptionChip
-                      key={value}
-                      label={value === 0 ? '不限' : formatBytes(value)}
-                      selected={config.maxBytes === value}
-                      onPress={() => {
-                        hapticSelection();
-                        void updateConfig({ maxBytes: value });
-                      }}
-                    />
-                  ))}
-                </View>
-              </ScrollView>
+              <View style={styles.chipRow}>
+                {DIAGNOSTIC_MAX_BYTES_OPTIONS.map((value) => (
+                  <OptionChip
+                    key={value}
+                    label={value === 0 ? '不限' : formatBytes(value)}
+                    selected={config.maxBytes === value}
+                    onPress={() => {
+                      hapticSelection();
+                      void updateConfig({ maxBytes: value });
+                    }}
+                  />
+                ))}
+              </View>
               <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
                 超出任一上限时自动丢弃最旧记录，绝不阻塞记账
               </Text>
@@ -510,11 +504,7 @@ export default function DiagnosticsScreen(): React.JSX.Element {
             }
           />
 
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={{ gap: 8, paddingBottom: 10 }}
-          >
+          <View style={[styles.chipRow, { paddingBottom: 10 }]}>
             {FILTER_OPTIONS.map((opt) => (
               <OptionChip
                 key={opt.value}
@@ -526,14 +516,10 @@ export default function DiagnosticsScreen(): React.JSX.Element {
                 }}
               />
             ))}
-          </ScrollView>
+          </View>
 
           {moduleOptions.length > 1 ? (
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              contentContainerStyle={{ gap: 8, paddingBottom: 10 }}
-            >
+            <View style={[styles.chipRow, { paddingBottom: 10 }]}>
               <OptionChip
                 label="全部模块"
                 selected={filterModule === 'all'}
@@ -553,7 +539,7 @@ export default function DiagnosticsScreen(): React.JSX.Element {
                   }}
                 />
               ))}
-            </ScrollView>
+            </View>
           ) : null}
 
           <SurfaceCard>
@@ -775,7 +761,7 @@ const styles = StyleSheet.create({
   },
   chipRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
-    paddingRight: 8,
   },
 });

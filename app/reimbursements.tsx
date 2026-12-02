@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import { AccountListPickerView } from '../src/features/accounts/components/AccountListPickerView';
 import { isTransferOnlyTemplate } from '../src/features/accounts/rules';
 import { listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
@@ -46,7 +47,6 @@ import { Button } from '../src/shared/ui/Button';
 import { EmptyState } from '../src/shared/ui/EmptyState';
 import { InlineNotice } from '../src/shared/ui/InlineNotice';
 import { InsetDivider } from '../src/shared/ui/InsetDivider';
-import { OptionChip } from '../src/shared/ui/OptionChip';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SettingSwitchRow } from '../src/shared/ui/SettingRow';
 import { SlidingSegmentedControl } from '../src/shared/ui/SlidingSegmentedControl';
@@ -86,6 +86,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
   const [settleAmountText, setSettleAmountText] = useState('');
   const [settleMode, setSettleMode] = useState<ReimbursementSettlementMode>('refund');
   const [settleAccountId, setSettleAccountId] = useState('');
+  const [settleStep, setSettleStep] = useState<'main' | 'account'>('main');
   const [settleDate, setSettleDate] = useState(() => getTodayIsoDate());
   const [settleDatePickerOpen, setSettleDatePickerOpen] = useState(false);
   const [settleError, setSettleError] = useState<string | null>(null);
@@ -194,6 +195,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
     hapticLight();
     const preferredAccount =
       accounts.find((a) => a.id === view.transaction.accountId)?.id ?? accounts[0]?.id ?? '';
+    setSettleStep('main');
     setSettleTarget(view);
     setSettleAmountText((view.record.expectedCents / 100).toFixed(2));
     setSettleMode(overview?.config.defaultSettlementMode ?? 'refund');
@@ -614,13 +616,37 @@ export default function ReimbursementsScreen(): React.JSX.Element {
       <BottomSheet
         ref={settleSheetRef}
         visible={settleTarget !== null}
-        onClose={() => setSettleTarget(null)}
-        title="确认报销入账"
-        scrollable
-        avoidKeyboard
+        onClose={() => {
+          setSettleStep('main');
+          setSettleTarget(null);
+        }}
+        onHardwareBack={() => {
+          if (settleStep === 'account') {
+            setSettleStep('main');
+            return true;
+          }
+          return false;
+        }}
+        title={settleStep === 'account' ? undefined : '确认报销入账'}
+        scrollable={settleStep !== 'account'}
+        dragHandleOnly={settleStep === 'account'}
+        avoidKeyboard={settleStep !== 'account'}
       >
         {settleTarget ? (
-          <View style={{ gap: 14, paddingBottom: 8 }}>
+          settleStep === 'account' ? (
+            <AccountListPickerView
+              accounts={accounts}
+              selectedAccountId={settleAccountId}
+              title="选择收款账户"
+              backLabel="返回"
+              onSelect={(nextId) => {
+                setSettleAccountId(nextId);
+                setSettleStep('main');
+              }}
+              onBack={() => setSettleStep('main')}
+            />
+          ) : (
+            <View style={{ gap: 14, paddingBottom: 8 }}>
             <View>
               <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginBottom: 6 }}>
                 实报到账金额（元）
@@ -663,18 +689,32 @@ export default function ReimbursementsScreen(): React.JSX.Element {
               <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginBottom: 6 }}>
                 收款账户
               </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View style={{ flexDirection: 'row', gap: 8 }}>
-                  {accounts.map((acc) => (
-                    <OptionChip
-                      key={acc.id}
-                      label={acc.name}
-                      selected={acc.id === settleAccountId}
-                      onPress={() => setSettleAccountId(acc.id)}
-                    />
-                  ))}
-                </View>
-              </ScrollView>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="选择收款账户"
+                onPress={() => {
+                  hapticLight();
+                  setSettleStep('account');
+                }}
+                style={({ pressed }) => [
+                  styles.dateRow,
+                  { backgroundColor: theme.colors.surfaceGrouped, borderRadius: 10 },
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    flex: 1,
+                    color: settleAccountId ? theme.colors.text : theme.colors.placeholder,
+                    fontSize: 14,
+                    fontWeight: theme.fontWeight.semibold,
+                  }}
+                >
+                  {accounts.find((a) => a.id === settleAccountId)?.name ?? '请选择收款账户'}
+                </Text>
+                <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
+              </Pressable>
             </View>
 
             <Pressable
@@ -709,6 +749,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
               onPress={() => void handleConfirmSettle()}
             />
           </View>
+          )
         ) : null}
       </BottomSheet>
 

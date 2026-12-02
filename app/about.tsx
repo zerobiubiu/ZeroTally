@@ -24,7 +24,7 @@ export default function AboutScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const appVersion = Constants.expoConfig?.version ?? '2.3.1';
+  const appVersion = Constants.expoConfig?.version ?? '2.4.0';
   const tapCountRef = useRef(0);
   const lastTapMsRef = useRef(0);
   const [tapHint, setTapHint] = useState<string | null>(null);
@@ -87,6 +87,8 @@ export default function AboutScreen(): React.JSX.Element {
             styles.brandCard,
             {
               backgroundColor: theme.colors.heroBg,
+              borderColor: theme.colors.heroDivider,
+              borderWidth: theme.mode === 'dark' ? theme.borderWidth.hairline : 0,
               borderRadius: 14,
               paddingVertical: theme.spacing.xl,
               paddingHorizontal: theme.spacing.lg,

@@ -14,8 +14,10 @@ import {
   getAccountById,
   getAssetOverview,
   listAccounts,
+  updateAccountStatementDayRule,
 } from '../accounts/service';
 import { listCategories } from '../categories/service';
+import { insertTransactionRow } from './repository';
 import { resolveRememberedAccountId } from './rules';
 import {
   countAccountTransactions,
@@ -25,8 +27,12 @@ import {
   createTransactionsBatch,
   deleteAccountWithTransactions,
   deleteTransaction,
+  getAccountBalanceFlows,
   getAllLedger,
   getCategoryAccountMemory,
+  getCounterpartyBreakdown,
+  getCreditCycleDetail,
+  getCreditCycles,
   getMonthlyLedger,
   getPeriodLedgerPage,
   getTransactionById,
@@ -435,32 +441,38 @@ describe('transactions 事务与余额联动集成测试（真实 SQLite）', ()
     expect(memoryAfterDelete.byRootCategoryId.cat_exp_food).toBe('acc_wechat');
   });
 
-  it('平账可选生成记录：不生成仅改余额，生成时同事务写入收入/支出并保持余额流水自洽', async () => {
-    // 不生成记录：10000 -> 11070.45 元，仅改余额
+  it('平账默认仅调整余额不生成记录；勾选生成平账记录时写入分类收支并在总明细与账户详情同步可见', async () => {
+    // 1. 默认平账（未勾选生成平账记录）：10000 -> 11070.45 元，仅调整账户余额，不写入任何明细
     const plain = await settleAccountBalance(db, 'acc_bank', 1_107_045);
     expect(plain.deltaCents).toBe(107_045);
     expect(plain.record).toBeNull();
     expect(plain.account.balanceCents).toBe(1_107_045);
-    const txsPlain = await listAccountTransactions(db, 'acc_bank');
-    expect(txsPlain).toHaveLength(0);
+    expect(await listAccountTransactions(db, 'acc_bank')).toHaveLength(0);
+    const allAfterPlain = await getAllLedger(db);
+    expect(allAfterPlain.summary.transactionCount).toBe(0);
+    expect(allAfterPlain.summary.incomeCents).toBe(0);
+    expect(allAfterPlain.summary.expenseCents).toBe(0);
 
-    // 生成记录：向上平账 99631 元，落「其他收入」，备注含旧新余额
+    // 2. 勾选生成平账记录：向上平账 99631 元，落「其他收入」，备注含旧新余额，明细与账户详情单源可见
     const up = await settleAccountBalance(db, 'acc_bank', 11_070_145, { generateRecord: true });
     expect(up.deltaCents).toBe(9_963_100);
     expect(up.record?.type).toBe('income');
     expect(up.record?.categoryId).toBe('cat_inc_other');
     expect(up.record?.note).toBe('平账(11,070.45 ~ 110,701.45)');
     expect(up.account.balanceCents).toBe(11_070_145);
+    expect((await listAccountTransactions(db, 'acc_bank')).map((item) => item.id)).toContain(
+      up.record!.id
+    );
+    expect((await getAllLedger(db)).summary.incomeCents).toBe(9_963_100);
 
-    // 向下平账 1000 元，落「其他支出」；删除该平账记录后余额同步回滚
+    // 3. 勾选生成平账记录：向下平账 1000 元，落「其他支出」；删除后余额精准回滚
     const down = await settleAccountBalance(db, 'acc_bank', 10_970_145, { generateRecord: true });
     expect(down.record?.type).toBe('expense');
     expect(down.record?.categoryId).toBe('cat_exp_other');
     await deleteTransaction(db, down.record!.id);
-    const bank = await getAccountById(db, 'acc_bank');
-    expect(bank?.balanceCents).toBe(11_070_145);
+    expect((await getAccountById(db, 'acc_bank'))?.balanceCents).toBe(11_070_145);
 
-    // 指定已归档分类被拒绝
+    // 4. 指定已归档分类被拒绝
     await db.run('UPDATE categories SET is_archived = 1 WHERE id = ?', ['cat_inc_other']);
     await expect(
       settleAccountBalance(db, 'acc_bank', 12_000_000, {
@@ -469,7 +481,7 @@ describe('transactions 事务与余额联动集成测试（真实 SQLite）', ()
       })
     ).rejects.toThrow('平账分类不可用');
 
-    // 已归档账户禁止平账
+    // 5. 已归档账户禁止平账
     await archiveAccount(db, 'acc_bank');
     await expect(settleAccountBalance(db, 'acc_bank', 10_000_000)).rejects.toThrow(
       '已归档账户不可平账'
@@ -490,10 +502,11 @@ describe('transactions 事务与余额联动集成测试（真实 SQLite）', ()
     expect(settleData.before).toEqual({ accountId: 'acc_bank', balanceCents: 1_000_000 });
     expect(settleData.after).toEqual({ accountId: 'acc_bank', balanceCents: 1_050_000 });
     expect(settleData.deltaCents).toBe(50_000);
-    expect(settleData.generatedRecord).toEqual({
+    expect(settleData.generatedRecord).toMatchObject({
       id: settled.record!.id,
       type: 'income',
       amountCents: 50_000,
+      categoryId: 'cat_inc_other',
     });
     expect((settleData.steps as { step: string; ok: boolean }[]).map((s) => s.step)).toEqual([
       '读取账户快照',
@@ -1148,5 +1161,237 @@ describe('transactions 事务与余额联动集成测试（真实 SQLite）', ()
       occurredOn: '2026-11-28',
     });
     expect((await getAccountById(db, lent.id))!.balanceCents).toBe(40_000);
+  });
+
+  it('建户期初与默认利息入账不生成明细；历史遗留期初调账在列表与搜索中隐藏，遗留平账调账保留只读删除回滚', async () => {
+    // 1. 非零资产建户与欠款建户均直接写入初始余额，不生成期初流水
+    const savings = await createAccount(db, {
+      name: '工行储蓄',
+      templateType: 'funds',
+      category: 'bank',
+      initialBalanceCents: 50_000,
+      icon: 'card-outline',
+      color: '#0284C7',
+    });
+    expect(savings.balanceCents).toBe(50_000);
+    expect(await listAccountTransactions(db, savings.id)).toHaveLength(0);
+
+    const debt = await createAccount(db, {
+      name: '向王五借钱',
+      templateType: 'debt',
+      category: 'loan',
+      initialBalanceCents: -100_000,
+      counterparty: '王五',
+      interestRateBp: 500,
+      interestStartDate: '2026-01-01',
+      icon: 'receipt-outline',
+      color: '#C25A00',
+    });
+    expect(await getAccountBalanceFlows(db, debt.id)).toEqual([]);
+    expect(await getCounterpartyBreakdown(db, debt)).toEqual([
+      { counterparty: '王五', balanceCents: -100_000 },
+    ]);
+
+    // 2. 利息入账（默认未勾选生成记录）仅更新余额并顺延起息日，不写入明细
+    const interestRes = await settleAccountBalance(db, debt.id, -102_500, {
+      interestPosting: true,
+    });
+    expect(interestRes.record).toBeNull();
+    expect(interestRes.account.balanceCents).toBe(-102_500);
+    expect(interestRes.account.interestStartDate).not.toBe('2026-01-01');
+    expect(await listAccountTransactions(db, debt.id)).toHaveLength(0);
+
+    // 3. 兼容旧库已存在的历史 adjustment 记录：opening 在全部列表/分页/搜索中隐藏，settle 可见但禁改且支持删账回滚
+    const now = new Date().toISOString();
+    await insertTransactionRow(db, {
+      id: 'tx_legacy_opening',
+      type: 'adjustment',
+      amountCents: 50_000,
+      categoryId: null,
+      accountId: savings.id,
+      toAccountId: null,
+      refundOfId: null,
+      feeOfId: null,
+      cycleStatementDate: null,
+      counterparty: '',
+      adjustmentKind: 'opening',
+      adjustmentDeltaCents: 50_000,
+      balanceBeforeCents: 0,
+      balanceAfterCents: 50_000,
+      occurredOn: '2026-12-01',
+      note: '',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await insertTransactionRow(db, {
+      id: 'tx_legacy_settle',
+      type: 'adjustment',
+      amountCents: 5_000,
+      categoryId: null,
+      accountId: savings.id,
+      toAccountId: null,
+      refundOfId: null,
+      feeOfId: null,
+      cycleStatementDate: null,
+      counterparty: '',
+      adjustmentKind: 'settle',
+      adjustmentDeltaCents: 5_000,
+      balanceBeforeCents: 50_000,
+      balanceAfterCents: 55_000,
+      occurredOn: '2026-12-01',
+      note: '',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const all = await getAllLedger(db);
+    expect(all.summary.transactionCount).toBe(1);
+    expect(all.sections.flatMap((s) => s.items).map((i) => i.id)).toEqual(['tx_legacy_settle']);
+    expect(
+      (await getPeriodLedgerPage(db, { mode: 'all', monthKey: '2026-12', year: 2026 })).items.map(
+        (i) => i.id
+      )
+    ).toEqual(['tx_legacy_settle']);
+    expect((await listAccountTransactions(db, savings.id)).map((i) => i.id)).toEqual([
+      'tx_legacy_settle',
+    ]);
+    expect((await listAccountTransactionsPage(db, savings.id)).items.map((i) => i.id)).toEqual([
+      'tx_legacy_settle',
+    ]);
+    expect((await searchTransactions(db, { keyword: '期初' })).totalCount).toBe(0);
+    expect((await searchTransactions(db, { keyword: '平账' })).items.map((i) => i.id)).toEqual([
+      'tx_legacy_settle',
+    ]);
+
+    // 遗留调账不可编辑，删除时仍精确回滚余额
+    await expect(
+      updateTransaction(db, 'tx_legacy_settle', {
+        type: 'income',
+        amountCents: 100,
+        categoryId: 'cat_inc_other',
+        accountId: savings.id,
+        toAccountId: null,
+        occurredOn: '2026-12-01',
+      })
+    ).rejects.toThrow('调账记录不支持直接编辑');
+    await deleteTransaction(db, 'tx_legacy_settle');
+    expect((await getAccountById(db, savings.id))?.balanceCents).toBe(45_000);
+  });
+
+  it('信用账期查询与详情支持出账日当天消费归属切换（next / current）并聚合消费/退款/还款明细', async () => {
+    const credit = await createAccount(db, {
+      name: '账期测试卡',
+      templateType: 'credit',
+      category: 'credit',
+      initialBalanceCents: 0,
+      statementDay: 20,
+      repaymentDay: 10,
+      icon: 'card-outline',
+      color: '#D97706',
+    });
+    expect(credit.statementDayRule).toBe('next');
+
+    const exp1 = await createTransaction(db, {
+      type: 'expense',
+      amountCents: 20_000,
+      categoryId: 'cat_exp_food',
+      accountId: credit.id,
+      toAccountId: null,
+      occurredOn: '2026-11-15',
+      note: '期中消费',
+    });
+    await createRefundTransaction(db, {
+      originalTransactionId: exp1.id,
+      amountCents: 5_000,
+      accountId: credit.id,
+      occurredOn: '2026-11-18',
+      note: '部分退款',
+    });
+    await createTransaction(db, {
+      type: 'expense',
+      amountCents: 10_000,
+      categoryId: 'cat_exp_shopping',
+      accountId: credit.id,
+      toAccountId: null,
+      occurredOn: '2026-11-20',
+      note: '出账日当天消费',
+    });
+    await createRepaymentTransaction(db, {
+      liabilityAccountId: credit.id,
+      sourceAccountId: 'acc_bank',
+      amountCents: 8_000,
+      occurredOn: '2026-11-25',
+      cycleStatementDate: '2026-11-20',
+      note: '还 11 月账期',
+    });
+
+    const latestCreditNext = (await getAccountById(db, credit.id))!;
+    const cyclesNext = await getCreditCycles(db, latestCreditNext, '2026-11-26');
+    const novNext = cyclesNext.find((c) => c.statementDate === '2026-11-20')!;
+    const decNext = cyclesNext.find((c) => c.statementDate === '2026-12-20')!;
+    expect(novNext).toMatchObject({
+      startDate: '2026-10-20',
+      endDate: '2026-11-19',
+      issued: true,
+      dueDate: '2026-12-10',
+      expenseCents: 20_000,
+      refundCents: 5_000,
+      netCents: 15_000,
+      repaidCents: 8_000,
+      remainingCents: 7_000,
+    });
+    expect(decNext).toMatchObject({
+      startDate: '2026-11-20',
+      endDate: '2026-12-19',
+      issued: false,
+      dueDate: '2027-01-10',
+      expenseCents: 10_000,
+      refundCents: 0,
+      netCents: 10_000,
+      repaidCents: 0,
+      remainingCents: 10_000,
+    });
+
+    const detailNext = await getCreditCycleDetail(db, latestCreditNext, '2026-11-20', '2026-11-26');
+    expect(detailNext?.spendingItems).toHaveLength(2);
+    expect(detailNext?.repaymentItems).toHaveLength(1);
+    expect(detailNext?.repaymentItems[0]?.amountCents).toBe(8_000);
+
+    // 切换出账日当天消费归属为「计入本期」后，2026-11-20 的消费立即并入 2026-11-20 账期
+    await updateAccountStatementDayRule(db, credit.id, 'current');
+    const latestCreditCurrent = (await getAccountById(db, credit.id))!;
+    expect(latestCreditCurrent.statementDayRule).toBe('current');
+
+    const cyclesCurrent = await getCreditCycles(db, latestCreditCurrent, '2026-11-26');
+    const novCurrent = cyclesCurrent.find((c) => c.statementDate === '2026-11-20')!;
+    const decCurrent = cyclesCurrent.find((c) => c.statementDate === '2026-12-20')!;
+    expect(novCurrent).toMatchObject({
+      startDate: '2026-10-21',
+      endDate: '2026-11-20',
+      issued: true,
+      dueDate: '2026-12-10',
+      expenseCents: 30_000,
+      refundCents: 5_000,
+      netCents: 25_000,
+      repaidCents: 8_000,
+      remainingCents: 17_000,
+    });
+    expect(decCurrent).toMatchObject({
+      startDate: '2026-11-21',
+      endDate: '2026-12-20',
+      issued: false,
+      expenseCents: 0,
+      netCents: 0,
+      remainingCents: 0,
+    });
+
+    const detailCurrent = await getCreditCycleDetail(
+      db,
+      latestCreditCurrent,
+      '2026-11-20',
+      '2026-11-26'
+    );
+    expect(detailCurrent?.spendingItems).toHaveLength(3);
+    expect(detailCurrent?.repaymentItems).toHaveLength(1);
   });
 });

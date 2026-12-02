@@ -6,7 +6,7 @@
  * - 新建态账户名称智能默认：默认名（手动切换过的图标显示名 > 当前类型 label）仅作「账户名称：xx」占位提示不写入输入框，空输入保存直接落默认名；编辑态回显与空名校验保持现状
  */
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -50,6 +50,7 @@ import {
   type Account,
   type AccountCategory,
   type AccountTemplateType,
+  type StatementDayRule,
 } from '../src/features/accounts/types';
 import { DatePickerSheet } from '../src/features/transactions/components/DatePickerSheet';
 import {
@@ -69,25 +70,22 @@ import { AppIcon } from '../src/shared/ui/AppIcon';
 import { Button } from '../src/shared/ui/Button';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
+import {
+  SlidingSegmentedControl,
+  type SlidingSegmentOption,
+} from '../src/shared/ui/SlidingSegmentedControl';
 import { getIconDisplayLabel } from '../src/shared/ui/icon-catalog';
 import { useTheme } from '../src/theme/theme-context';
 
 const CARD_RADIUS = 14;
 const CONTROL_RADIUS = 10;
+const STATEMENT_DAY_RULE_OPTIONS: readonly SlidingSegmentOption<StatementDayRule>[] = [
+  { value: 'next', label: '计入下一期' },
+  { value: 'current', label: '计入本期' },
+];
 
 function firstParam(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
-}
-
-function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) {
-    return `rgba(244, 245, 247, ${alpha})`;
-  }
-  const r = Number.parseInt(clean.slice(0, 2), 16);
-  const g = Number.parseInt(clean.slice(2, 4), 16);
-  const b = Number.parseInt(clean.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
 export default function AccountFormScreen(): React.JSX.Element {
@@ -121,6 +119,7 @@ export default function AccountFormScreen(): React.JSX.Element {
   const [datePickerOpen, setDatePickerOpen] = useState(false);
   const [counterparty, setCounterparty] = useState('');
   const [statementDay, setStatementDay] = useState('');
+  const [statementDayRule, setStatementDayRule] = useState<StatementDayRule>('next');
   const [repaymentDay, setRepaymentDay] = useState('');
   const [creditLimitInput, setCreditLimitInput] = useState('');
   const [interestRateInput, setInterestRateInput] = useState('');
@@ -142,15 +141,6 @@ export default function AccountFormScreen(): React.JSX.Element {
   const [restoreLoading, setRestoreLoading] = useState(false);
   const [deleteFlowOpen, setDeleteFlowOpen] = useState(false);
   const [manageError, setManageError] = useState<string | null>(null);
-
-  // 横向类型胶囊栏滚动对齐与右侧滑动渐隐线索
-  const categoryScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const categoryLayoutsRef = useRef<Record<string, { x: number; width: number }>>({});
-  const categoryViewportRef = useRef(0);
-  const categoryContentRef = useRef(0);
-  const categoryOffsetRef = useRef(0);
-  const didInitialCategoryAlignRef = useRef(false);
-  const [showRightCategoryFade, setShowRightCategoryFade] = useState(true);
 
   const isLiability = kindForCategory(category) === 'liability';
   const templateMeta = getAccountTemplateMeta(templateType);
@@ -190,31 +180,6 @@ export default function AccountFormScreen(): React.JSX.Element {
     [loadedAccount]
   );
 
-  const syncCategoryRightFade = useCallback(() => {
-    const viewport = categoryViewportRef.current;
-    const content = categoryContentRef.current;
-    if (viewport <= 0 || content <= viewport + 4) {
-      setShowRightCategoryFade(false);
-      return;
-    }
-    setShowRightCategoryFade(categoryOffsetRef.current + viewport < content - 8);
-  }, []);
-
-  const scrollCategoryIntoView = useCallback((cat: AccountCategory, animated: boolean) => {
-    const layout = categoryLayoutsRef.current[cat];
-    const viewport = categoryViewportRef.current;
-    const content = categoryContentRef.current;
-    if (!layout || viewport <= 0 || content <= viewport) {
-      return;
-    }
-    const maxOffset = Math.max(0, content - viewport);
-    const targetOffset = Math.max(
-      0,
-      Math.min(maxOffset, layout.x - (viewport - layout.width) / 2)
-    );
-    categoryScrollRef.current?.scrollTo({ x: targetOffset, animated });
-  }, []);
-
   useEffect(() => {
     if (!editId) {
       return;
@@ -243,6 +208,7 @@ export default function AccountFormScreen(): React.JSX.Element {
         setNote(acc.note);
         setCounterparty(acc.counterparty ?? '');
         setStatementDay(acc.statementDay !== null ? String(acc.statementDay) : '');
+        setStatementDayRule(acc.statementDayRule);
         setRepaymentDay(acc.repaymentDay !== null ? String(acc.repaymentDay) : '');
         setCreditLimitInput(
           acc.creditLimitCents !== null ? (acc.creditLimitCents / 100).toFixed(2) : ''
@@ -254,13 +220,12 @@ export default function AccountFormScreen(): React.JSX.Element {
         setDepositTermInput(acc.depositTermMonths !== null ? String(acc.depositTermMonths) : '');
         setDepositStartDate(acc.depositStartDate ?? '');
         setReminderDaysBefore(acc.reminderDaysBefore ?? 0);
-        scrollCategoryIntoView(acc.category, false);
       }
     })();
     return () => {
       active = false;
     };
-  }, [db, editId, scrollCategoryIntoView]);
+  }, [db, editId]);
 
   const handleSelectCategory = (nextCat: AccountCategory) => {
     if (isEditing) {
@@ -276,7 +241,6 @@ export default function AccountFormScreen(): React.JSX.Element {
       }
       setColor(meta.defaultColor);
     }
-    scrollCategoryIntoView(nextCat, true);
   };
 
   /** 新建态切换模板：子类型重置为该模板首个默认项；编辑态锁定不可切换 */
@@ -295,7 +259,6 @@ export default function AccountFormScreen(): React.JSX.Element {
       }
       setColor(meta.defaultColor);
     }
-    scrollCategoryIntoView(nextCategory, false);
     if (formError) {
       setFormError(null);
     }
@@ -304,6 +267,7 @@ export default function AccountFormScreen(): React.JSX.Element {
   /** 模板专属字段解析（空串 → null；非法输入报错阻断保存） */
   const parseExtraInfo = useCallback((): {
     statementDay: number | null;
+    statementDayRule: StatementDayRule;
     repaymentDay: number | null;
     creditLimitCents: number | null;
     counterparty: string | null;
@@ -351,6 +315,7 @@ export default function AccountFormScreen(): React.JSX.Element {
       }
       return {
         statementDay: isCreditTemplate ? parseDay(statementDay, '出账日') : null,
+        statementDayRule: isCreditTemplate ? statementDayRule : 'next',
         repaymentDay: hasDueDay ? parseDay(repaymentDay, dueDayLabel) : null,
         creditLimitCents,
         counterparty: counterparty.trim() || null,
@@ -374,6 +339,7 @@ export default function AccountFormScreen(): React.JSX.Element {
     hasInterestRate,
     dueDayLabel,
     statementDay,
+    statementDayRule,
     repaymentDay,
     creditLimitInput,
     interestRateInput,
@@ -549,12 +515,6 @@ export default function AccountFormScreen(): React.JSX.Element {
     }
   };
 
-  const rightFadeGradient = useMemo(
-    () =>
-      `linear-gradient(to right, ${hexToRgba(theme.colors.surfaceGrouped, 0)}, ${theme.colors.surfaceGrouped})`,
-    [theme.colors.surfaceGrouped]
-  );
-
   const checkableFlags = [
     {
       key: 'includeInTotalAssets',
@@ -697,29 +657,7 @@ export default function AccountFormScreen(): React.JSX.Element {
               </Text>
             ) : null}
             {visibleCategoryMetas.length > 1 ? (
-            <View style={[styles.categoryStripWrap, { opacity: isEditing ? theme.opacity.disabled : 1 }]}>
-              <ScrollView
-                ref={categoryScrollRef}
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                scrollEventThrottle={16}
-                onLayout={(e) => {
-                  categoryViewportRef.current = e.nativeEvent.layout.width;
-                  syncCategoryRightFade();
-                  scrollCategoryIntoView(category, false);
-                }}
-                onContentSizeChange={(w) => {
-                  categoryContentRef.current = w;
-                  syncCategoryRightFade();
-                  scrollCategoryIntoView(category, false);
-                }}
-                onScroll={(e) => {
-                  categoryOffsetRef.current = e.nativeEvent.contentOffset.x;
-                  syncCategoryRightFade();
-                }}
-                contentContainerStyle={styles.categoryScrollContent}
-              >
+              <View style={[styles.templateGrid, { opacity: isEditing ? theme.opacity.disabled : 1 }]}>
                 {visibleCategoryMetas.map((meta) => {
                   const selected = category === meta.value;
                   return (
@@ -728,24 +666,10 @@ export default function AccountFormScreen(): React.JSX.Element {
                       accessibilityRole="button"
                       accessibilityState={{ selected, disabled: isEditing }}
                       disabled={isEditing}
-                      onLayout={(e) => {
-                        categoryLayoutsRef.current[meta.value] = {
-                          x: e.nativeEvent.layout.x,
-                          width: e.nativeEvent.layout.width,
-                        };
-                        if (
-                          meta.value === category &&
-                          (!isEditing || Boolean(loadedAccount)) &&
-                          !didInitialCategoryAlignRef.current
-                        ) {
-                          didInitialCategoryAlignRef.current = true;
-                          scrollCategoryIntoView(category, false);
-                        }
-                      }}
                       onPress={() => handleSelectCategory(meta.value)}
                       hitSlop={4}
                       style={({ pressed }) => [
-                        styles.categoryPill,
+                        styles.templatePill,
                         {
                           backgroundColor: selected
                             ? theme.colors.actionSurface
@@ -772,15 +696,7 @@ export default function AccountFormScreen(): React.JSX.Element {
                     </Pressable>
                   );
                 })}
-              </ScrollView>
-
-              {showRightCategoryFade ? (
-                <View
-                  pointerEvents="none"
-                  style={[styles.categoryRightFade, { backgroundImage: rightFadeGradient }]}
-                />
-              ) : null}
-            </View>
+              </View>
             ) : null}
           </View>
 
@@ -1218,8 +1134,26 @@ export default function AccountFormScreen(): React.JSX.Element {
                     style={[styles.rowInput, styles.tabular, { color: theme.colors.text }]}
                   />
                 </View>
+                <View style={[styles.insetDivider, { backgroundColor: theme.colors.divider }]} />
+                <View style={styles.ruleRow}>
+                  <Text style={[styles.ruleLabel, { color: theme.colors.textSecondary }]}>
+                    出账日当天消费
+                  </Text>
+                  <SlidingSegmentedControl
+                    options={STATEMENT_DAY_RULE_OPTIONS}
+                    value={statementDayRule}
+                    onChange={(next) => {
+                      setStatementDayRule(next);
+                    }}
+                    height={32}
+                    shape="rounded"
+                    trackTone="surface"
+                    textSize="xs"
+                    style={styles.ruleSegmented}
+                  />
+                </View>
                 <Text style={[styles.fieldHint, { color: theme.colors.textMuted }]}>
-                  出账日当天的消费计入下一期账单；2 月等短月按当月最后一天出账。
+                  2 月等短月按当月最后一天出账，账期详情页中也可随时切换归属规则。
                 </Text>
               </View>
             </View>
@@ -1776,25 +1710,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  categoryStripWrap: {
-    position: 'relative',
-  },
-  categoryScrollContent: {
-    paddingHorizontal: 16,
-    gap: 8,
-  },
-  categoryPill: {
-    height: 36,
-    paddingHorizontal: 14,
+  ruleRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    gap: 12,
   },
-  categoryRightFade: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    width: 24,
+  ruleLabel: {
+    fontSize: 13,
+  },
+  ruleSegmented: {
+    width: 176,
   },
   card: {
     marginHorizontal: 16,

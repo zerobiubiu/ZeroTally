@@ -6,6 +6,13 @@ import { ALL_ACCOUNT_CATALOG_ICONS } from '../../shared/ui/icon-catalog';
 export type AccountKind = 'asset' | 'liability';
 
 /**
+ * 信用账户出账日当天消费的账期归属规则：
+ * - next：出账日当天消费计入下一期（默认，向下兼容）
+ * - current：出账日当天消费计入本期
+ */
+export type StatementDayRule = 'next' | 'current';
+
+/**
  * 账户模板类型（创建后锁定，不可更改）：
  * credit=信用 / funds=资金 / investment=投资理财 / stored=储值 / debt=欠款 / lent=借出
  */
@@ -59,6 +66,8 @@ export interface Account {
   openedOn: string;
   /** 出账日（1-31，仅 credit 模板），未设为 null；短月按当月最后一天钳制 */
   statementDay: number | null;
+  /** 出账日当天消费归属规则（仅 credit 模板生效，默认 'next' 计入下一期） */
+  statementDayRule: StatementDayRule;
   /** 每月还款日 / 收款日（1-31，credit / debt / lent 模板），未设为 null */
   repaymentDay: number | null;
   /** 信用额度（分，仅 credit 模板），未设为 null */
@@ -99,6 +108,7 @@ export interface CreateAccountInput {
   bankBranch?: string;
   openedOn?: string;
   statementDay?: number | null;
+  statementDayRule?: StatementDayRule;
   repaymentDay?: number | null;
   creditLimitCents?: number | null;
   counterparty?: string | null;
@@ -123,6 +133,7 @@ export interface UpdateAccountInput {
   bankBranch: string;
   openedOn: string;
   statementDay?: number | null;
+  statementDayRule?: StatementDayRule;
   repaymentDay?: number | null;
   creditLimitCents?: number | null;
   counterparty?: string | null;

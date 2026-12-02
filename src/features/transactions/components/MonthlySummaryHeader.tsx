@@ -149,6 +149,8 @@ export function MonthlySummaryHeader({
         styles.card,
         {
           backgroundColor: theme.colors.heroBg,
+          borderColor: theme.colors.heroDivider,
+          borderWidth: theme.mode === 'dark' ? theme.borderWidth.hairline : 0,
           borderRadius: theme.radius.lg,
           padding: theme.spacing.lg,
         },

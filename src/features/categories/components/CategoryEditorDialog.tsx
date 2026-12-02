@@ -518,11 +518,10 @@ export function CategoryEditorDialog({
             </View>
 
             {!isSearchingIcons ? (
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{
+              <View
+                style={{
+                  flexDirection: 'row',
+                  flexWrap: 'wrap',
                   gap: theme.spacing.xs,
                   paddingTop: theme.spacing.sm,
                   paddingBottom: theme.spacing.xs,
@@ -567,7 +566,7 @@ export function CategoryEditorDialog({
                     </Pressable>
                   );
                 })}
-              </ScrollView>
+              </View>
             ) : null}
 
             {/* 5 列图标网格 */}
@@ -757,13 +756,12 @@ export function CategoryEditorDialog({
                   ) : null}
                 </View>
 
-                {/* 点按切换按钮后才展开的目标一级分类挑选条 */}
+                {/* 点按切换按钮后才展开的目标一级分类折行网格 */}
                 {isChild && parentPickerOpen && selectableParents.length > 0 ? (
-                  <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    keyboardShouldPersistTaps="handled"
-                    contentContainerStyle={{
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      flexWrap: 'wrap',
                       gap: theme.spacing.xs,
                       paddingTop: theme.spacing.xs,
                       paddingBottom: 2,
@@ -815,7 +813,7 @@ export function CategoryEditorDialog({
                         </Pressable>
                       );
                     })}
-                  </ScrollView>
+                  </View>
                 ) : null}
 
                 {isDemotingRootWithChildren && resolvedParent ? (

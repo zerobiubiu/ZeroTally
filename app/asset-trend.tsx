@@ -453,8 +453,8 @@ export default function AssetTrendScreen(): React.JSX.Element {
             lineHeight: 18,
           }}
         >
-          按当前账户余额逆推历史流水回放；与资产页总览卡同口径（归档与未计入账户剔除）。
-          平账与初始余额不产生流水，历史各月不含其调整影响。
+          按当前账户余额逆推全量流水回放；与资产页总览卡同口径（归档与未计入账户剔除）。
+          期初余额与未勾选生成记录的平账不产生流水，历史各月不回溯其余额调整影响。
         </Text>
       </ScrollView>
     </SafeScreen>

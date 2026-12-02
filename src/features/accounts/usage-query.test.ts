@@ -5,7 +5,12 @@ import { seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
 import { createAccount } from './service';
 import { countAccountUsage } from './usage-query';
-import { createRepaymentTransaction, createTransaction } from '../transactions/service';
+import { insertTransactionRow } from '../transactions/repository';
+import {
+  createRepaymentTransaction,
+  createTransaction,
+  settleAccountBalance,
+} from '../transactions/service';
 
 describe('accounts 记账常用度聚合（真实 SQLite 只读）', () => {
   let db: SqlExecutor;
@@ -103,8 +108,39 @@ describe('accounts 记账常用度聚合（真实 SQLite 只读）', () => {
     expect(counts[credit.id]).toBe(2);
   });
 
-  it('无流水时返回空映射', async () => {
-    const counts = await countAccountUsage(db, '2026-09-01');
-    expect(counts).toEqual({});
+  it('无流水时返回空映射，默认平账与遗留调账记录不计入记账常用度', async () => {
+    expect(await countAccountUsage(db, '2026-09-01')).toEqual({});
+
+    const account = await createAccount(db, {
+      name: '新卡',
+      templateType: 'funds',
+      category: 'bank',
+      initialBalanceCents: 50000,
+      icon: 'card-outline',
+      color: '#0284C7',
+    });
+    await settleAccountBalance(db, account.id, 60000);
+    const now = new Date().toISOString();
+    await insertTransactionRow(db, {
+      id: 'tx_adj_legacy',
+      type: 'adjustment',
+      amountCents: 10000,
+      categoryId: null,
+      accountId: account.id,
+      toAccountId: null,
+      refundOfId: null,
+      feeOfId: null,
+      cycleStatementDate: null,
+      counterparty: '',
+      adjustmentKind: 'settle',
+      adjustmentDeltaCents: 10000,
+      balanceBeforeCents: 50000,
+      balanceAfterCents: 60000,
+      occurredOn: '2026-11-26',
+      note: '',
+      createdAt: now,
+      updatedAt: now,
+    });
+    expect(await countAccountUsage(db, '2026-09-01')).toEqual({});
   });
 });

@@ -32,7 +32,7 @@ import {
 import { isAccountSelectableForTxType } from '../rules';
 import type { TransactionType } from '../types';
 
-type KeypadTransactionType = Exclude<TransactionType, 'refund'>;
+type KeypadTransactionType = Exclude<TransactionType, 'refund' | 'adjustment'>;
 
 export interface LeadingAccountOption {
   id: string;

@@ -1,5 +1,5 @@
 import type { ViewStyle } from 'react-native';
-import { PALETTE } from './palette';
+import { DARK_PALETTE, PALETTE } from './palette';
 
 export type ThemeMode = 'light' | 'dark';
 
@@ -103,50 +103,50 @@ export const LIGHT_COLORS: SemanticColors = {
 };
 
 export const DARK_COLORS: SemanticColors = {
-  surface: PALETTE.neutral[950],
-  surfaceRaised: PALETTE.neutral[900],
-  surfaceSunken: PALETTE.neutral[800],
-  surfaceOverlay: PALETTE.neutral[800],
-  surfaceGrouped: PALETTE.neutral[950],
+  surface: DARK_PALETTE.neutral[950],
+  surfaceRaised: DARK_PALETTE.neutral[900],
+  surfaceSunken: DARK_PALETTE.neutral[850],
+  surfaceOverlay: DARK_PALETTE.neutral[825],
+  surfaceGrouped: DARK_PALETTE.neutral[950],
 
-  text: PALETTE.neutral[50],
-  textSecondary: PALETTE.neutral[200],
-  textMuted: PALETTE.neutral[300],
-  placeholder: PALETTE.neutral[500],
+  text: DARK_PALETTE.neutral[50],
+  textSecondary: DARK_PALETTE.neutral[200],
+  textMuted: DARK_PALETTE.neutral[300],
+  placeholder: DARK_PALETTE.neutral[500],
 
-  border: PALETTE.neutral[800],
-  borderStrong: PALETTE.neutral[700],
-  divider: 'rgba(250, 253, 255, 0.08)',
+  border: DARK_PALETTE.neutral[750],
+  borderStrong: DARK_PALETTE.neutral[650],
+  divider: 'rgba(237, 242, 247, 0.07)',
 
-  action: PALETTE.primary[400],
-  onAction: PALETTE.neutral[950],
-  actionSubtle: PALETTE.primary[900],
-  actionSurface: 'rgba(40, 203, 192, 0.16)',
-  actionTextOnSubtle: PALETTE.primary[200],
-  chipInactive: PALETTE.neutral[800],
+  action: DARK_PALETTE.primary[400],
+  onAction: DARK_PALETTE.primary[950],
+  actionSubtle: DARK_PALETTE.primary[850],
+  actionSurface: 'rgba(45, 212, 191, 0.14)',
+  actionTextOnSubtle: DARK_PALETTE.primary[250],
+  chipInactive: DARK_PALETTE.neutral[800],
 
-  heroBg: PALETTE.primary[900],
-  heroText: PALETTE.neutral[50],
-  heroSubtext: PALETTE.primary[200],
-  heroDivider: PALETTE.primary[700],
+  heroBg: DARK_PALETTE.primary[900],
+  heroText: DARK_PALETTE.primary[50],
+  heroSubtext: DARK_PALETTE.primary[200],
+  heroDivider: DARK_PALETTE.primary[750],
 
-  expense: PALETTE.expense[300],
-  expenseSubtle: PALETTE.expense[900],
-  expenseTextOnSubtle: PALETTE.expense[100],
+  expense: DARK_PALETTE.expense[400],
+  expenseSubtle: DARK_PALETTE.expense[900],
+  expenseTextOnSubtle: DARK_PALETTE.expense[100],
 
-  income: PALETTE.income[300],
-  incomeSubtle: PALETTE.income[900],
-  incomeTextOnSubtle: PALETTE.income[100],
+  income: DARK_PALETTE.income[400],
+  incomeSubtle: DARK_PALETTE.income[900],
+  incomeTextOnSubtle: DARK_PALETTE.income[100],
 
-  transfer: PALETTE.transfer[300],
-  transferSubtle: PALETTE.transfer[900],
-  transferTextOnSubtle: PALETTE.transfer[100],
+  transfer: DARK_PALETTE.transfer[400],
+  transferSubtle: DARK_PALETTE.transfer[900],
+  transferTextOnSubtle: DARK_PALETTE.transfer[100],
 
-  warning: PALETTE.warning[300],
-  warningSubtle: PALETTE.warning[900],
-  warningTextOnSubtle: PALETTE.warning[100],
+  warning: DARK_PALETTE.warning[400],
+  warningSubtle: DARK_PALETTE.warning[900],
+  warningTextOnSubtle: DARK_PALETTE.warning[100],
 
-  scrim: 'rgba(0, 0, 0, 0.65)',
+  scrim: 'rgba(4, 7, 12, 0.72)',
 };
 
 export const SPACING = {
@@ -206,11 +206,11 @@ export function getElevation(mode: ThemeMode): ElevationScale {
         elevation: 0,
       },
       floating: {
-        elevation: 6,
+        elevation: 8,
         shadowColor: '#000000',
-        shadowOffset: { width: 0, height: 6 },
-        shadowOpacity: 0.35,
-        shadowRadius: 12,
+        shadowOffset: { width: 0, height: 8 },
+        shadowOpacity: 0.45,
+        shadowRadius: 16,
       },
     };
   }

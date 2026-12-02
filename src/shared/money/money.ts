@@ -141,10 +141,12 @@ export function formatCentsToYuan(cents: number): string {
 
 /**
  * 将交易金额格式化为显式带符号文本（不单靠颜色传递语义，符合无障碍要求）。
+ * adjustment 类型由 adjustmentDeltaCents 决定正负号（>0 显示 +¥，<0 显示 -¥）。
  */
 export function formatTransactionAmount(
-  type: 'expense' | 'income' | 'transfer' | 'refund' | 'repayment',
-  amountCents: number
+  type: 'expense' | 'income' | 'transfer' | 'refund' | 'repayment' | 'adjustment',
+  amountCents: number,
+  adjustmentDeltaCents?: number | null
 ): string {
   const plain = formatCentsPlain(Math.abs(Math.trunc(amountCents)), true);
   if (type === 'expense') {
@@ -152,6 +154,14 @@ export function formatTransactionAmount(
   }
   if (type === 'income' || type === 'refund') {
     return `+${CURRENCY_SYMBOL}${plain}`;
+  }
+  if (type === 'adjustment') {
+    if (typeof adjustmentDeltaCents === 'number' && adjustmentDeltaCents > 0) {
+      return `+${CURRENCY_SYMBOL}${plain}`;
+    }
+    if (typeof adjustmentDeltaCents === 'number' && adjustmentDeltaCents < 0) {
+      return `-${CURRENCY_SYMBOL}${plain}`;
+    }
   }
   return `${CURRENCY_SYMBOL}${plain}`;
 }

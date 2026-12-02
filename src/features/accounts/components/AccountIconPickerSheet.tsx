@@ -1,26 +1,28 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 基于全应用统一 BottomSheet 的两段展开 + 内置滚动协同模式（expandable + scrollable）：
- *   标题栏、搜索栏与分组标签固定于 header 插槽，分组分页网格直挂于主体滚动区（flex: 1），
- *   上滑展开时内容区同步铺满全屏高度，彻底杜绝半截留白并保持顶部无缝下滑收起
- * - 双模式品牌图标按「全彩 / 线框」拆分独立分组罗列（组内纯净），点选即按各自变体保存（brand: / brand-line:）
- * - 网格区按分组横向分页：原生 ScrollView pagingEnabled 横滑切换（不与下拉关闭/上滑展开手势竞争），
- *   分组条点按直达对应页、横滑时选中态同步跟随；搜索态退化为跨组单页结果列表
+ * - 基于全应用统一 BottomSheet（expandable + dragHandleOnly + avoidKeyboard）：
+ *   顶栏拖拽条/标题/搜索/分组条承载上滑展开与下滑收起，主体网格区完全独立、半屏与全屏态均可随时流畅上下滚动；
+ * - 全部账户图标按「全彩 / 线框」1:1 拆分 10 个纯净分组（含通用与统一银行组），点选即按图标自身变体保存；
+ * - 横向滑切分组采用 RNGH PanGesture + Animated.View 跟手轨道（与主界面双 Tab 翻页同源配方），搭配 RNGH FlatList 虚拟化滚动，
+ *   消除 Android 嵌套 ScrollView 手势争抢，横滑切换同步跟随分组条并触发轻量选择震动。
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  FlatList,
+  Animated,
   Keyboard,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
-  type NativeScrollEvent,
-  type NativeSyntheticEvent,
   type ScrollViewInstance,
 } from 'react-native';
+import {
+  FlatList as GestureFlatList,
+  GestureDetector,
+  ScrollView as GestureScrollView,
+  usePanGesture,
+} from 'react-native-gesture-handler';
 import { hapticLight, hapticSelection } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { isFullColorBrandIconName } from '../../../shared/ui/brand-icons';
@@ -29,6 +31,7 @@ import {
   ACCOUNT_ICON_GROUPS,
   findIconGroupKey,
   getIconDisplayLabel,
+  resolveAccountCatalogIconName,
   searchIconsInGroups,
 } from '../../../shared/ui/icon-catalog';
 import { useTheme } from '../../../theme/theme-context';
@@ -43,6 +46,7 @@ export interface AccountIconPickerSheetProps {
 const GRID_COLUMNS = 4;
 /** 搜索结果上限：「银行」这类宽泛词会命中数百个矢量图标 */
 const MAX_SEARCH_RESULTS = 120;
+const EDGE_RESISTANCE = 0.25;
 
 function chunkIntoRows(items: readonly string[], columns: number): string[][] {
   const rows: string[][] = [];
@@ -52,6 +56,10 @@ function chunkIntoRows(items: readonly string[], columns: number): string[][] {
   return rows;
 }
 
+const GROUP_ROWS_BY_KEY: Readonly<Record<string, readonly string[][]>> = Object.fromEntries(
+  ACCOUNT_ICON_GROUPS.map((group) => [group.key, chunkIntoRows(group.icons, GRID_COLUMNS)])
+);
+
 export function AccountIconPickerSheet({
   visible,
   selectedIcon,
@@ -60,11 +68,10 @@ export function AccountIconPickerSheet({
 }: AccountIconPickerSheetProps): React.JSX.Element {
   const { theme } = useTheme();
   const sheetRef = useRef<BottomSheetHandle>(null);
-  const pagerRef = useRef<ScrollViewInstance>(null);
   const chipsRef = useRef<ScrollViewInstance>(null);
   const [pagerWidth, setPagerWidth] = useState(0);
   const chipOffsetsRef = useRef<Record<string, number>>({});
-  const pageScrollOffsetsRef = useRef<Record<string, number>>({});
+  const [pagerTranslateX] = useState(() => new Animated.Value(0));
 
   const [wasVisible, setWasVisible] = useState(visible);
   const [activeGroupKey, setActiveGroupKey] = useState(() =>
@@ -94,6 +101,19 @@ export function AccountIconPickerSheet({
     ACCOUNT_ICON_GROUPS.findIndex((group) => group.key === activeGroupKey)
   );
 
+  const pagerWidthRef = useRef(pagerWidth);
+  const activeIndexRef = useRef(activeGroupIndex);
+  const isDraggingPagerRef = useRef(false);
+  const maxGroupIndex = Math.max(0, ACCOUNT_ICON_GROUPS.length - 1);
+
+  useEffect(() => {
+    pagerWidthRef.current = pagerWidth;
+  }, [pagerWidth]);
+
+  useEffect(() => {
+    activeIndexRef.current = activeGroupIndex;
+  }, [activeGroupIndex]);
+
   /** 分组条选中态跟随：把对应胶囊平滑滚入可视区 */
   const revealChip = useCallback((groupKey: string, animated = true) => {
     const offset = chipOffsetsRef.current[groupKey];
@@ -102,54 +122,140 @@ export function AccountIconPickerSheet({
     }
   }, []);
 
-  // 打开浮窗或清空搜索返回分页态时，同步把横向分页与分组标签条定位到当前选中分组
+  const springToGroupIndex = useCallback(
+    (targetIndex: number, velocityPxPerSec = 0) => {
+      const width = pagerWidthRef.current;
+      if (width <= 0) {
+        return;
+      }
+      const clampedVelocity = Math.max(-3.5, Math.min(3.5, velocityPxPerSec / 1000));
+      Animated.spring(pagerTranslateX, {
+        toValue: -targetIndex * width,
+        useNativeDriver: true,
+        stiffness: 320,
+        damping: 32,
+        mass: 0.85,
+        velocity: clampedVelocity,
+        overshootClamping: true,
+      }).start();
+    },
+    [pagerTranslateX]
+  );
+
+  const navigateToGroupIndex = useCallback(
+    (targetIndex: number, velocityPxPerSec = 0, emitHaptic = true) => {
+      const clamped = Math.max(0, Math.min(maxGroupIndex, targetIndex));
+      const group = ACCOUNT_ICON_GROUPS[clamped];
+      if (!group) {
+        return;
+      }
+      springToGroupIndex(clamped, velocityPxPerSec);
+      if (clamped !== activeIndexRef.current) {
+        activeIndexRef.current = clamped;
+        setActiveGroupKey(group.key);
+        revealChip(group.key, true);
+        if (emitHaptic) {
+          hapticSelection();
+        }
+      }
+    },
+    [maxGroupIndex, revealChip, springToGroupIndex]
+  );
+
+  // 打开浮窗、清空搜索返回分页态或容器宽度变化时，将轨道瞬时定位到当前选中分组（不打断手势动画）
   useEffect(() => {
-    if (!visible || isSearching || pagerWidth <= 0) {
+    if (!visible || isSearching || pagerWidth <= 0 || isDraggingPagerRef.current) {
       return;
     }
-    const timer = setTimeout(() => {
-      pagerRef.current?.scrollTo({ x: activeGroupIndex * pagerWidth, animated: false });
-      revealChip(activeGroupKey, false);
-    }, 0);
-    return () => clearTimeout(timer);
-  }, [visible, isSearching, pagerWidth, activeGroupIndex, activeGroupKey, revealChip]);
+    pagerTranslateX.stopAnimation();
+    pagerTranslateX.setValue(-activeIndexRef.current * pagerWidth);
+    const currentGroup = ACCOUNT_ICON_GROUPS[activeIndexRef.current];
+    if (currentGroup) {
+      const timer = setTimeout(() => {
+        revealChip(currentGroup.key, false);
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+    return undefined;
+  }, [visible, isSearching, pagerWidth, pagerTranslateX, revealChip]);
+
+  // 横向 12px 激活跟手切组，纵向 14px 即让位给页内 FlatList 垂直滚动，彻底避免 Android 嵌套滚动互抢
+  const horizontalPagerGesture = usePanGesture({
+    enabled: visible && !isSearching && pagerWidth > 0,
+    disableReanimated: true,
+    runOnJS: true,
+    activeOffsetX: [-12, 12],
+    failOffsetY: [-14, 14],
+    onActivate: () => {
+      Keyboard.dismiss();
+      isDraggingPagerRef.current = true;
+      pagerTranslateX.stopAnimation();
+    },
+    onUpdate: (event) => {
+      const width = pagerWidthRef.current;
+      if (width <= 0) {
+        return;
+      }
+      const base = -activeIndexRef.current * width;
+      const minX = -maxGroupIndex * width;
+      const raw = base + event.translationX;
+      let next: number;
+      if (raw > 0) {
+        next = raw * EDGE_RESISTANCE;
+      } else if (raw < minX) {
+        next = minX + (raw - minX) * EDGE_RESISTANCE;
+      } else {
+        next = raw;
+      }
+      pagerTranslateX.setValue(next);
+    },
+    onDeactivate: (event) => {
+      isDraggingPagerRef.current = false;
+      const width = pagerWidthRef.current;
+      if (width <= 0) {
+        return;
+      }
+      const current = activeIndexRef.current;
+      const projected = event.translationX + event.velocityX * 0.14;
+      let target = current;
+      if (projected < -width * 0.2 && current < maxGroupIndex) {
+        target = current + 1;
+      } else if (projected > width * 0.2 && current > 0) {
+        target = current - 1;
+      }
+      navigateToGroupIndex(target, event.velocityX, true);
+    },
+    onFinalize: () => {
+      if (isDraggingPagerRef.current) {
+        isDraggingPagerRef.current = false;
+        springToGroupIndex(activeIndexRef.current);
+      }
+    },
+  });
 
   const jumpToGroup = (groupKey: string) => {
-    setActiveGroupKey(groupKey);
-    revealChip(groupKey);
-    sheetRef.current?.reportScrollOffset(pageScrollOffsetsRef.current[groupKey] ?? 0);
     const idx = ACCOUNT_ICON_GROUPS.findIndex((g) => g.key === groupKey);
-    if (idx >= 0 && pagerWidth > 0) {
-      pagerRef.current?.scrollTo({ x: idx * pagerWidth, animated: true });
-    }
-  };
-
-  const handlePagerSettled = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    if (pagerWidth <= 0) {
+    if (idx < 0) {
       return;
     }
-    const idx = Math.round(e.nativeEvent.contentOffset.x / pagerWidth);
-    const group = ACCOUNT_ICON_GROUPS[idx];
-    if (group) {
-      sheetRef.current?.reportScrollOffset(pageScrollOffsetsRef.current[group.key] ?? 0);
-      if (group.key !== activeGroupKey) {
-        setActiveGroupKey(group.key);
-        revealChip(group.key);
-      }
-    }
+    hapticSelection();
+    navigateToGroupIndex(idx, 0, false);
   };
 
-  const handlePick = (iconName: string) => {
-    Keyboard.dismiss();
-    hapticLight();
-    // 全彩与线框分属不同分组，点选即按图标自身变体保存，无全局覆盖
-    onSelect(iconName);
-    if (sheetRef.current) {
-      sheetRef.current.dismiss();
-    } else {
-      onClose();
-    }
-  };
+  const handlePick = useCallback(
+    (iconName: string) => {
+      Keyboard.dismiss();
+      hapticLight();
+      // 全彩与线框分属不同分组，点选即按图标自身变体保存，无全局覆盖
+      onSelect(iconName);
+      if (sheetRef.current) {
+        sheetRef.current.dismiss();
+      } else {
+        onClose();
+      }
+    },
+    [onClose, onSelect]
+  );
 
   const handleClose = () => {
     Keyboard.dismiss();
@@ -161,63 +267,71 @@ export function AccountIconPickerSheet({
     }
   };
 
-  const renderIconCell = (iconName: string) => {
-    const selected = selectedIcon === iconName;
-    const label = getIconDisplayLabel(iconName);
-    // 全彩品牌图标自带底板即本体，满幅 34dp 撑大展示；线框/普通图标保持 22dp（cell 底色表达选中态）
-    const isFullColorBrand = isFullColorBrandIconName(iconName);
-    return (
-      <Pressable
-        key={iconName}
-        accessibilityRole="button"
-        accessibilityLabel={`${label}图标`}
-        accessibilityState={{ selected }}
-        onPress={() => handlePick(iconName)}
-        style={({ pressed }) => [
-          styles.cell,
-          {
-            backgroundColor: selected
-              ? theme.colors.actionSurface
-              : theme.colors.chipInactive,
-            borderRadius: 12,
-          },
-          pressed && { opacity: theme.opacity.pressed },
-        ]}
-      >
-        <AppIcon
-          name={iconName}
-          size={isFullColorBrand ? 34 : 22}
-          color={selected ? theme.colors.action : theme.colors.textSecondary}
-        />
-        <Text
-          numberOfLines={1}
-          style={{
-            color: selected ? theme.colors.actionTextOnSubtle : theme.colors.textSecondary,
-            fontSize: 11,
-            fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
-            marginTop: 5,
-          }}
-        >
-          {label}
-        </Text>
-        {selected ? (
-          <View style={[styles.checkDot, { backgroundColor: theme.colors.action }]}>
-            <AppIcon name="checkmark" size={9} color={theme.colors.onAction} />
-          </View>
-        ) : null}
-      </Pressable>
-    );
-  };
+  const resolvedSelectedIcon = resolveAccountCatalogIconName(selectedIcon);
 
-  const renderRow = (row: readonly string[]) => (
-    <View key={row[0]} style={styles.row}>
-      {row.map(renderIconCell)}
-      {row.length < GRID_COLUMNS
-        ? Array.from({ length: GRID_COLUMNS - row.length }).map((_, padIdx) => (
-            <View key={`pad_${padIdx}`} style={styles.cellPlaceholder} />
-          ))
-        : null}
-    </View>
+  const renderIconCell = useCallback(
+    (iconName: string) => {
+      const selected = resolvedSelectedIcon === iconName;
+      const label = getIconDisplayLabel(iconName);
+      // 全彩品牌图标自带底板即本体，满幅 34dp 撑大展示；线框图标保持 22dp（cell 底色表达选中态）
+      const isFullColorBrand = isFullColorBrandIconName(iconName);
+      return (
+        <Pressable
+          key={iconName}
+          accessibilityRole="button"
+          accessibilityLabel={`${label}图标`}
+          accessibilityState={{ selected }}
+          onPress={() => handlePick(iconName)}
+          style={({ pressed }) => [
+            styles.cell,
+            {
+              backgroundColor: selected
+                ? theme.colors.actionSurface
+                : theme.colors.chipInactive,
+              borderRadius: 12,
+            },
+            pressed && { opacity: theme.opacity.pressed },
+          ]}
+        >
+          <AppIcon
+            name={iconName}
+            size={isFullColorBrand ? 34 : 22}
+            color={selected ? theme.colors.action : theme.colors.textSecondary}
+          />
+          <Text
+            numberOfLines={1}
+            style={{
+              color: selected ? theme.colors.actionTextOnSubtle : theme.colors.textSecondary,
+              fontSize: 11,
+              fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
+              marginTop: 5,
+            }}
+          >
+            {label}
+          </Text>
+          {selected ? (
+            <View style={[styles.checkDot, { backgroundColor: theme.colors.action }]}>
+              <AppIcon name="checkmark" size={9} color={theme.colors.onAction} />
+            </View>
+          ) : null}
+        </Pressable>
+      );
+    },
+    [handlePick, resolvedSelectedIcon, theme]
+  );
+
+  const renderRow = useCallback(
+    ({ item: row }: { item: readonly string[] }) => (
+      <View style={styles.row}>
+        {row.map(renderIconCell)}
+        {row.length < GRID_COLUMNS
+          ? Array.from({ length: GRID_COLUMNS - row.length }).map((_, padIdx) => (
+              <View key={`pad_${padIdx}`} style={styles.cellPlaceholder} />
+            ))
+          : null}
+      </View>
+    ),
+    [renderIconCell]
   );
 
   const sheetHeader = (
@@ -282,7 +396,7 @@ export function AccountIconPickerSheet({
           accessibilityLabel="搜索账户、银行或 App 图标"
           value={searchQuery}
           onChangeText={setSearchQuery}
-          placeholder="搜索银行、支付 App 或类型（如 招行 / 微信 / 花呗）"
+          placeholder="搜索银行、支付 App 或类型（如 招行 / 微信 / 钱包）"
           placeholderTextColor={theme.colors.placeholder}
           returnKeyType="search"
           style={[styles.searchInput, { color: theme.colors.text, fontSize: theme.fontSize.sm }]}
@@ -301,8 +415,8 @@ export function AccountIconPickerSheet({
 
       {/* 分组标签栏（搜索时隐藏以释放可视空间）：点按直达对应分页 */}
       {!isSearching ? (
-        <ScrollView
-          ref={chipsRef}
+        <GestureScrollView
+          ref={chipsRef as never}
           horizontal
           showsHorizontalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -323,10 +437,7 @@ export function AccountIconPickerSheet({
                 onLayout={(e) => {
                   chipOffsetsRef.current[group.key] = e.nativeEvent.layout.x;
                 }}
-                onPress={() => {
-                  hapticSelection();
-                  jumpToGroup(group.key);
-                }}
+                onPress={() => jumpToGroup(group.key)}
                 style={[
                   styles.groupChip,
                   {
@@ -353,7 +464,7 @@ export function AccountIconPickerSheet({
               </Pressable>
             );
           })}
-        </ScrollView>
+        </GestureScrollView>
       ) : (
         <View style={{ height: theme.spacing.sm }} />
       )}
@@ -368,14 +479,13 @@ export function AccountIconPickerSheet({
       backdropLabel="关闭图标选择"
       header={sheetHeader}
       expandable
-      customScrollBody
+      dragHandleOnly
       collapsedRatio={0.62}
       avoidKeyboard
     >
-      {({ expanded, keyboardVisible, collapsedScrollExtraPadding }) => {
+      {({ collapsedScrollExtraPadding }) => {
         const listBottomPadding =
           theme.spacing.xl + (collapsedScrollExtraPadding > 0 ? collapsedScrollExtraPadding : 0);
-        const allowInnerVerticalScroll = expanded || keyboardVisible;
 
         if (isSearching) {
           if (searchRows.length === 0) {
@@ -388,19 +498,17 @@ export function AccountIconPickerSheet({
             );
           }
           return (
-            <FlatList
+            <GestureFlatList
               data={searchRows}
               keyExtractor={(row) => row[0] ?? ''}
-              renderItem={({ item }) => renderRow(item)}
-              initialNumToRender={8}
-              maxToRenderPerBatch={8}
+              renderItem={renderRow}
+              initialNumToRender={10}
+              maxToRenderPerBatch={10}
               windowSize={5}
               style={styles.pageScroll}
-              scrollEnabled={allowInnerVerticalScroll}
+              scrollEnabled
               bounces={false}
               overScrollMode="never"
-              scrollEventThrottle={16}
-              onScroll={(e) => sheetRef.current?.reportScrollOffset(e.nativeEvent.contentOffset.y)}
               keyboardShouldPersistTaps="handled"
               contentContainerStyle={[
                 styles.grid,
@@ -415,67 +523,61 @@ export function AccountIconPickerSheet({
         }
 
         return (
-          /* 无外层垂直 ScrollView：每页显式锁定 width=pagerWidth 且页内独立 FlatList 虚拟化，
-             既避免嵌套滚动与 284 SVG 卡顿，又通过 reportScrollOffset 与 BottomSheet 下拉关闭协同 */
-          <View
-            style={styles.pager}
-            onLayout={(e) => {
-              const nextW = Math.round(e.nativeEvent.layout.width);
-              if (nextW > 0 && Math.abs(nextW - pagerWidth) > 1) {
-                setPagerWidth(nextW);
-              }
-            }}
-          >
-            {pagerWidth > 0 ? (
-              <ScrollView
-                ref={pagerRef}
-                horizontal
-                pagingEnabled
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                style={styles.pager}
-                onMomentumScrollEnd={handlePagerSettled}
-              >
-                {ACCOUNT_ICON_GROUPS.map((group, index) => {
-                  const mounted = Math.abs(index - activeGroupIndex) <= 1;
-                  const rows = chunkIntoRows(group.icons, GRID_COLUMNS);
-                  return (
-                    <View key={group.key} style={{ width: pagerWidth, flex: 1 }}>
-                      <FlatList
-                        data={mounted ? rows : []}
-                        keyExtractor={(row) => row[0] ?? ''}
-                        renderItem={({ item }) => renderRow(item)}
-                        initialNumToRender={8}
-                        maxToRenderPerBatch={8}
-                        windowSize={5}
-                        style={styles.pageScroll}
-                        scrollEnabled={allowInnerVerticalScroll}
-                        bounces={false}
-                        overScrollMode="never"
-                        scrollEventThrottle={16}
-                        onScroll={(e) => {
-                          const y = e.nativeEvent.contentOffset.y;
-                          pageScrollOffsetsRef.current[group.key] = y;
-                          if (group.key === activeGroupKey) {
-                            sheetRef.current?.reportScrollOffset(y);
-                          }
-                        }}
-                        keyboardShouldPersistTaps="handled"
-                        contentContainerStyle={[
-                          styles.grid,
-                          {
-                            paddingHorizontal: theme.spacing.lg,
-                            paddingTop: theme.spacing.md,
-                            paddingBottom: listBottomPadding,
-                          },
-                        ]}
-                      />
-                    </View>
-                  );
-                })}
-              </ScrollView>
-            ) : null}
-          </View>
+          <GestureDetector gesture={horizontalPagerGesture}>
+            <View
+              style={styles.pagerViewport}
+              onLayout={(e) => {
+                const nextW = Math.round(e.nativeEvent.layout.width);
+                if (nextW > 0 && Math.abs(nextW - pagerWidth) > 1) {
+                  setPagerWidth(nextW);
+                }
+              }}
+            >
+              {pagerWidth > 0 ? (
+                <Animated.View
+                  style={[
+                    styles.pagerTrack,
+                    {
+                      width: pagerWidth * ACCOUNT_ICON_GROUPS.length,
+                      transform: [{ translateX: pagerTranslateX }],
+                    },
+                  ]}
+                >
+                  {ACCOUNT_ICON_GROUPS.map((group, index) => {
+                    const mounted = Math.abs(index - activeGroupIndex) <= 1;
+                    const rows = GROUP_ROWS_BY_KEY[group.key] ?? [];
+                    return (
+                      <View key={group.key} style={{ width: pagerWidth, flex: 1 }}>
+                        {mounted ? (
+                          <GestureFlatList
+                            data={rows as string[][]}
+                            keyExtractor={(row) => row[0] ?? ''}
+                            renderItem={renderRow}
+                            initialNumToRender={10}
+                            maxToRenderPerBatch={10}
+                            windowSize={5}
+                            style={styles.pageScroll}
+                            scrollEnabled
+                            bounces={false}
+                            overScrollMode="never"
+                            keyboardShouldPersistTaps="handled"
+                            contentContainerStyle={[
+                              styles.grid,
+                              {
+                                paddingHorizontal: theme.spacing.lg,
+                                paddingTop: theme.spacing.md,
+                                paddingBottom: listBottomPadding,
+                              },
+                            ]}
+                          />
+                        ) : null}
+                      </View>
+                    );
+                  })}
+                </Animated.View>
+              ) : null}
+            </View>
+          </GestureDetector>
         );
       }}
     </BottomSheet>
@@ -512,8 +614,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pager: {
+  pagerViewport: {
     flex: 1,
+    overflow: 'hidden',
+  },
+  pagerTrack: {
+    flex: 1,
+    flexDirection: 'row',
   },
   pageScroll: {
     flex: 1,

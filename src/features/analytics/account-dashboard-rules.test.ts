@@ -27,6 +27,10 @@ function makeItem(overrides: Partial<TransactionListItem>): TransactionListItem 
     feeOfId: null,
     cycleStatementDate: null,
     counterparty: '',
+    adjustmentKind: null,
+    adjustmentDeltaCents: null,
+    balanceBeforeCents: null,
+    balanceAfterCents: null,
     occurredOn: '2026-11-20',
     note: '',
     createdAt: '2026-11-20T10:00:00.000Z',
@@ -259,5 +263,36 @@ describe('account-dashboard 报告组装', () => {
     expect(report.expenseCategories[0]!.percentage).toBe(100);
     // 重复调用结果完全一致（纯函数确定性）
     expect(buildAccountDashboardReport(items, ACC, '2026-11-30')).toEqual(report);
+  });
+
+  it('调账按正负方向计入流入或流出，且不进入支出分类占比', () => {
+    const items = [
+      makeItem({
+        id: 'adj_up',
+        type: 'adjustment',
+        categoryId: null,
+        amountCents: 12000,
+        adjustmentKind: 'opening',
+        adjustmentDeltaCents: 12000,
+        occurredOn: '2026-11-01',
+      }),
+      makeItem({
+        id: 'adj_down',
+        type: 'adjustment',
+        categoryId: null,
+        amountCents: 3000,
+        adjustmentKind: 'settle',
+        adjustmentDeltaCents: -3000,
+        occurredOn: '2026-11-15',
+      }),
+    ];
+    const report = buildAccountDashboardReport(items, ACC, '2026-11-30');
+    expect(report.totals).toEqual({
+      inflowCents: 12000,
+      outflowCents: 3000,
+      netCents: 9000,
+      count: 2,
+    });
+    expect(report.expenseCategories).toEqual([]);
   });
 });

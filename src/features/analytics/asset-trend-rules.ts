@@ -7,8 +7,8 @@
  * - 净资产 = 参与账户中 includeInNetWorth 的历史余额之和；
  * - 总资产 = includeInTotalAssets 且历史余额 >= 0 之和；
  * - 总负债 = 计入统计且历史余额 < 0 的绝对值之和（与 computeNetWorthSummary 同口径）。
- * - 流水按 occurred_on 回放（含转账两端与还款两端、退款入账）；平账 / 初始余额无流水，
- *   视为锚点余额的一部分（历史回放无法感知，文档已声明该局限）。
+ * - 流水按 occurred_on 回放（含转账两端、还款两端、退款入账与平账/利息/期初调账 adjustment）；
+ *   旧版升级前未入流水的历史平账与初始余额视为存量锚点余额，不做臆测回溯。
  * - 当前月为「至今」实时值（等于锚点汇总），历史月为该月最后一笔流水回放后的月末值。
  */
 import { shiftMonthKey } from '../../shared/date/date';
@@ -22,7 +22,9 @@ export type AssetTrendRange = '6m' | '12m' | 'all';
 export type AssetTrendTransaction = Pick<
   Transaction,
   'type' | 'amountCents' | 'accountId' | 'toAccountId' | 'occurredOn'
->;
+> & {
+  adjustmentDeltaCents?: number | null;
+};
 
 export interface AssetTrendTotals {
   netWorthCents: number;

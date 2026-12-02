@@ -232,6 +232,7 @@ export async function authorizeGoogleDriveAccount(params: {
  * 获取有效的 Google Drive Access Token；临近过期时自动使用 refresh_token 续期并写回 SecureStore。
  */
 export async function ensureValidGoogleAccessToken(params: {
+  endpointId: string;
   clientId: string;
   credentials: CloudCredentialStore;
   fetchFn?: typeof fetch;
@@ -241,7 +242,7 @@ export async function ensureValidGoogleAccessToken(params: {
   const now = params.now ?? (() => new Date());
   const clientId = normalizeGoogleClientId(params.clientId);
 
-  const tokens = await params.credentials.getGoogleDriveTokens();
+  const tokens = await params.credentials.getGoogleDriveTokens(params.endpointId);
   if (!tokens) {
     throw new Error('尚未登录授权 Google Drive');
   }
@@ -303,22 +304,24 @@ export async function ensureValidGoogleAccessToken(params: {
     tokenType: typeof body.token_type === 'string' ? body.token_type : tokens.tokenType,
   };
 
-  await params.credentials.setGoogleDriveTokens(updatedTokens);
+  await params.credentials.setGoogleDriveTokens(params.endpointId, updatedTokens);
   return updatedTokens.accessToken;
 }
 
 /**
- * 查询或创建 Google Drive 根目录下的可见 `ZeroTally` 文件夹；缓存 ID 失效时自动重建自愈。
+ * 查询或创建 Google Drive 根目录下的可见备份文件夹（默认 ZeroTally）；缓存 ID 失效时自动重建自愈。
  */
 export async function ensureGoogleDriveFolder(
   accessToken: string,
   cachedFolderId: string | null,
-  fetchFn: typeof fetch = fetch
+  fetchFn: typeof fetch = fetch,
+  folderName: string = GOOGLE_DRIVE_FOLDER_NAME
 ): Promise<string> {
+  const safeFolderName = folderName.trim() || GOOGLE_DRIVE_FOLDER_NAME;
   if (cachedFolderId && SAFE_DRIVE_ID_RE.test(cachedFolderId)) {
     const checkRes = await fetchWithTimeout(
       fetchFn,
-      `${DRIVE_FILES_API}/${encodeURIComponent(cachedFolderId)}?fields=id,trashed,mimeType`,
+      `${DRIVE_FILES_API}/${encodeURIComponent(cachedFolderId)}?fields=id,name,trashed,mimeType`,
       {
         method: 'GET',
         headers: {
@@ -332,7 +335,8 @@ export async function ensureGoogleDriveFolder(
       if (
         info.id === cachedFolderId &&
         info.trashed !== true &&
-        info.mimeType === 'application/vnd.google-apps.folder'
+        info.mimeType === 'application/vnd.google-apps.folder' &&
+        (info.name === undefined || info.name === safeFolderName)
       ) {
         return cachedFolderId;
       }
@@ -341,7 +345,8 @@ export async function ensureGoogleDriveFolder(
     }
   }
 
-  const query = `mimeType = 'application/vnd.google-apps.folder' and name = '${GOOGLE_DRIVE_FOLDER_NAME}' and 'root' in parents and trashed = false`;
+  const escapedName = safeFolderName.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+  const query = `mimeType = 'application/vnd.google-apps.folder' and name = '${escapedName}' and 'root' in parents and trashed = false`;
   const listUrl = `${DRIVE_FILES_API}?q=${encodeURIComponent(query)}&fields=files(id,name)&spaces=drive&pageSize=1`;
   const listRes = await fetchWithTimeout(
     fetchFn,
@@ -375,7 +380,7 @@ export async function ensureGoogleDriveFolder(
         'Content-Type': 'application/json; charset=utf-8',
       },
       body: JSON.stringify({
-        name: GOOGLE_DRIVE_FOLDER_NAME,
+        name: safeFolderName,
         mimeType: 'application/vnd.google-apps.folder',
         parents: ['root'],
       }),

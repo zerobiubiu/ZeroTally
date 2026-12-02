@@ -1,7 +1,7 @@
 import { logInfo } from '../shared/diagnostics/logger';
 import type { SqlExecutor } from './types';
 
-export const CURRENT_SCHEMA_VERSION = 8;
+export const CURRENT_SCHEMA_VERSION = 10;
 /** 仅在旧版 v1 升至 v2+ 时由迁移写入的一次性标记，提示种子层补齐 v2 默认二级分类 */
 export const LEGACY_V2_BACKFILL_PENDING_KEY = 'pending_v2_preset_child_backfill';
 
@@ -316,6 +316,138 @@ WHERE type = 'expense' AND note LIKE '还款手续费%';
 UPDATE transactions SET note = '还款手续费' WHERE fee_of_id IS NOT NULL;
 `;
 
+/**
+ * v9：交易表支持结构化余额调账（type 新增 'adjustment'），使平账、利息入账与建户非零期初余额
+ * 全部以单一事实来源落入 transactions 表并与账户余额原子联动：
+ * - adjustment_kind：'settle'（平账）| 'interest'（利息入账）| 'opening'（期初余额）；
+ * - adjustment_delta_cents：有符号余额变动量（分，非 0，amount_cents = ABS(adjustment_delta_cents)）；
+ * - balance_before_cents / balance_after_cents：调账前后账户净余额快照（成对非空时差值恒等于 delta）。
+ * 因 SQLite 不支持直接 ALTER 修改 CHECK 约束，需在事务外关闭外键检查后原子重建 transactions 表。
+ */
+const MIGRATION_V9_REBUILD_SQL = `
+CREATE TABLE transactions_v9 (
+  id TEXT PRIMARY KEY NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('expense', 'income', 'transfer', 'refund', 'repayment', 'adjustment')),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  category_id TEXT REFERENCES categories(id),
+  account_id TEXT NOT NULL REFERENCES accounts(id),
+  to_account_id TEXT REFERENCES accounts(id),
+  refund_of_id TEXT REFERENCES transactions_v9(id),
+  fee_of_id TEXT REFERENCES transactions_v9(id),
+  cycle_statement_date TEXT,
+  counterparty TEXT NOT NULL DEFAULT '',
+  adjustment_kind TEXT CHECK (adjustment_kind IS NULL OR adjustment_kind IN ('settle', 'interest', 'opening')),
+  adjustment_delta_cents INTEGER,
+  balance_before_cents INTEGER,
+  balance_after_cents INTEGER,
+  occurred_on TEXT NOT NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK (
+    (
+      type = 'transfer'
+      AND category_id IS NULL
+      AND to_account_id IS NOT NULL AND to_account_id != account_id
+      AND refund_of_id IS NULL
+      AND fee_of_id IS NULL
+      AND cycle_statement_date IS NULL
+      AND adjustment_kind IS NULL
+      AND adjustment_delta_cents IS NULL
+      AND balance_before_cents IS NULL
+      AND balance_after_cents IS NULL
+    )
+    OR
+    (
+      type IN ('expense', 'income')
+      AND category_id IS NOT NULL
+      AND to_account_id IS NULL
+      AND refund_of_id IS NULL
+      AND (fee_of_id IS NULL OR (type = 'expense' AND fee_of_id != id))
+      AND cycle_statement_date IS NULL
+      AND adjustment_kind IS NULL
+      AND adjustment_delta_cents IS NULL
+      AND balance_before_cents IS NULL
+      AND balance_after_cents IS NULL
+    )
+    OR
+    (
+      type = 'refund'
+      AND category_id IS NOT NULL
+      AND to_account_id IS NULL
+      AND refund_of_id IS NOT NULL AND refund_of_id != id
+      AND fee_of_id IS NULL
+      AND cycle_statement_date IS NULL
+      AND adjustment_kind IS NULL
+      AND adjustment_delta_cents IS NULL
+      AND balance_before_cents IS NULL
+      AND balance_after_cents IS NULL
+    )
+    OR
+    (
+      type = 'repayment'
+      AND category_id IS NULL
+      AND (to_account_id IS NULL OR to_account_id != account_id)
+      AND refund_of_id IS NULL
+      AND fee_of_id IS NULL
+      AND adjustment_kind IS NULL
+      AND adjustment_delta_cents IS NULL
+      AND balance_before_cents IS NULL
+      AND balance_after_cents IS NULL
+    )
+    OR
+    (
+      type = 'adjustment'
+      AND category_id IS NULL
+      AND to_account_id IS NULL
+      AND refund_of_id IS NULL
+      AND fee_of_id IS NULL
+      AND cycle_statement_date IS NULL
+      AND adjustment_kind IN ('settle', 'interest', 'opening')
+      AND adjustment_delta_cents IS NOT NULL
+      AND adjustment_delta_cents != 0
+      AND amount_cents = ABS(adjustment_delta_cents)
+      AND (balance_before_cents IS NULL) = (balance_after_cents IS NULL)
+      AND (balance_before_cents IS NULL OR balance_after_cents - balance_before_cents = adjustment_delta_cents)
+    )
+  )
+);
+
+INSERT INTO transactions_v9 (
+  id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
+  fee_of_id, cycle_statement_date, counterparty,
+  adjustment_kind, adjustment_delta_cents, balance_before_cents, balance_after_cents,
+  occurred_on, note, created_at, updated_at
+)
+SELECT
+  id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
+  fee_of_id, cycle_statement_date, counterparty,
+  NULL, NULL, NULL, NULL,
+  occurred_on, note, created_at, updated_at
+FROM transactions;
+
+DROP TABLE transactions;
+ALTER TABLE transactions_v9 RENAME TO transactions;
+
+CREATE INDEX IF NOT EXISTS idx_transactions_occurred_on
+  ON transactions (occurred_on DESC, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_account_id
+  ON transactions (account_id);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_to_account_id
+  ON transactions (to_account_id);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_category_id
+  ON transactions (category_id);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_refund_of_id
+  ON transactions (refund_of_id);
+
+CREATE INDEX IF NOT EXISTS idx_transactions_fee_of_id
+  ON transactions (fee_of_id);
+`;
+
 interface MigrationRow {
   version: number;
 }
@@ -448,6 +580,43 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
       await tx.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [8, new Date().toISOString()]
+      );
+    });
+  }
+
+  if (currentVersion < 9) {
+    logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 9 });
+    // SQLite 要求在事务外临时关闭外键检查以安全执行 transactions 表重建（CHECK 扩容）
+    await db.exec('PRAGMA foreign_keys = OFF;');
+    try {
+      await db.withTransaction(async (tx) => {
+        await tx.exec(MIGRATION_V9_REBUILD_SQL);
+        await tx.run(
+          'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+          [9, new Date().toISOString()]
+        );
+      });
+    } finally {
+      await db.exec('PRAGMA foreign_keys = ON;');
+    }
+    const fkIssues = await db.getAll<Record<string, unknown>>('PRAGMA foreign_key_check;');
+    if (fkIssues.length > 0) {
+      throw new Error(`Schema v9 迁移后外键校验失败（${fkIssues.length} 处异常）`);
+    }
+  }
+
+  if (currentVersion < 10) {
+    logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 10 });
+    await db.withTransaction(async (tx) => {
+      const accountColumns = await tx.getAll<{ name: string }>('PRAGMA table_info(accounts);');
+      if (!accountColumns.some((col) => col.name === 'statement_day_rule')) {
+        await tx.exec(
+          "ALTER TABLE accounts ADD COLUMN statement_day_rule TEXT NOT NULL DEFAULT 'next' CHECK (statement_day_rule IN ('next', 'current'));"
+        );
+      }
+      await tx.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [10, new Date().toISOString()]
       );
     });
   }

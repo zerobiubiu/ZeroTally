@@ -1155,6 +1155,8 @@ export default function TabsLayout(): React.JSX.Element {
                   theme.elevation.floating,
                   {
                     backgroundColor: theme.colors.heroBg,
+                    borderColor: theme.colors.heroDivider,
+                    borderWidth: theme.mode === 'dark' ? theme.borderWidth.hairline : 0,
                     borderRadius: theme.radius.full,
                   },
                 ]}

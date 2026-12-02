@@ -46,12 +46,14 @@ export interface MonthlyTrendPoint {
 }
 
 export interface AnalyticsTrendPoint {
-  /** 趋势节点标识：按月/年趋势为 YYYY-MM，全量按年趋势为 YYYY */
+  /** 趋势节点标识：按日为 YYYY-MM-DD，按月/年趋势为 YYYY-MM，全量按年趋势为 YYYY */
   key: string;
   label: string;
   expenseCents: number;
   incomeCents: number;
   balanceCents: number;
+  /** 本节点有效收支/退款笔数（不含转账、还款与调账） */
+  transactionCount?: number;
 }
 
 export interface MetricDelta {
@@ -125,6 +127,6 @@ export interface ScopedAnalyticsReport {
   topExpenses: TopTransactionItem[];
   topIncomes: TopTransactionItem[];
   trendTitle: string;
-  trendGranularity: 'month' | 'year';
+  trendGranularity: 'day' | 'month' | 'year';
   trendPoints: AnalyticsTrendPoint[];
 }

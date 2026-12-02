@@ -23,6 +23,7 @@ import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { findRepaymentFeeRows } from '../repository';
 import { availableRowActionKeys } from '../row-actions-rules';
+import { formatAdjustmentKindLabel } from '../rules';
 import { getTransactionById, listTransactionRefunds } from '../service';
 import type { TransactionListItem, TransactionType } from '../types';
 
@@ -32,6 +33,7 @@ const TYPE_BADGE_LABEL: Record<TransactionType, string> = {
   transfer: '转账',
   refund: '退款',
   repayment: '还款',
+  adjustment: '调账',
 };
 
 function formatLocalTimestamp(iso: string): string {
@@ -151,6 +153,7 @@ export function TransactionDetailSheet({
   const isTransfer = activeItem.type === 'transfer';
   const isRefund = activeItem.type === 'refund';
   const isRepayment = activeItem.type === 'repayment';
+  const isAdjustment = activeItem.type === 'adjustment';
   const isExpense = activeItem.type === 'expense';
   const hasRefund = isExpense && activeItem.refundedCents > 0;
   const remainingRefundableCents = isExpense
@@ -160,6 +163,7 @@ export function TransactionDetailSheet({
     ? Math.max(0, activeItem.refundedCents - activeItem.amountCents)
     : 0;
   const actionKeys = availableRowActionKeys(activeItem.type);
+  const canEdit = actionKeys.includes('edit');
   const canRefund = actionKeys.includes('refund');
   const canCopy = actionKeys.includes('copy');
 
@@ -173,7 +177,9 @@ export function TransactionDetailSheet({
       ? `还款 · ${activeItem.accountName}`
       : isRefund
         ? `退款 · ${activeItem.categoryName ?? '支出'}`
-        : categoryTitle;
+        : isAdjustment
+          ? `${formatAdjustmentKindLabel(activeItem.adjustmentKind)} · ${activeItem.accountName}`
+          : categoryTitle;
 
   let amountColor = theme.colors.expense;
   let badgeBg = theme.colors.expenseSubtle;
@@ -195,6 +201,17 @@ export function TransactionDetailSheet({
     badgeBg = theme.colors.actionSubtle;
     badgeFg = theme.colors.actionTextOnSubtle;
     iconName = 'cash-outline';
+  } else if (isAdjustment) {
+    amountColor =
+      (activeItem.adjustmentDeltaCents ?? 0) > 0 ? theme.colors.income : theme.colors.expense;
+    badgeBg = theme.colors.transferSubtle;
+    badgeFg = theme.colors.transferTextOnSubtle;
+    iconName =
+      activeItem.adjustmentKind === 'interest'
+        ? 'trending-up-outline'
+        : activeItem.adjustmentKind === 'opening'
+          ? 'flag-outline'
+          : 'options-outline';
   } else if (isTransfer) {
     amountColor = theme.colors.transfer;
     badgeBg = theme.colors.transferSubtle;
@@ -202,7 +219,11 @@ export function TransactionDetailSheet({
     iconName = 'swap-horizontal-outline';
   }
 
-  const amountText = formatTransactionAmount(activeItem.type, activeItem.amountCents);
+  const amountText = formatTransactionAmount(
+    activeItem.type,
+    activeItem.amountCents,
+    activeItem.adjustmentDeltaCents
+  );
 
   return (
     <BottomSheet
@@ -377,31 +398,33 @@ export function TransactionDetailSheet({
             },
           ]}
         >
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="修改账目"
-            onPress={() => sheetRef.current?.dismiss(() => onEdit(activeItem))}
-            style={({ pressed }) => [
-              styles.footerAction,
-              {
-                backgroundColor: theme.colors.action,
-                borderRadius: theme.radius.md,
-              },
-              pressed && { opacity: theme.opacity.pressed },
-            ]}
-          >
-            <AppIcon name="create-outline" size={18} color={theme.colors.onAction} />
-            <Text
-              style={{
-                color: theme.colors.onAction,
-                fontSize: theme.fontSize.sm,
-                fontWeight: theme.fontWeight.semibold,
-                marginLeft: theme.spacing.xs,
-              }}
+          {canEdit ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="修改账目"
+              onPress={() => sheetRef.current?.dismiss(() => onEdit(activeItem))}
+              style={({ pressed }) => [
+                styles.footerAction,
+                {
+                  backgroundColor: theme.colors.action,
+                  borderRadius: theme.radius.md,
+                },
+                pressed && { opacity: theme.opacity.pressed },
+              ]}
             >
-              修改
-            </Text>
-          </Pressable>
+              <AppIcon name="create-outline" size={18} color={theme.colors.onAction} />
+              <Text
+                style={{
+                  color: theme.colors.onAction,
+                  fontSize: theme.fontSize.sm,
+                  fontWeight: theme.fontWeight.semibold,
+                  marginLeft: theme.spacing.xs,
+                }}
+              >
+                修改
+              </Text>
+            </Pressable>
+          ) : null}
 
           {canCopy ? (
             <Pressable
@@ -544,6 +567,43 @@ export function TransactionDetailSheet({
                     showDivider
                   />
                 ) : null}
+              </>
+            ) : isAdjustment ? (
+              <>
+                <MetaRow label="变动账户" value={activeItem.accountName} showDivider />
+                <MetaRow
+                  label="调账类型"
+                  value={
+                    activeItem.adjustmentKind === 'interest'
+                      ? '利息入账'
+                      : activeItem.adjustmentKind === 'opening'
+                        ? '建户期初余额'
+                        : '余额平账'
+                  }
+                  showDivider
+                />
+                {activeItem.balanceBeforeCents !== null ? (
+                  <MetaRow
+                    label="调整前余额"
+                    value={formatCentsToYuan(activeItem.balanceBeforeCents)}
+                    tabular
+                    showDivider
+                  />
+                ) : null}
+                {activeItem.balanceAfterCents !== null ? (
+                  <MetaRow
+                    label="调整后余额"
+                    value={formatCentsToYuan(activeItem.balanceAfterCents)}
+                    tabular
+                    showDivider
+                  />
+                ) : null}
+                <MetaRow
+                  label="统计口径"
+                  value="仅变动余额，不计入月度收支"
+                  mutedValue
+                  showDivider
+                />
               </>
             ) : (
               <>

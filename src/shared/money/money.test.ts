@@ -44,6 +44,8 @@ describe('money 金额权威工具', () => {
     expect(formatTransactionAmount('expense', 3250)).toBe('-¥32.50');
     expect(formatTransactionAmount('income', 100000)).toBe('+¥1,000.00');
     expect(formatTransactionAmount('transfer', 50000)).toBe('¥500.00');
+    expect(formatTransactionAmount('adjustment', 50000, 50000)).toBe('+¥500.00');
+    expect(formatTransactionAmount('adjustment', 50000, -50000)).toBe('-¥500.00');
   });
 
   it('将分转换为易编辑的表单输入文本', () => {

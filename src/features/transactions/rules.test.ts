@@ -5,6 +5,7 @@ import {
   computeBalanceDeltas,
   computeMonthlySummary,
   EMPTY_CATEGORY_ACCOUNT_MEMORY,
+  formatAdjustmentKindLabel,
   groupTransactionsByDay,
   invertBalanceDeltas,
   isAccountSelectableForTxType,
@@ -30,6 +31,10 @@ function makeTxItem(overrides: Partial<TransactionListItem>): TransactionListIte
     feeOfId: null,
     cycleStatementDate: null,
     counterparty: '',
+    adjustmentKind: null,
+    adjustmentDeltaCents: null,
+    balanceBeforeCents: null,
+    balanceAfterCents: null,
     occurredOn: '2026-11-25',
     note: '',
     createdAt: '2026-11-25T10:00:00.000Z',
@@ -422,6 +427,10 @@ describe('还款手续费纯规则（独立支出流水，经 feeOfId 关联）'
       feeOfId: null,
       cycleStatementDate: null,
       counterparty: '',
+      adjustmentKind: null,
+      adjustmentDeltaCents: null,
+      balanceBeforeCents: null,
+      balanceAfterCents: null,
       occurredOn: '2026-11-20',
       note: '',
       createdAt: '',
@@ -435,5 +444,57 @@ describe('还款手续费纯规则（独立支出流水，经 feeOfId 关联）'
     ];
     const removed = collectCascadeRemovals(all, (item) => item.id === 'rep');
     expect(sortForDeletion(removed).map((item) => item.id)).toEqual(['refund', 'fee', 'rep']);
+  });
+
+  it('adjustment 调账：余额增量遵循有符号差额、不计入月度/单日消费收支，子类型标签准确', () => {
+    expect(formatAdjustmentKindLabel('settle')).toBe('平账');
+    expect(formatAdjustmentKindLabel('interest')).toBe('利息入账');
+    expect(formatAdjustmentKindLabel('opening')).toBe('期初余额');
+    expect(formatAdjustmentKindLabel(null)).toBe('调账');
+
+    expect(
+      computeBalanceDeltas({
+        type: 'adjustment',
+        amountCents: 5000,
+        accountId: 'acc_bank',
+        toAccountId: null,
+        adjustmentDeltaCents: -5000,
+      })
+    ).toEqual([{ accountId: 'acc_bank', deltaCents: -5000 }]);
+
+    expect(() =>
+      computeBalanceDeltas({
+        type: 'adjustment',
+        amountCents: 5000,
+        accountId: 'acc_bank',
+        toAccountId: null,
+        adjustmentDeltaCents: 0,
+      })
+    ).toThrow('有效的变动差额');
+
+    const adjItem = makeTxItem({
+      id: 'tx_adj',
+      type: 'adjustment',
+      amountCents: 50000,
+      categoryId: null,
+      adjustmentKind: 'settle',
+      adjustmentDeltaCents: 50000,
+      balanceBeforeCents: 100000,
+      balanceAfterCents: 150000,
+    });
+    const summary = computeMonthlySummary([adjItem]);
+    expect(summary).toEqual({
+      expenseCents: 0,
+      incomeCents: 0,
+      balanceCents: 0,
+      transferCents: 0,
+      refundCents: 0,
+      transactionCount: 1,
+    });
+    const sections = groupTransactionsByDay([adjItem]);
+    expect(sections).toHaveLength(1);
+    expect(sections[0]?.expenseCents).toBe(0);
+    expect(sections[0]?.incomeCents).toBe(0);
+    expect(sections[0]?.items).toHaveLength(1);
   });
 });

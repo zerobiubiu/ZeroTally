@@ -3,7 +3,7 @@
  * 留空沿用账户默认对方（占位提示），下方胶囊可一键选用该账户已有对方。
  */
 import React from 'react';
-import { ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { StyleSheet, TextInput, View } from 'react-native';
 import { hapticLight } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { OptionChip } from '../../../shared/ui/OptionChip';
@@ -51,12 +51,7 @@ export function CounterpartyField({
         />
       </View>
       {suggestions.length > 0 ? (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ gap: theme.spacing.xs, paddingTop: theme.spacing.xs }}
-        >
+        <View style={[styles.wrapRow, { gap: theme.spacing.xs, paddingTop: theme.spacing.xs }]}>
           {suggestions.map((name) => (
             <OptionChip
               key={name}
@@ -68,7 +63,7 @@ export function CounterpartyField({
               }}
             />
           ))}
-        </ScrollView>
+        </View>
       ) : null}
     </View>
   );
@@ -83,5 +78,9 @@ const styles = StyleSheet.create({
   input: {
     flex: 1,
     paddingVertical: 8,
+  },
+  wrapRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
   },
 });

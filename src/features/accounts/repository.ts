@@ -1,5 +1,11 @@
 import type { SqlExecutor } from '../../db/types';
-import type { Account, AccountCategory, AccountKind, AccountTemplateType } from './types';
+import type {
+  Account,
+  AccountCategory,
+  AccountKind,
+  AccountTemplateType,
+  StatementDayRule,
+} from './types';
 
 interface AccountRow {
   id: string;
@@ -19,6 +25,7 @@ interface AccountRow {
   bank_branch: string;
   opened_on: string;
   statement_day: number | null;
+  statement_day_rule: StatementDayRule | null;
   repayment_day: number | null;
   credit_limit_cents: number | null;
   counterparty: string | null;
@@ -56,6 +63,7 @@ function mapAccountRow(row: AccountRow): Account {
     bankBranch: row.bank_branch,
     openedOn: row.opened_on,
     statementDay: row.statement_day,
+    statementDayRule: row.statement_day_rule === 'current' ? 'current' : 'next',
     repaymentDay: row.repayment_day,
     creditLimitCents: row.credit_limit_cents,
     counterparty: row.counterparty,
@@ -98,10 +106,10 @@ export async function insertAccountRow(db: SqlExecutor, account: Account): Promi
       id, name, kind, category, template_type, balance_cents, include_in_net_worth,
       include_in_total_assets, is_selectable, icon, color, note,
       card_number, bank_name, bank_branch, opened_on,
-      statement_day, repayment_day, credit_limit_cents, counterparty,
+      statement_day, statement_day_rule, repayment_day, credit_limit_cents, counterparty,
       interest_rate_bp, interest_start_date, deposit_term_months, deposit_start_date,
       reminder_days_before, is_archived, sort_order, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       account.id,
       account.name,
@@ -120,6 +128,7 @@ export async function insertAccountRow(db: SqlExecutor, account: Account): Promi
       account.bankBranch,
       account.openedOn,
       account.statementDay,
+      account.statementDayRule ?? 'next',
       account.repaymentDay,
       account.creditLimitCents,
       account.counterparty,
@@ -151,6 +160,7 @@ export interface AccountEditableFields {
   bankBranch: string;
   openedOn: string;
   statementDay: number | null;
+  statementDayRule: StatementDayRule;
   repaymentDay: number | null;
   creditLimitCents: number | null;
   counterparty: string | null;
@@ -172,7 +182,7 @@ export async function updateAccountRow(
      SET name = ?, kind = ?, include_in_net_worth = ?, include_in_total_assets = ?,
          is_selectable = ?, icon = ?, color = ?, note = ?,
          card_number = ?, bank_name = ?, bank_branch = ?, opened_on = ?,
-         statement_day = ?, repayment_day = ?, credit_limit_cents = ?, counterparty = ?,
+         statement_day = ?, statement_day_rule = ?, repayment_day = ?, credit_limit_cents = ?, counterparty = ?,
          interest_rate_bp = ?, interest_start_date = ?, deposit_term_months = ?, deposit_start_date = ?,
          reminder_days_before = ?, updated_at = ?
      WHERE id = ?`,
@@ -190,6 +200,7 @@ export async function updateAccountRow(
       fields.bankBranch,
       fields.openedOn,
       fields.statementDay,
+      fields.statementDayRule,
       fields.repaymentDay,
       fields.creditLimitCents,
       fields.counterparty,
@@ -234,6 +245,21 @@ export async function setAccountBalanceExact(
      SET balance_cents = ?, updated_at = ?
      WHERE id = ?`,
     [balanceCents, updatedAt, id]
+  );
+  return res.changes;
+}
+
+export async function setAccountStatementDayRuleRow(
+  db: SqlExecutor,
+  id: string,
+  statementDayRule: StatementDayRule,
+  updatedAt: string
+): Promise<number> {
+  const res = await db.run(
+    `UPDATE accounts
+     SET statement_day_rule = ?, updated_at = ?
+     WHERE id = ?`,
+    [statementDayRule, updatedAt, id]
   );
   return res.changes;
 }

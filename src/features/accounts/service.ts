@@ -9,6 +9,7 @@ import {
   reorderAccounts as reorderAccountRows,
   setAccountArchivedFlag,
   setAccountBalanceExact,
+  setAccountStatementDayRuleRow,
   updateAccountRow,
 } from './repository';
 import {
@@ -21,7 +22,13 @@ import {
   templateForCategory,
   validateAccountBalanceCents,
 } from './rules';
-import type { Account, CreateAccountInput, NetWorthSummary, UpdateAccountInput } from './types';
+import type {
+  Account,
+  CreateAccountInput,
+  NetWorthSummary,
+  StatementDayRule,
+  UpdateAccountInput,
+} from './types';
 
 export interface AssetOverview {
   summary: NetWorthSummary;
@@ -93,6 +100,7 @@ export function accountLogSnapshot(account: Account): Record<string, unknown> {
     bankBranch: account.bankBranch,
     openedOn: account.openedOn,
     statementDay: account.statementDay,
+    statementDayRule: account.statementDayRule,
     repaymentDay: account.repaymentDay,
     creditLimitCents: account.creditLimitCents,
     counterparty: account.counterparty,
@@ -104,6 +112,9 @@ export function accountLogSnapshot(account: Account): Record<string, unknown> {
   };
 }
 
+/**
+ * 创建账户（直接落库初始余额，不额外生成期初余额流水）。
+ */
 export async function createAccount(
   db: SqlExecutor,
   rawInput: CreateAccountInput
@@ -150,6 +161,7 @@ export async function createAccount(
         bankBranch: input.bankBranch ?? '',
         openedOn: input.openedOn ?? '',
         statementDay: input.statementDay ?? null,
+        statementDayRule: input.statementDayRule ?? 'next',
         repaymentDay: input.repaymentDay ?? null,
         creditLimitCents: input.creditLimitCents ?? null,
         counterparty: input.counterparty ?? null,
@@ -226,7 +238,7 @@ export async function updateAccount(
 
 /**
  * 平账原语：直接将账户当前净余额修改为目标值并返回差额（不生成任何流水记录）。
- * 需要可选生成平账收支记录时，由 transactions/service.ts 的 settleAccountBalance 统一事务编排。
+ * 需要可选生成平账收支记录或利息入账顺延起息日时，由 transactions/service.ts 的 settleAccountBalance 统一事务编排。
  */
 export async function adjustAccountBalance(
   db: SqlExecutor,
@@ -365,6 +377,50 @@ export async function restoreAccount(db: SqlExecutor, id: string): Promise<Accou
       const updated = await findAccountById(db, id);
       if (!updated) {
         throw new Error('恢复账户后读取失败');
+      }
+      after = updated;
+      return updated;
+    },
+  });
+}
+
+/**
+ * 单独更新信用账户「出账日当天消费归属」规则（供账期详情页一键切换并立即重算账期）。
+ */
+export async function updateAccountStatementDayRule(
+  db: SqlExecutor,
+  id: string,
+  rule: StatementDayRule
+): Promise<Account> {
+  if (rule !== 'next' && rule !== 'current') {
+    throw new Error('出账日消费归属规则无效');
+  }
+  let before: Account | null = null;
+  let after: Account | null = null;
+  return traceWriteOperation({
+    module: 'accounts',
+    event: 'account_statement_rule_updated',
+    message: '更新信用账户出账日归属规则',
+    context: () => ({
+      input: { accountId: id, statementDayRule: rule },
+      ...(before ? { before: { statementDayRule: before.statementDayRule } } : {}),
+      ...(after ? { after: { statementDayRule: after.statementDayRule } } : {}),
+    }),
+    run: async (step) => {
+      const existing = await findAccountById(db, id);
+      if (!existing) {
+        throw new Error('账户不存在');
+      }
+      if (existing.templateType !== 'credit') {
+        throw new Error('仅信用账户支持设置出账日消费归属规则');
+      }
+      before = existing;
+      step('读取账户快照', { accountId: id, statementDayRule: existing.statementDayRule });
+      await setAccountStatementDayRuleRow(db, id, rule, new Date().toISOString());
+      step('写入出账日归属规则', { statementDayRule: rule });
+      const updated = await findAccountById(db, id);
+      if (!updated) {
+        throw new Error('更新出账日规则后读取账户失败');
       }
       after = updated;
       return updated;

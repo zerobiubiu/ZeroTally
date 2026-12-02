@@ -11,6 +11,7 @@ import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { ConfirmDialog } from '../../../shared/ui/ConfirmDialog';
 import { useTheme } from '../../../theme/theme-context';
+import { formatAdjustmentKindLabel } from '../rules';
 import type { TransactionListItem } from '../types';
 
 export interface DeleteTransactionDialogProps {
@@ -37,6 +38,7 @@ export function DeleteTransactionDialog({
   const isTransfer = item.type === 'transfer';
   const isRefund = item.type === 'refund';
   const isRepayment = item.type === 'repayment';
+  const isAdjustment = item.type === 'adjustment';
   const hasLinkedRefunds = item.type === 'expense' && item.refundedCents > 0;
 
   const categoryTitle = item.categoryParentName
@@ -49,16 +51,21 @@ export function DeleteTransactionDialog({
       ? `还款 · ${item.accountName}`
       : isRefund
         ? `退款 · ${item.categoryName ?? '支出'}`
-        : categoryTitle;
+        : isAdjustment
+          ? `${formatAdjustmentKindLabel(item.adjustmentKind)} · ${item.accountName}`
+          : categoryTitle;
 
-  const amountColor =
-    item.type === 'expense'
+  const amountColor = isAdjustment
+    ? (item.adjustmentDeltaCents ?? 0) > 0
+      ? theme.colors.income
+      : theme.colors.expense
+    : item.type === 'expense'
       ? theme.colors.expense
       : item.type === 'income' || item.type === 'refund'
         ? theme.colors.income
         : theme.colors.transfer;
 
-  const iconBg = isTransfer
+  const iconBg = isTransfer || isAdjustment
     ? theme.colors.transferSubtle
     : isRepayment
       ? theme.colors.actionSubtle
@@ -68,7 +75,7 @@ export function DeleteTransactionDialog({
           ? theme.colors.incomeSubtle
           : theme.colors.expenseSubtle;
 
-  const iconColor = isTransfer
+  const iconColor = isTransfer || isAdjustment
     ? theme.colors.transferTextOnSubtle
     : isRepayment
       ? theme.colors.actionTextOnSubtle
@@ -84,13 +91,25 @@ export function DeleteTransactionDialog({
       ? 'cash-outline'
       : isRefund
         ? 'return-down-back-outline'
-        : toCategoryLineIcon(item.categoryIcon ?? 'ellipsis-horizontal-outline');
+        : isAdjustment
+          ? item.adjustmentKind === 'interest'
+            ? 'trending-up-outline'
+            : item.adjustmentKind === 'opening'
+              ? 'flag-outline'
+              : 'options-outline'
+          : toCategoryLineIcon(item.categoryIcon ?? 'ellipsis-horizontal-outline');
 
   const subtitleParts = [formatDaySectionTitle(item.occurredOn)];
   if (isRepayment) {
     subtitleParts.push(
       item.toAccountName ? `${item.toAccountName} 转入` : '无账户支出还款'
     );
+  } else if (isAdjustment) {
+    if (item.balanceBeforeCents !== null && item.balanceAfterCents !== null) {
+      subtitleParts.push(
+        `${formatCentsToYuan(item.balanceBeforeCents)} → ${formatCentsToYuan(item.balanceAfterCents)}`
+      );
+    }
   } else if (!isTransfer) {
     subtitleParts.push(item.accountName);
   }
@@ -104,12 +123,26 @@ export function DeleteTransactionDialog({
       ? item.toAccountName
         ? `删除后将恢复信用账户欠款并退回「${item.toAccountName}」转出金额，无法撤销。`
         : '删除后将恢复该信用账户对应欠款，无法撤销。'
-      : '删除后将自动回滚关联账户余额，无法撤销。';
+      : isAdjustment
+        ? item.adjustmentKind === 'interest'
+          ? '删除后将回滚该笔利息入账的账户余额变动（计息起点如需调整请在编辑账户中修改），无法撤销。'
+          : item.adjustmentKind === 'opening'
+            ? '删除后将从该账户余额中扣除这笔期初余额，无法撤销。'
+            : '删除后将自动回滚该次平账的账户余额变动，无法撤销。'
+        : '删除后将自动回滚关联账户余额，无法撤销。';
 
   return (
     <ConfirmDialog
       visible
-      title={isRefund ? '删除退款记录' : isRepayment ? '删除还款记录' : '删除账目记录'}
+      title={
+        isRefund
+          ? '删除退款记录'
+          : isRepayment
+            ? '删除还款记录'
+            : isAdjustment
+              ? `删除${formatAdjustmentKindLabel(item.adjustmentKind)}记录`
+              : '删除账目记录'
+      }
       message={message}
       icon="trash-outline"
       tone="destructive"
@@ -175,7 +208,7 @@ export function DeleteTransactionDialog({
             },
           ]}
         >
-          {formatTransactionAmount(item.type, item.amountCents)}
+          {formatTransactionAmount(item.type, item.amountCents, item.adjustmentDeltaCents)}
         </Text>
       </View>
 

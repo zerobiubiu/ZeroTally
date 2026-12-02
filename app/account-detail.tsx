@@ -1,8 +1,8 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 页面结构：顶栏标题 + 右上角双按钮（看板 / 编辑）+ 大号账户信息卡片（余额 / 账户信息逐行与一键复制 / 信用账期或利息头卡 / 次级动作：平账、查看看板）+ 下方直排按日分组流水
- * - 首要动作：底部悬浮主按钮按模板分派——credit=「还款」、debt=「转账还款」、lent=「转账收款」、其余=「记一笔」；平账恒为次级入口，向上滑动查询历史流水时主按钮自动收起隐藏
- * - 吸顶收起：向上滑动至大卡片离屏时，顶部平滑过渡浮现紧凑吸顶小卡片（余额 + 快捷动作，点按回到顶部重新展开大卡片），不改动 ScrollView 内容高度杜绝抖动
+ * - 页面结构：顶栏标题 + 右上角双按钮（看板 / 编辑）+ 紧凑账户大卡（左上 Logo/名称、右上无按钮感「账户信息 ›」直达二级页、余额、信用账期可滑动/点击进账期详情页、动作行：信用有欠款主色「还款」+ 次级「平账」，其余为「平账」）+ 下方直排按日分组流水
+ * - 首要动作：底部悬浮主按钮不因信用还款被挤占——credit / 资金 / 理财 / 储值恒为「记一笔」（仅 debt=「转账还款」、lent=「转账收款」）；向上滑动查询历史流水时主按钮自动收起隐藏
+ * - 吸顶收起：向上滑动至大卡片离屏时，顶部平滑过渡浮现紧凑吸顶小卡片（信用有欠款柔和「还款」+ 主色「记一笔」，点按余额区回到顶部展开大卡片），不改动 ScrollView 内容高度杜绝抖动
  */
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -16,6 +16,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import { SettleBalanceSheet } from '../src/features/accounts/components/SettleBalanceSheet';
@@ -26,6 +27,7 @@ import {
 import {
   billingStatementDateForOccurrence,
   formatBillingCycleLabel,
+  formatStatementDayRuleLabel,
 } from '../src/features/accounts/billing-cycle-rules';
 import { nextDueDate } from '../src/features/accounts/due-reminder-rules';
 import {
@@ -36,15 +38,17 @@ import {
   isFixedDeposit,
   type BalanceFlow,
 } from '../src/features/accounts/interest-rules';
-import {
-  describeAccountBalance,
-  formatAccountCardCopyText,
-  getAccountCategoryMeta,
-} from '../src/features/accounts/rules';
+import { describeAccountBalance, getAccountCategoryMeta } from '../src/features/accounts/rules';
 import { getAccountById, listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
+import { CategoryPickerView } from '../src/features/categories/components/CategoryPickerView';
 import { listCategories } from '../src/features/categories/service';
 import type { Category } from '../src/features/categories/types';
+import {
+  getSettleCategoryMemory,
+  saveSettleCategoryMemory,
+  type SettleCategoryMemory,
+} from '../src/features/settings/repository';
 import { TransactionRow } from '../src/features/transactions/components/TransactionRow';
 import { useTransactionListInteractions } from '../src/features/transactions/components/useTransactionListInteractions';
 import {
@@ -65,7 +69,7 @@ import type { TransactionListItem } from '../src/features/transactions/types';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
 import { formatDaySectionTitle, getTodayIsoDate } from '../src/shared/date/date';
-import { hapticLight } from '../src/shared/haptics/haptics';
+import { hapticLight, hapticSelection } from '../src/shared/haptics/haptics';
 import { formatCentsToYuan } from '../src/shared/money/money';
 import { isFullColorBrandIconName } from '../src/shared/ui/brand-icons';
 import { AppIcon } from '../src/shared/ui/AppIcon';
@@ -98,6 +102,10 @@ export default function AccountDetailScreen(): React.JSX.Element {
   const [hasMoreTx, setHasMoreTx] = useState(false);
   const [loadingMoreTx, setLoadingMoreTx] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [settleMemory, setSettleMemory] = useState<SettleCategoryMemory>({
+    incomeCategoryId: null,
+    expenseCategoryId: null,
+  });
   const [balanceDays, setBalanceDays] = useState<ReadonlySet<string>>(() => new Set());
   const [settleOpen, setSettleOpen] = useState(false);
   const [copiedField, setCopiedField] = useState<string | null>(null);
@@ -121,6 +129,9 @@ export default function AccountDetailScreen(): React.JSX.Element {
   const scrollViewRef = useRef<ComponentRef<typeof Animated.ScrollView>>(null);
   const [scrollY] = useState(() => new Animated.Value(0));
   const [fabAnim] = useState(() => new Animated.Value(1));
+  const [cycleTranslateX] = useState(() => new Animated.Value(0));
+  const cycleDraggingRef = useRef(false);
+  const shiftCycleRef = useRef<(deltaMonths: number) => void>(() => {});
   const prevScrollYRef = useRef(0);
   const accumulatedDeltaYRef = useRef(0);
   const fabVisibleRef = useRef(true);
@@ -154,10 +165,11 @@ export default function AccountDetailScreen(): React.JSX.Element {
     const initialLimit = Math.max(DEFAULT_LEDGER_PAGE_SIZE, loadedTxCountRef.current);
 
     void (async () => {
-      const [acc, page, cats] = await Promise.all([
+      const [acc, page, cats, memory] = await Promise.all([
         getAccountById(db, accountId),
         listAccountTransactionsPage(db, accountId, { limit: initialLimit, offset: 0 }),
         listCategories(db),
+        getSettleCategoryMemory(db),
       ]);
       if (requestSeqRef.current === seq) {
         loadedTxCountRef.current = page.items.length;
@@ -168,6 +180,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
         setHasMoreTx(page.hasMore);
         setLoadingMoreTx(false);
         setCategories(cats);
+        setSettleMemory(memory);
       }
     })();
   }, [db, accountId, revision]);
@@ -330,13 +343,97 @@ export default function AccountDetailScreen(): React.JSX.Element {
   };
 
   const statementDay = account?.statementDay ?? null;
+  const statementDayRule = account?.statementDayRule ?? 'next';
   const isCreditWithCycle = account?.templateType === 'credit' && statementDay !== null;
   const currentCycleStatement = isCreditWithCycle
-    ? billingStatementDateForOccurrence(statementDay!, todayIso)
+    ? billingStatementDateForOccurrence(statementDay!, todayIso, statementDayRule)
     : null;
   const viewedStatementDate = cycleStatementDate ?? currentCycleStatement;
-  const viewedCycle = cycles.find((cycle) => cycle.statementDate === viewedStatementDate) ?? null;
+  const viewedCycle =
+    cycles.find((cycle) => cycle.statementDate === viewedStatementDate) ??
+    cycles[cycles.length - 1] ??
+    null;
+  const resolvedStatementDate = viewedCycle?.statementDate ?? viewedStatementDate;
   const activeLedger = ledger && account && ledger.accountId === account.id ? ledger : null;
+
+  const animateCycleTransition = useCallback(
+    (direction: 'prev' | 'next') => {
+      cycleTranslateX.setValue(direction === 'next' ? 24 : -24);
+      Animated.spring(cycleTranslateX, {
+        toValue: 0,
+        useNativeDriver: true,
+        stiffness: 340,
+        damping: 28,
+        mass: 0.8,
+      }).start();
+    },
+    [cycleTranslateX]
+  );
+
+  const springCycleBack = useCallback(() => {
+    Animated.spring(cycleTranslateX, {
+      toValue: 0,
+      useNativeDriver: true,
+      stiffness: 340,
+      damping: 28,
+      mass: 0.85,
+    }).start();
+  }, [cycleTranslateX]);
+
+  const handleShiftCycle = useCallback(
+    (deltaMonths: number) => {
+      if (!resolvedStatementDate || !currentCycleStatement) {
+        return;
+      }
+      const index = cycles.findIndex((cycle) => cycle.statementDate === resolvedStatementDate);
+      const next = cycles[index + deltaMonths]?.statementDate;
+      if (!next) {
+        springCycleBack();
+        return;
+      }
+      hapticSelection();
+      setCycleStatementDate(next === currentCycleStatement ? null : next);
+      animateCycleTransition(deltaMonths > 0 ? 'next' : 'prev');
+    },
+    [animateCycleTransition, currentCycleStatement, cycles, resolvedStatementDate, springCycleBack]
+  );
+
+  useEffect(() => {
+    shiftCycleRef.current = handleShiftCycle;
+  }, [handleShiftCycle]);
+
+  // 信用账期区左右滑切期：activeOffsetX ±12px 优先识别水平滑切，failOffsetY ±14px 礼让外层竖向滚动
+  const cyclePanGesture = usePanGesture({
+    enabled: isCreditWithCycle && cycles.length > 1,
+    disableReanimated: true,
+    runOnJS: true,
+    activeOffsetX: [-12, 12],
+    failOffsetY: [-14, 14],
+    onActivate: () => {
+      cycleDraggingRef.current = true;
+    },
+    onUpdate: (event) => {
+      if (!cycleDraggingRef.current) {
+        return;
+      }
+      const damped = Math.max(-28, Math.min(28, event.translationX * 0.45));
+      cycleTranslateX.setValue(damped);
+    },
+    onDeactivate: (event) => {
+      if (!cycleDraggingRef.current) {
+        return;
+      }
+      cycleDraggingRef.current = false;
+      const projected = event.translationX + event.velocityX * 0.12;
+      if (projected < -36 || (event.velocityX < -420 && event.translationX < -12)) {
+        shiftCycleRef.current(1);
+      } else if (projected > 36 || (event.velocityX > 420 && event.translationX > 12)) {
+        shiftCycleRef.current(-1);
+      } else {
+        springCycleBack();
+      }
+    },
+  });
 
   // 信用账期：与还款页共用同一口径
   useEffect(() => {
@@ -431,17 +528,15 @@ export default function AccountDetailScreen(): React.JSX.Element {
   const balanceInfo = describeAccountBalance(account);
   const maskAmount = (cents: number) => maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
   const maskedBalanceText = maskSensitiveAmount(balanceInfo.amountText, amountsHidden);
-  const isActiveLiability = account.kind === 'liability' && !account.isArchived;
   const isCreditWithDebt =
     account.templateType === 'credit' && !account.isArchived && account.balanceCents < 0;
   const isDebtWithDebt =
     account.templateType === 'debt' && !account.isArchived && account.balanceCents < 0;
   const isLentWithReceivable =
     account.templateType === 'lent' && !account.isArchived && account.balanceCents > 0;
-  // 信用有欠款 / 欠款待还 / 借出待收时，即使关闭「记账时可选」也必须保留还款/收款主按钮，避免停刷待还卡无法还款
+  // 欠款待还 / 借出待收时，即使关闭「记账时可选」也保留转账还/收主按钮；信用账户大卡与吸顶小卡均以主色呈现「还款」，底部悬浮槽位与可选吸顶小卡保留「记一笔」
   const showFloatingRecord =
-    !account.isArchived &&
-    (isCreditWithDebt || isDebtWithDebt || isLentWithReceivable || account.isSelectable);
+    !account.isArchived && (isDebtWithDebt || isLentWithReceivable || account.isSelectable);
   const isFullColorBrand = isFullColorBrandIconName(account.icon);
   const isDebtOrLent = account.templateType === 'debt' || account.templateType === 'lent';
   const fixedDeposit =
@@ -473,14 +568,13 @@ export default function AccountDetailScreen(): React.JSX.Element {
       ? depositMaturityDate(account.depositStartDate, account.depositTermMonths)
       : null;
   const accruedInterestCents = fixedDeposit ? depositInterestCents : dailyInterestCents;
-  /** 利息计入余额：debt 欠款更负、lent / 固定存款余额更正，走平账通道（默认不生成流水） */
+  /** 利息计入余额：debt 欠款更负、lent / 固定存款余额更正，走平账通道（默认仅调余额并顺延起息日，可按需勾选生成记录） */
   const interestTargetCents =
     account.templateType === 'debt'
       ? account.balanceCents - accruedInterestCents
       : account.balanceCents + accruedInterestCents;
   const nextDue =
-    account.repaymentDay !== null &&
-    (account.templateType === 'credit' || isDebtOrLent)
+    account.repaymentDay !== null && isDebtOrLent
       ? nextDueDate(account.repaymentDay, todayIso)
       : null;
   const cycleRemainingCents = viewedCycle?.remainingCents ?? 0;
@@ -499,53 +593,6 @@ export default function AccountDetailScreen(): React.JSX.Element {
   }
   if (account.isArchived) {
     metaParts.push('已归档');
-  }
-
-  const cardInfoRows: { key: string; label: string; value: string }[] = [];
-  const hasAnyAccountExtra = Boolean(
-    account.cardNumber ||
-      account.bankName ||
-      account.bankBranch ||
-      account.openedOn ||
-      account.counterparty ||
-      account.statementDay !== null ||
-      account.repaymentDay !== null ||
-      account.creditLimitCents !== null
-  );
-  if (hasAnyAccountExtra) {
-    cardInfoRows.push({ key: 'name', label: '名称', value: account.name });
-    if (account.counterparty) {
-      cardInfoRows.push({ key: 'counterparty', label: '对方', value: account.counterparty });
-    }
-    if (account.cardNumber) {
-      cardInfoRows.push({ key: 'cardNumber', label: '卡号', value: account.cardNumber });
-    }
-    if (account.bankName) {
-      cardInfoRows.push({ key: 'bankName', label: '银行', value: account.bankName });
-    }
-    if (account.bankBranch) {
-      cardInfoRows.push({ key: 'bankBranch', label: '开户行', value: account.bankBranch });
-    }
-    if (account.openedOn) {
-      cardInfoRows.push({ key: 'openedOn', label: '开户日期', value: account.openedOn });
-    }
-    if (account.statementDay !== null) {
-      cardInfoRows.push({ key: 'statementDay', label: '出账日', value: `每月 ${account.statementDay} 日` });
-    }
-    if (account.repaymentDay !== null) {
-      cardInfoRows.push({
-        key: 'repaymentDay',
-        label: account.templateType === 'lent' ? '收款日' : '还款日',
-        value: `每月 ${account.repaymentDay} 日`,
-      });
-    }
-    if (account.creditLimitCents !== null) {
-      cardInfoRows.push({
-        key: 'creditLimit',
-        label: '额度',
-        value: maskAmount(account.creditLimitCents),
-      });
-    }
   }
 
   const miniCardOpacity = scrollY.interpolate({
@@ -600,29 +647,22 @@ export default function AccountDetailScreen(): React.JSX.Element {
     setSettleOpen(true);
   };
 
-  const handleShiftCycle = (deltaMonths: number) => {
-    if (!viewedStatementDate || !currentCycleStatement) {
-      return;
-    }
-    const index = cycles.findIndex((cycle) => cycle.statementDate === viewedStatementDate);
-    const next = cycles[index + deltaMonths]?.statementDate;
-    if (!next) {
-      return;
-    }
-    hapticLight();
-    setCycleStatementDate(next === currentCycleStatement ? null : next);
-  };
+  // 信用与资产账户（未归档且记账可选）吸顶小卡以「记一笔」替代「平账」
+  const miniCardShowsRecord =
+    !isDebtOrLent && !account.isArchived && account.isSelectable;
 
-  const floatingCta = isCreditWithDebt
-    ? { label: '还款', icon: 'card-outline', onPress: () => handleOpenRepayment() }
-    : account.templateType === 'debt'
+  // 底部悬浮按钮：信用账户始终保留「记一笔」不被还款占用，欠款/借出虚拟账户固定为转账还/收
+  const floatingCta =
+    account.templateType === 'debt'
       ? { label: '转账还款', icon: 'swap-horizontal-outline', onPress: handleOpenRecord }
       : account.templateType === 'lent'
         ? { label: '转账收款', icon: 'swap-horizontal-outline', onPress: handleOpenRecord }
         : { label: '记一笔', icon: 'add', onPress: handleOpenRecord };
 
-  const miniCardHasPrimaryAction = isCreditWithDebt || isDebtWithDebt || isLentWithReceivable;
-  const shouldShowBottomFab = showFloatingRecord && !(miniCardInteractive && miniCardHasPrimaryAction);
+  // 当吸顶小卡展示与底部悬浮按钮同功能的入口（信用/资产吸顶「记一笔」、欠款/借出吸顶「转账还/收」）时抑制底部 FAB，避免同功能双按钮
+  const miniCardSuppressesFab =
+    miniCardShowsRecord || isDebtWithDebt || isLentWithReceivable;
+  const shouldShowBottomFab = showFloatingRecord && !(miniCardInteractive && miniCardSuppressesFab);
 
   return (
     <SafeScreen edges={['left', 'right']}>
@@ -780,6 +820,31 @@ export default function AccountDetailScreen(): React.JSX.Element {
                   {metaParts.join(' · ')}
                 </Text>
               </View>
+
+              {/* 右侧无按钮感的纯文字+指向箭头入口，进入账户信息二级页 */}
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="查看账户详细信息"
+                hitSlop={{ top: 10, bottom: 10, left: 12, right: 8 }}
+                onPress={() => {
+                  hapticLight();
+                  router.push({ pathname: '/account-info', params: { id: account.id } });
+                }}
+                style={({ pressed }) => [
+                  styles.accountInfoLink,
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: theme.colors.textSecondary,
+                    fontSize: theme.fontSize.xs,
+                  }}
+                >
+                  账户信息
+                </Text>
+                <AppIcon name="chevron-forward" size={14} color={theme.colors.textMuted} />
+              </Pressable>
             </View>
 
             <View style={{ marginTop: theme.spacing.lg }}>
@@ -803,105 +868,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
               </Text>
             </View>
 
-            {/* 账户信息：逐行点按复制 + 一键复制全部 */}
-            {cardInfoRows.length > 0 ? (
-              <View
-                style={{
-                  marginTop: theme.spacing.md,
-                  borderTopColor: theme.colors.border,
-                  borderTopWidth: theme.borderWidth.hairline,
-                  paddingTop: theme.spacing.sm,
-                }}
-              >
-                <View style={styles.cardInfoHeader}>
-                  <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                    账户信息
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="复制全部账户信息"
-                    hitSlop={8}
-                    onPress={() => handleCopy('allCardInfo', formatAccountCardCopyText(account))}
-                    style={({ pressed }) => [
-                      styles.copyAllBtn,
-                      pressed && { opacity: theme.opacity.pressed },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        color: theme.colors.action,
-                        fontSize: theme.fontSize.xs,
-                        fontWeight: theme.fontWeight.semibold,
-                      }}
-                    >
-                      {copiedField === 'allCardInfo' ? '已复制全部' : '复制全部'}
-                    </Text>
-                  </Pressable>
-                </View>
-                {cardInfoRows.map((row) => (
-                  <Pressable
-                    key={row.key}
-                    accessibilityRole="button"
-                    accessibilityLabel={`复制${row.label}`}
-                    onPress={() => handleCopy(row.key, row.value)}
-                    style={({ pressed }) => [
-                      styles.infoRow,
-                      pressed && { opacity: theme.opacity.pressed },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        width: 64,
-                        color: theme.colors.textMuted,
-                        fontSize: theme.fontSize.sm,
-                      }}
-                    >
-                      {row.label}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        row.key === 'cardNumber' ? styles.tabular : null,
-                        {
-                          flex: 1,
-                          color: theme.colors.text,
-                          fontSize: theme.fontSize.sm,
-                        },
-                      ]}
-                    >
-                      {row.value}
-                    </Text>
-                    {copiedField === row.key ? (
-                      <Text
-                        style={{
-                          color: theme.colors.action,
-                          fontSize: theme.fontSize.xs,
-                          fontWeight: theme.fontWeight.semibold,
-                        }}
-                      >
-                        已复制
-                      </Text>
-                    ) : (
-                      <AppIcon name="copy-outline" size={16} color={theme.colors.textMuted} />
-                    )}
-                  </Pressable>
-                ))}
-              </View>
-            ) : null}
-
-            {account.note ? (
-              <Text
-                style={{
-                  color: theme.colors.textSecondary,
-                  fontSize: theme.fontSize.sm,
-                  marginTop: theme.spacing.md,
-                }}
-              >
-                {account.note}
-              </Text>
-            ) : null}
-
-            {/* 下次还款 / 收款精简行（credit / debt / lent 已设日期时） */}
+            {/* 下次还款 / 收款精简行（debt / lent 已设日期时） */}
             {nextDue ? (
               <Text
                 style={{
@@ -1046,114 +1013,170 @@ export default function AccountDetailScreen(): React.JSX.Element {
               </View>
             ) : null}
 
-            {/* 信用账期头卡：本期消费净额 / 抵扣后剩余待还 + 上一期 / 下一期切换 + 去还这一期 */}
-            {isCreditWithCycle && viewedStatementDate && viewedCycle ? (
-              <View
-                style={{
-                  marginTop: theme.spacing.md,
-                  backgroundColor: theme.colors.surface,
-                  borderRadius: theme.radius.md,
-                  padding: theme.spacing.md,
-                }}
-              >
-                <View style={styles.cycleHeaderRow}>
+            {/* 信用账期头卡：支持左右滑动切换账期，点按卡片进入账期详情二级页（「去还这一期」已移至账期详情页） */}
+            {isCreditWithCycle && resolvedStatementDate && viewedCycle ? (
+              <GestureDetector gesture={cyclePanGesture}>
+                <Animated.View
+                  style={{
+                    marginTop: theme.spacing.md,
+                    backgroundColor: theme.colors.surface,
+                    borderRadius: theme.radius.md,
+                    padding: theme.spacing.md,
+                    transform: [{ translateX: cycleTranslateX }],
+                  }}
+                >
+                  <View style={styles.cycleHeaderRow}>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="上一期"
+                      hitSlop={8}
+                      disabled={resolvedStatementDate === cycles[0]?.statementDate}
+                      onPress={() => handleShiftCycle(-1)}
+                      style={({ pressed }) => [
+                        styles.cycleNavBtn,
+                        resolvedStatementDate === cycles[0]?.statementDate && {
+                          opacity: theme.opacity.disabled,
+                        },
+                        pressed && { opacity: theme.opacity.pressed },
+                      ]}
+                    >
+                      <AppIcon name="chevron-back" size={16} color={theme.colors.textSecondary} />
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="查看本期账单详情"
+                      onPress={() => {
+                        hapticLight();
+                        router.push({
+                          pathname: '/credit-cycle-detail',
+                          params: {
+                            accountId: account.id,
+                            statementDate: resolvedStatementDate,
+                          },
+                        });
+                      }}
+                      style={({ pressed }) => [
+                        styles.cycleTitleBtn,
+                        pressed && { opacity: theme.opacity.pressed },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: theme.colors.textSecondary,
+                          fontSize: theme.fontSize.xs,
+                          fontWeight: theme.fontWeight.semibold,
+                        }}
+                      >
+                        {`${formatBillingCycleLabel(viewedCycle)} · ${cycleIssued ? '已出账' : '未出账（本期）'}`}
+                      </Text>
+                    </Pressable>
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="下一期"
+                      hitSlop={8}
+                      disabled={resolvedStatementDate === cycles[cycles.length - 1]?.statementDate}
+                      onPress={() => handleShiftCycle(1)}
+                      style={({ pressed }) => [
+                        styles.cycleNavBtn,
+                        resolvedStatementDate === cycles[cycles.length - 1]?.statementDate && {
+                          opacity: theme.opacity.disabled,
+                        },
+                        pressed && { opacity: theme.opacity.pressed },
+                      ]}
+                    >
+                      <AppIcon name="chevron-forward" size={16} color={theme.colors.textSecondary} />
+                    </Pressable>
+                  </View>
+
                   <Pressable
                     accessibilityRole="button"
-                    accessibilityLabel="上一期"
-                    hitSlop={8}
-                    disabled={viewedStatementDate === cycles[0]?.statementDate}
-                    onPress={() => handleShiftCycle(-1)}
-                    style={({ pressed }) => [
-                      styles.cycleNavBtn,
-                      viewedStatementDate === cycles[0]?.statementDate && {
-                        opacity: theme.opacity.disabled,
-                      },
-                      pressed && { opacity: theme.opacity.pressed },
-                    ]}
-                  >
-                    <AppIcon name="chevron-back" size={16} color={theme.colors.textSecondary} />
-                  </Pressable>
-                  <Text
-                    style={{
-                      flex: 1,
-                      textAlign: 'center',
-                      color: theme.colors.textSecondary,
-                      fontSize: theme.fontSize.xs,
-                      fontWeight: theme.fontWeight.semibold,
+                    accessibilityLabel="进入账期详细信息与消费明细"
+                    onPress={() => {
+                      hapticLight();
+                      router.push({
+                        pathname: '/credit-cycle-detail',
+                        params: {
+                          accountId: account.id,
+                          statementDate: resolvedStatementDate,
+                        },
+                      });
                     }}
+                    style={({ pressed }) => [pressed && { opacity: theme.opacity.pressed }]}
                   >
-                    {`${formatBillingCycleLabel(viewedCycle)} · ${cycleIssued ? '已出账' : '未出账（本期）'}`}
-                  </Text>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="下一期"
-                    hitSlop={8}
-                    disabled={viewedStatementDate === currentCycleStatement}
-                    onPress={() => handleShiftCycle(1)}
-                    style={({ pressed }) => [
-                      styles.cycleNavBtn,
-                      viewedStatementDate === currentCycleStatement && { opacity: theme.opacity.disabled },
-                      pressed && { opacity: theme.opacity.pressed },
-                    ]}
-                  >
-                    <AppIcon name="chevron-forward" size={16} color={theme.colors.textSecondary} />
+                    <View style={styles.cycleAmountsRow}>
+                      <View style={styles.flex}>
+                        <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+                          本期消费净额
+                        </Text>
+                        <Text
+                          style={[
+                            styles.tabular,
+                            {
+                              color: theme.colors.text,
+                              fontSize: theme.fontSize.base,
+                              fontWeight: theme.fontWeight.semibold,
+                            },
+                          ]}
+                        >
+                          {maskAmount(viewedCycle.netCents)}
+                        </Text>
+                      </View>
+                      <View style={styles.flex}>
+                        <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>剩余待还</Text>
+                        <Text
+                          style={[
+                            styles.tabular,
+                            {
+                              color:
+                                cycleRemainingCents > 0 ? theme.colors.expense : theme.colors.text,
+                              fontSize: theme.fontSize.base,
+                              fontWeight: theme.fontWeight.semibold,
+                            },
+                          ]}
+                        >
+                          {maskAmount(cycleRemainingCents)}
+                        </Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.cycleFooterRow}>
+                      <Text
+                        numberOfLines={1}
+                        style={{ color: theme.colors.textMuted, fontSize: 11, flex: 1 }}
+                      >
+                        {formatStatementDayRuleLabel(account.statementDayRule)}
+                      </Text>
+                      <View style={styles.cycleDetailLink}>
+                        <Text style={{ color: theme.colors.textSecondary, fontSize: 11 }}>
+                          账期详情
+                        </Text>
+                        <AppIcon name="chevron-forward" size={12} color={theme.colors.textMuted} />
+                      </View>
+                    </View>
                   </Pressable>
-                </View>
-                <View style={styles.cycleAmountsRow}>
-                  <View style={styles.flex}>
-                    <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>本期消费净额</Text>
-                    <Text
-                      style={[
-                        styles.tabular,
-                        {
-                          color: theme.colors.text,
-                          fontSize: theme.fontSize.base,
-                          fontWeight: theme.fontWeight.semibold,
-                        },
-                      ]}
-                    >
-                      {maskAmount(viewedCycle.netCents)}
-                    </Text>
-                  </View>
-                  <View style={styles.flex}>
-                    <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>剩余待还</Text>
-                    <Text
-                      style={[
-                        styles.tabular,
-                        {
-                          color: cycleRemainingCents > 0 ? theme.colors.expense : theme.colors.text,
-                          fontSize: theme.fontSize.base,
-                          fontWeight: theme.fontWeight.semibold,
-                        },
-                      ]}
-                    >
-                      {maskAmount(cycleRemainingCents)}
-                    </Text>
-                  </View>
-                  {isActiveLiability && cycleRemainingCents > 0 ? (
-                    <Button
-                      label="去还这一期"
-                      size="sm"
-                      variant="secondary"
-                      onPress={() => handleOpenRepayment(viewedStatementDate)}
-                    />
-                  ) : null}
-                </View>
-                <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 6 }}>
-                  出账日当天消费计入下一期
-                </Text>
-              </View>
+                </Animated.View>
+              </GestureDetector>
             ) : null}
 
-            {/* 次级操作行：平账（余额校准通道）；看板与编辑均已上提至标题栏右上角，还款等首要动作为底部悬浮主按钮 */}
+            {/* 卡片动作行：信用账户有欠款时主色「还款」高权重居左 + 次级「平账」居右；其余账户仅展示「平账」 */}
             {!account.isArchived ? (
               <View style={[styles.actionsRow, { marginTop: theme.spacing.lg }]}>
+                {isCreditWithDebt ? (
+                  <Button
+                    label="还款"
+                    size="sm"
+                    variant="primary"
+                    onPress={() => handleOpenRepayment()}
+                    style={styles.primaryActionBtn}
+                  />
+                ) : null}
                 <Button
                   label="平账"
                   size="sm"
                   variant="secondary"
                   onPress={() => handleOpenSettle()}
-                  style={styles.actionBtn}
+                  style={isCreditWithDebt ? styles.secondaryActionBtn : styles.actionBtn}
                 />
               </View>
             ) : null}
@@ -1421,7 +1444,31 @@ export default function AccountDetailScreen(): React.JSX.Element {
                 </Text>
               </Pressable>
             ) : null}
-            {!account.isArchived ? (
+            {miniCardShowsRecord ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`记一笔（${account.name}）`}
+                onPress={handleOpenRecord}
+                style={({ pressed }) => [
+                  styles.miniPillBtn,
+                  {
+                    backgroundColor: theme.colors.action,
+                    borderRadius: theme.radius.full,
+                  },
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
+              >
+                <Text
+                  style={{
+                    color: theme.colors.onAction,
+                    fontSize: theme.fontSize.xs,
+                    fontWeight: theme.fontWeight.semibold,
+                  }}
+                >
+                  记一笔
+                </Text>
+              </Pressable>
+            ) : !account.isArchived ? (
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel="平账"
@@ -1451,7 +1498,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
           </View>
         </Animated.View>
 
-        {/* 底部悬浮首要主按钮（按模板分派：还款 / 转账还款 / 转账收款 / 记一笔）；吸顶小卡已显首要按钮时隐藏防双按钮 */}
+        {/* 底部悬浮主按钮（信用/资金/理财/储值恒为「记一笔」，欠款/借出为「转账还款/转账收款」） */}
         {shouldShowBottomFab ? (
           <View
             pointerEvents="box-none"
@@ -1504,6 +1551,26 @@ export default function AccountDetailScreen(): React.JSX.Element {
         visible={settleOpen && !account.isArchived}
         account={account}
         categories={categories}
+        rememberedIncomeCategoryId={settleMemory.incomeCategoryId}
+        rememberedExpenseCategoryId={settleMemory.expenseCategoryId}
+        onRememberCategory={(type, categoryId) => {
+          const patch =
+            type === 'income' ? { incomeCategoryId: categoryId } : { expenseCategoryId: categoryId };
+          setSettleMemory((prev) => ({ ...prev, ...patch }));
+          void saveSettleCategoryMemory(db, patch);
+        }}
+        renderCategoryPicker={({ type, selectedCategoryId, onConfirm, onBack }) => (
+          <CategoryPickerView
+            type={type}
+            categories={categories}
+            selectedCategoryId={selectedCategoryId}
+            title={type === 'income' ? '选择平账收入分类' : '选择平账支出分类'}
+            backLabel="平账"
+            subtitle="选定后将自动记住，下次生成平账记录默认带出"
+            onConfirm={onConfirm}
+            onBack={onBack}
+          />
+        )}
         initialTargetCents={settlePrefillCents}
         interestPosting={settleAsInterest}
         onClose={() => setSettleOpen(false)}
@@ -1546,11 +1613,36 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  cycleTitleBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 2,
+  },
   cycleAmountsRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
     marginTop: 8,
+  },
+  cycleFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 8,
+  },
+  cycleDetailLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  accountInfoLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    paddingVertical: 6,
+    paddingLeft: 8,
   },
   center: {
     flex: 1,
@@ -1571,16 +1663,6 @@ const styles = StyleSheet.create({
   nameRow: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  cardInfoHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 2,
-  },
-  copyAllBtn: {
-    paddingVertical: 2,
-    paddingHorizontal: 4,
   },
   infoRow: {
     minHeight: 36,
@@ -1605,6 +1687,12 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     flex: 1,
+  },
+  primaryActionBtn: {
+    flex: 3,
+  },
+  secondaryActionBtn: {
+    flex: 2,
   },
   listCard: {
     overflow: 'hidden',

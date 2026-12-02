@@ -2,21 +2,27 @@
  * 信用账户账期归属与展示纯规则（accounts 模块内，零 transactions 依赖）。
  *
  * 权威口径：
- * - 账期以「出账日」标识（YYYY-MM-DD），区间为 [上一出账日, 本出账日前一天]；
- * - **出账日当天的消费归入下一期**（即当天开启新账期，计入下一次出账的账单）；
+ * - 账期以「出账日」标识（YYYY-MM-DD）；
+ * - 支持按账户独立配置出账日当天消费归属（StatementDayRule）：
+ *   - `next`（默认）：出账日当天消费归入下一期，区间为 `[上一出账日, 本出账日前一天]`；
+ *   - `current`：出账日当天消费归入本期，区间为 `[上一出账日次日, 本出账日]`；
+ * - 两种口径统一以 `endDate < todayIso` 判定是否已出账（即包含今天的当前账期恒为未出账）；
  * - 短月钳制：出账日 29/30/31 在 2 月等短月按「当月最后一天」落地；
  * - 指定账期的还款先抵该期，其余还款按「最早账期优先」依次抵扣。
  */
 import { isValidIsoDate, shiftIsoDate } from '../../shared/date/date';
+import type { StatementDayRule } from './types';
+
+export const DEFAULT_STATEMENT_DAY_RULE: StatementDayRule = 'next';
 
 export interface BillingCycle {
   /** 本期出账日（YYYY-MM-DD，短月已钳制） */
   statementDate: string;
-  /** 区间起（含）：上一出账日当天 */
+  /** 区间起（含） */
   startDate: string;
-  /** 区间止（含）：本期出账日前一天 */
+  /** 区间止（含） */
   endDate: string;
-  /** 是否已出账（出账日 <= 今天） */
+  /** 是否已出账（endDate < 今天；两种归属规则下当前期恒为未出账） */
   issued: boolean;
 }
 
@@ -71,11 +77,13 @@ function statementDateAtOffset(
 
 /**
  * 消费日期归属账期的出账日：
- * 出账日当天（含短月钳制日）消费归下一期，其余归当月出账期。
+ * - `rule === 'next'`（默认）：出账日当天（含短月钳制日）消费归下一期；
+ * - `rule === 'current'`：出账日当天消费归本期，次日起归下一期。
  */
 export function billingStatementDateForOccurrence(
   statementDay: number,
-  occurredOn: string
+  occurredOn: string,
+  rule: StatementDayRule = DEFAULT_STATEMENT_DAY_RULE
 ): string {
   assertStatementDay(statementDay);
   if (!isValidIsoDate(occurredOn)) {
@@ -84,16 +92,20 @@ export function billingStatementDateForOccurrence(
   const year = Number(occurredOn.slice(0, 4));
   const monthIndex = Number(occurredOn.slice(5, 7)) - 1;
   const current = statementDateForMonth(year, monthIndex, statementDay);
-  return occurredOn >= current
-    ? statementDateAtOffset(year, monthIndex, statementDay, 1)
-    : current;
+  const belongsToNext = rule === 'current' ? occurredOn > current : occurredOn >= current;
+  return belongsToNext ? statementDateAtOffset(year, monthIndex, statementDay, 1) : current;
 }
 
-/** 以出账日为锚构建账期区间 [上一出账日, 本出账日前一天]（上一出账日按原始出账日重新钳制） */
+/**
+ * 以出账日为锚构建账期区间：
+ * - `rule === 'next'`：`[上一出账日, 本出账日前一天]`
+ * - `rule === 'current'`：`[上一出账日次日, 本出账日]`
+ */
 export function billingCycleForStatementDate(
   statementDay: number,
   statementDate: string,
-  todayIso: string
+  todayIso: string,
+  rule: StatementDayRule = DEFAULT_STATEMENT_DAY_RULE
 ): BillingCycle {
   assertStatementDay(statementDay);
   if (!isValidIsoDate(statementDate) || !isValidIsoDate(todayIso)) {
@@ -102,11 +114,13 @@ export function billingCycleForStatementDate(
   const year = Number(statementDate.slice(0, 4));
   const monthIndex = Number(statementDate.slice(5, 7)) - 1;
   const prev = statementDateAtOffset(year, monthIndex, statementDay, -1);
+  const startDate = rule === 'current' ? shiftIsoDate(prev, 1) : prev;
+  const endDate = rule === 'current' ? statementDate : shiftIsoDate(statementDate, -1);
   return {
     statementDate,
-    startDate: prev,
-    endDate: shiftIsoDate(statementDate, -1),
-    issued: statementDate <= todayIso,
+    startDate,
+    endDate,
+    issued: endDate < todayIso,
   };
 }
 
@@ -134,17 +148,19 @@ export function shiftStatementDate(
 export function enumerateBillingCycles(
   statementDay: number,
   todayIso: string,
-  earliestOccurredOn: string | null
+  earliestOccurredOn: string | null,
+  rule: StatementDayRule = DEFAULT_STATEMENT_DAY_RULE
 ): BillingCycle[] {
   const current = billingCycleForStatementDate(
     statementDay,
-    billingStatementDateForOccurrence(statementDay, todayIso),
-    todayIso
+    billingStatementDateForOccurrence(statementDay, todayIso, rule),
+    todayIso,
+    rule
   );
   if (!earliestOccurredOn) {
     return [current];
   }
-  const firstStatement = billingStatementDateForOccurrence(statementDay, earliestOccurredOn);
+  const firstStatement = billingStatementDateForOccurrence(statementDay, earliestOccurredOn, rule);
   // 若最早消费落在未来日期（晚于当前未出账期），截至 today 仅存在当前未出账期，避免无限向未来枚举
   if (firstStatement >= current.statementDate) {
     return [current];
@@ -154,7 +170,7 @@ export function enumerateBillingCycles(
   const cycles: BillingCycle[] = [];
   for (let i = 0; i < 1200; i += 1) {
     const cursor = statementDateAtOffset(firstYear, firstMonthIndex, statementDay, i);
-    const cycle = billingCycleForStatementDate(statementDay, cursor, todayIso);
+    const cycle = billingCycleForStatementDate(statementDay, cursor, todayIso, rule);
     cycles.push(cycle);
     if (cursor >= current.statementDate) {
       break;
@@ -168,6 +184,29 @@ export function formatBillingCycleLabel(cycle: BillingCycle): string {
   const month = Number(cycle.statementDate.slice(5, 7));
   const day = Number(cycle.statementDate.slice(8, 10));
   return `${month}月${day}日出账`;
+}
+
+/** 出账日当天消费归属规则可读文案 */
+export function formatStatementDayRuleLabel(rule: StatementDayRule): string {
+  return rule === 'current' ? '出账日当天消费计入本期' : '出账日当天消费计入下一期';
+}
+
+/**
+ * 推导指定账期对应的还款日（YYYY-MM-DD）：
+ * 若还款日 > 出账日则落在出账日同月，否则落在出账日次月（均按短月钳制）。
+ */
+export function dueDateForBillingCycle(
+  statementDate: string,
+  repaymentDay: number | null
+): string | null {
+  if (repaymentDay === null || !isValidIsoDate(statementDate)) {
+    return null;
+  }
+  const year = Number(statementDate.slice(0, 4));
+  const monthIndex = Number(statementDate.slice(5, 7)) - 1;
+  const stmtDay = Number(statementDate.slice(8, 10));
+  const targetOffset = repaymentDay > stmtDay ? 0 : 1;
+  return statementDateAtOffset(year, monthIndex, repaymentDay, targetOffset);
 }
 
 export interface CycleNetInput {

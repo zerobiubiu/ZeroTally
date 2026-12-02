@@ -34,6 +34,7 @@ function makeAccount(overrides: Partial<Account>): Account {
     bankBranch: '',
     openedOn: '',
     statementDay: null,
+    statementDayRule: 'next',
     repaymentDay: null,
     creditLimitCents: null,
     counterparty: null,
@@ -139,7 +140,23 @@ describe('accounts 净资产汇总与余额展示规则', () => {
         repaymentDay: 10,
         creditLimitCents: 5_000_000,
       })
-    ).toBe('名称：招行信用卡\n出账日：每月 20 日\n还款日：每月 10 日\n额度：¥50,000.00');
+    ).toBe('名称：招行信用卡\n出账日：每月 20 日（当天消费计入下一期）\n还款日：每月 10 日\n额度：¥50,000.00');
+
+    expect(
+      formatAccountCardCopyText({
+        name: '交行信用卡',
+        templateType: 'credit',
+        cardNumber: '',
+        bankName: '',
+        bankBranch: '',
+        openedOn: '',
+        counterparty: null,
+        statementDay: 15,
+        statementDayRule: 'current',
+        repaymentDay: 5,
+        creditLimitCents: null,
+      })
+    ).toBe('名称：交行信用卡\n出账日：每月 15 日（当天消费计入本期）\n还款日：每月 5 日');
   });
 });
 
@@ -254,6 +271,7 @@ describe('账户模板类型与分类锁定规则', () => {
     });
     expect(funds).toEqual({
       statementDay: null,
+      statementDayRule: 'next',
       repaymentDay: null,
       creditLimitCents: null,
       counterparty: '张三',
@@ -266,11 +284,13 @@ describe('账户模板类型与分类锁定规则', () => {
 
     const credit = normalizeAccountExtraInfo('credit', {
       statementDay: 31,
+      statementDayRule: 'current',
       repaymentDay: 10,
       creditLimitCents: 5_000_000,
       reminderDaysBefore: 7,
     });
     expect(credit.statementDay).toBe(31);
+    expect(credit.statementDayRule).toBe('current');
     expect(credit.repaymentDay).toBe(10);
     expect(credit.creditLimitCents).toBe(5_000_000);
     expect(credit.reminderDaysBefore).toBe(7);

@@ -1,6 +1,7 @@
 import type { SqlExecutor } from '../../db/types';
 import { buildTransactionSearchWhere, normalizeSearchPagination } from './search-rules';
 import type {
+  AdjustmentKind,
   CategoryAccountMemory,
   MonthlySummary,
   Transaction,
@@ -21,6 +22,10 @@ interface TransactionRow {
   fee_of_id: string | null;
   cycle_statement_date: string | null;
   counterparty: string;
+  adjustment_kind: AdjustmentKind | null;
+  adjustment_delta_cents: number | null;
+  balance_before_cents: number | null;
+  balance_after_cents: number | null;
   occurred_on: string;
   note: string;
   created_at: string;
@@ -78,6 +83,10 @@ function mapTransactionRow(row: TransactionRow): Transaction {
     feeOfId: row.fee_of_id,
     cycleStatementDate: row.cycle_statement_date,
     counterparty: row.counterparty,
+    adjustmentKind: row.adjustment_kind,
+    adjustmentDeltaCents: row.adjustment_delta_cents,
+    balanceBeforeCents: row.balance_before_cents,
+    balanceAfterCents: row.balance_after_cents,
     occurredOn: row.occurred_on,
     note: row.note,
     createdAt: row.created_at,
@@ -113,6 +122,10 @@ SELECT
   t.fee_of_id,
   t.cycle_statement_date,
   t.counterparty,
+  t.adjustment_kind,
+  t.adjustment_delta_cents,
+  t.balance_before_cents,
+  t.balance_after_cents,
   t.occurred_on,
   t.note,
   t.created_at,
@@ -156,6 +169,10 @@ export async function findTransactionDetailById(
   return row ? mapTransactionJoinRow(row) : null;
 }
 
+/** 列表展示与搜索时隐藏任何历史遗留的期初余额调账记录（不再向用户展示期初流水） */
+const VISIBLE_TX_CLAUSE_ALIASED = "NOT (t.type = 'adjustment' AND t.adjustment_kind = 'opening')";
+const VISIBLE_TX_CLAUSE_PLAIN = "NOT (type = 'adjustment' AND adjustment_kind = 'opening')";
+
 export async function findTransactionsByDateRange(
   db: SqlExecutor,
   startIso: string,
@@ -163,7 +180,7 @@ export async function findTransactionsByDateRange(
 ): Promise<TransactionListItem[]> {
   const rows = await db.getAll<TransactionJoinRow>(
     `${TRANSACTION_LIST_SELECT}
-     WHERE t.occurred_on >= ? AND t.occurred_on <= ?
+     WHERE t.occurred_on >= ? AND t.occurred_on <= ? AND ${VISIBLE_TX_CLAUSE_ALIASED}
      ORDER BY t.occurred_on DESC, t.created_at DESC`,
     [startIso, endIso]
   );
@@ -191,7 +208,7 @@ export async function findTransactionsByAccountId(
 ): Promise<TransactionListItem[]> {
   const rows = await db.getAll<TransactionJoinRow>(
     `${TRANSACTION_LIST_SELECT}
-     WHERE t.account_id = ? OR t.to_account_id = ?
+     WHERE (t.account_id = ? OR t.to_account_id = ?) AND ${VISIBLE_TX_CLAUSE_ALIASED}
      ORDER BY t.occurred_on DESC, t.created_at DESC
      LIMIT ?`,
     [accountId, accountId, limit]
@@ -201,14 +218,14 @@ export async function findTransactionsByAccountId(
 
 /**
  * 在 SQLite 层直接计算周期汇总（与 rules.ts computeMonthlySummary 口径完全一致：
- * 转账与还款不计入收支，退款抵扣支出，净支出 = 支出 - 退款），免去分页首屏拉全表。
+ * 转账、还款与调账不计入收支，退款抵扣支出，净支出 = 支出 - 退款），免去分页首屏拉全表。
  */
 export async function summarizeTransactionsByDateRange(
   db: SqlExecutor,
   startIso?: string | null,
   endIso?: string | null
 ): Promise<MonthlySummary> {
-  const whereClauses: string[] = [];
+  const whereClauses: string[] = [VISIBLE_TX_CLAUSE_PLAIN];
   const params: string[] = [];
   if (startIso) {
     whereClauses.push('occurred_on >= ?');
@@ -218,7 +235,7 @@ export async function summarizeTransactionsByDateRange(
     whereClauses.push('occurred_on <= ?');
     params.push(endIso);
   }
-  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+  const whereSql = `WHERE ${whereClauses.join(' AND ')}`;
   const row = await db.getFirst<PeriodSummaryRow>(
     `SELECT
        COUNT(*) AS total_count,
@@ -260,7 +277,7 @@ export async function findTransactionsPageByDateRange(
 ): Promise<{ items: TransactionListItem[]; hasMore: boolean }> {
   const limit = Math.max(1, Math.trunc(options.limit));
   const offset = Math.max(0, Math.trunc(options.offset));
-  const whereClauses: string[] = [];
+  const whereClauses: string[] = [VISIBLE_TX_CLAUSE_ALIASED];
   const params: (string | number)[] = [];
 
   if (options.startIso) {
@@ -271,7 +288,7 @@ export async function findTransactionsPageByDateRange(
     whereClauses.push('t.occurred_on <= ?');
     params.push(options.endIso);
   }
-  const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
+  const whereSql = `WHERE ${whereClauses.join(' AND ')}`;
 
   const rows = await db.getAll<TransactionJoinRow>(
     `${TRANSACTION_LIST_SELECT}
@@ -301,7 +318,7 @@ export async function findTransactionsPageByAccountId(
   const offset = Math.max(0, Math.trunc(options.offset));
   const rows = await db.getAll<TransactionJoinRow>(
     `${TRANSACTION_LIST_SELECT}
-     WHERE t.account_id = ? OR t.to_account_id = ?
+     WHERE (t.account_id = ? OR t.to_account_id = ?) AND ${VISIBLE_TX_CLAUSE_ALIASED}
      ORDER BY t.occurred_on DESC, t.created_at DESC
      LIMIT ? OFFSET ?`,
     [accountId, accountId, limit + 1, offset]
@@ -322,7 +339,10 @@ export async function searchTransactionsPage(
   db: SqlExecutor,
   filter: TransactionSearchFilter
 ): Promise<TransactionSearchPage> {
-  const { whereSql, params } = buildTransactionSearchWhere(filter);
+  const { whereSql: rawWhereSql, params } = buildTransactionSearchWhere(filter);
+  const whereSql = rawWhereSql
+    ? `${rawWhereSql} AND ${VISIBLE_TX_CLAUSE_ALIASED}`
+    : `WHERE ${VISIBLE_TX_CLAUSE_ALIASED}`;
   const { limit, offset } = normalizeSearchPagination(filter);
 
   const summaryRow = await db.getFirst<SearchSummaryRow>(
@@ -461,6 +481,42 @@ export async function sumRepaymentsByCycle(
   return Object.fromEntries(rows.map((row) => [row.cycle_statement_date, row.total]));
 }
 
+/** 查询信用账户在指定账期区间内的消费与关联退款明细（供账期详情二级页展示） */
+export async function findAccountCycleSpendingItems(
+  db: SqlExecutor,
+  accountId: string,
+  startIso: string,
+  endIso: string
+): Promise<TransactionListItem[]> {
+  const rows = await db.getAll<TransactionJoinRow>(
+    `${TRANSACTION_LIST_SELECT}
+     WHERE t.account_id = ?
+       AND t.type IN ('expense', 'refund')
+       AND t.occurred_on >= ?
+       AND t.occurred_on <= ?
+     ORDER BY t.occurred_on DESC, t.created_at DESC`,
+    [accountId, startIso, endIso]
+  );
+  return rows.map(mapTransactionJoinRow);
+}
+
+/** 查询信用账户明确指定归属该账期的还款明细（供账期详情二级页展示） */
+export async function findAccountCycleRepayments(
+  db: SqlExecutor,
+  accountId: string,
+  statementDate: string
+): Promise<TransactionListItem[]> {
+  const rows = await db.getAll<TransactionJoinRow>(
+    `${TRANSACTION_LIST_SELECT}
+     WHERE t.account_id = ?
+       AND t.type = 'repayment'
+       AND t.cycle_statement_date = ?
+     ORDER BY t.occurred_on DESC, t.created_at DESC`,
+    [accountId, statementDate]
+  );
+  return rows.map(mapTransactionJoinRow);
+}
+
 /** 读取账户参与的全部流水（计息分段与对方子账只读聚合用） */
 export async function findRawTransactionsByAccountId(
   db: SqlExecutor,
@@ -480,8 +536,10 @@ export async function insertTransactionRow(
   await db.run(
     `INSERT INTO transactions (
       id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
-      fee_of_id, cycle_statement_date, counterparty, occurred_on, note, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      fee_of_id, cycle_statement_date, counterparty,
+      adjustment_kind, adjustment_delta_cents, balance_before_cents, balance_after_cents,
+      occurred_on, note, created_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       txRecord.id,
       txRecord.type,
@@ -493,6 +551,10 @@ export async function insertTransactionRow(
       txRecord.feeOfId,
       txRecord.cycleStatementDate,
       txRecord.counterparty,
+      txRecord.adjustmentKind,
+      txRecord.adjustmentDeltaCents,
+      txRecord.balanceBeforeCents,
+      txRecord.balanceAfterCents,
       txRecord.occurredOn,
       txRecord.note,
       txRecord.createdAt,
@@ -509,6 +571,7 @@ export async function updateTransactionRow(
     `UPDATE transactions
      SET type = ?, amount_cents = ?, category_id = ?, account_id = ?, to_account_id = ?,
          refund_of_id = ?, fee_of_id = ?, cycle_statement_date = ?, counterparty = ?,
+         adjustment_kind = ?, adjustment_delta_cents = ?, balance_before_cents = ?, balance_after_cents = ?,
          occurred_on = ?, note = ?, updated_at = ?
      WHERE id = ?`,
     [
@@ -521,6 +584,10 @@ export async function updateTransactionRow(
       txRecord.feeOfId,
       txRecord.cycleStatementDate,
       txRecord.counterparty,
+      txRecord.adjustmentKind,
+      txRecord.adjustmentDeltaCents,
+      txRecord.balanceBeforeCents,
+      txRecord.balanceAfterCents,
       txRecord.occurredOn,
       txRecord.note,
       txRecord.updatedAt,

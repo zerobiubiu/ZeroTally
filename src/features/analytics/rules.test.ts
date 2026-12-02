@@ -3,12 +3,14 @@ import type { TransactionListItem } from '../transactions/types';
 import {
   buildAccountBreakdown,
   buildCategoryBreakdown,
+  buildMonthDailyTrend,
   buildPeriodHighlights,
   buildSixMonthTrend,
   buildTopTransactions,
   computeDailyAvgExpenseCents,
   computeMetricDelta,
   computeSavingsRatePercent,
+  pickDefaultSelectedDayKey,
 } from './rules';
 
 function makeItem(overrides: Partial<TransactionListItem>): TransactionListItem {
@@ -23,6 +25,10 @@ function makeItem(overrides: Partial<TransactionListItem>): TransactionListItem 
     feeOfId: null,
     cycleStatementDate: null,
     counterparty: '',
+    adjustmentKind: null,
+    adjustmentDeltaCents: null,
+    balanceBeforeCents: null,
+    balanceAfterCents: null,
     occurredOn: '2026-11-20',
     note: '',
     createdAt: '2026-11-20T10:00:00.000Z',
@@ -212,5 +218,56 @@ describe('analytics 账务分析纯规则', () => {
     expect(top[0]?.effectiveCents).toBe(8000);
     expect(top[1]?.transaction.id).toBe('4');
     expect(top[1]?.effectiveCents).toBe(4000);
+  });
+
+  it('生成当月完整逐日收支序列（含闰年 29 天、退款抵扣、忽略转账/调账）并智能选择默认高亮日', () => {
+    const febLeap = buildMonthDailyTrend('2024-02', []);
+    expect(febLeap).toHaveLength(29);
+    expect(febLeap[0]?.key).toBe('2024-02-01');
+    expect(febLeap[28]?.key).toBe('2024-02-29');
+
+    const items: TransactionListItem[] = [
+      makeItem({ id: '1', type: 'expense', amountCents: 5000, occurredOn: '2026-11-03' }),
+      makeItem({ id: '2', type: 'refund', amountCents: 1200, occurredOn: '2026-11-03', refundOfId: '1' }),
+      makeItem({ id: '3', type: 'expense', amountCents: 12000, occurredOn: '2026-11-15' }),
+      makeItem({ id: '4', type: 'income', amountCents: 80000, occurredOn: '2026-11-10' }),
+      makeItem({ id: '5', type: 'transfer', amountCents: 30000, occurredOn: '2026-11-12' }),
+      makeItem({
+        id: '6',
+        type: 'adjustment',
+        amountCents: 5000,
+        adjustmentKind: 'settle',
+        adjustmentDeltaCents: 5000,
+        occurredOn: '2026-11-12',
+      }),
+    ];
+
+    const daily = buildMonthDailyTrend('2026-11', items);
+    expect(daily).toHaveLength(30);
+    expect(daily[2]).toMatchObject({
+      key: '2026-11-03',
+      label: '3日',
+      expenseCents: 3800,
+      incomeCents: 0,
+      balanceCents: -3800,
+      transactionCount: 2,
+    });
+    expect(daily[9]).toMatchObject({
+      key: '2026-11-10',
+      incomeCents: 80000,
+      balanceCents: 80000,
+      transactionCount: 1,
+    });
+    expect(daily[11]).toMatchObject({
+      key: '2026-11-12',
+      expenseCents: 0,
+      incomeCents: 0,
+      transactionCount: 0,
+    });
+
+    // 今日有支出时优先选今日；否则选峰值日
+    expect(pickDefaultSelectedDayKey(daily, 'expense', '2026-11-03')).toBe('2026-11-03');
+    expect(pickDefaultSelectedDayKey(daily, 'expense', '2026-11-20')).toBe('2026-11-15');
+    expect(pickDefaultSelectedDayKey(daily, 'income', '2026-11-20')).toBe('2026-11-10');
   });
 });

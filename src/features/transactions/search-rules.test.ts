@@ -37,6 +37,7 @@ describe('transactions 搜索与多维筛选纯规则', () => {
       '%咖啡\\_50\\%%',
       '%咖啡\\_50\\%%',
       '%咖啡\\_50\\%%',
+      '%咖啡\\_50\\%%',
       'expense',
       'refund',
       'cat_exp_food',
@@ -48,6 +49,24 @@ describe('transactions 搜索与多维筛选纯规则', () => {
       1000,
       50000,
     ]);
+  });
+
+  it('支持按 adjustment 调账类型筛选且全选 6 类时跳过冗余 IN 子句', () => {
+    const onlyAdj = buildTransactionSearchWhere({ types: ['adjustment'] });
+    expect(onlyAdj.whereSql).toBe('WHERE t.type IN (?)');
+    expect(onlyAdj.params).toEqual(['adjustment']);
+    expect(hasAnySearchCondition({ types: ['adjustment'] })).toBe(true);
+
+    const allSix = buildTransactionSearchWhere({
+      types: ['expense', 'income', 'transfer', 'refund', 'repayment', 'adjustment'],
+    });
+    expect(allSix.whereSql).toBe('');
+    expect(allSix.params).toEqual([]);
+    expect(
+      hasAnySearchCondition({
+        types: ['expense', 'income', 'transfer', 'refund', 'repayment', 'adjustment'],
+      })
+    ).toBe(false);
   });
 
   it('空条件返回空 WHERE 且忽略非法日期，正确统计高级筛选数量', () => {

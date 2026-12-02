@@ -30,6 +30,7 @@ const SAMPLE_ACCOUNTS: Account[] = [
     bankBranch: '',
     openedOn: '',
     statementDay: null,
+    statementDayRule: 'next',
     repaymentDay: null,
     creditLimitCents: null,
     counterparty: null,
@@ -61,6 +62,7 @@ const SAMPLE_ACCOUNTS: Account[] = [
     bankBranch: '',
     openedOn: '',
     statementDay: 20,
+    statementDayRule: 'next',
     repaymentDay: 10,
     creditLimitCents: 5_000_000,
     counterparty: null,
@@ -142,6 +144,10 @@ const SAMPLE_TRANSACTIONS: TransactionListItem[] = [
     feeOfId: null,
     cycleStatementDate: null,
     counterparty: '',
+    adjustmentKind: null,
+    adjustmentDeltaCents: null,
+    balanceBeforeCents: null,
+    balanceAfterCents: null,
     occurredOn: '2026-11-25',
     note: '牛肉面',
     createdAt: '2026-11-25T12:00:00.000Z',
@@ -427,5 +433,84 @@ describe('export 完整 JSON 备份格式化与导入校验', () => {
     (legacyIconPref.settings as Record<string, unknown>).iconStylePreference = 'color';
     const validatedLegacyPref = validateLedgerImportJson(JSON.stringify(legacyIconPref));
     expect(validatedLegacyPref.payload.settings.themePreference).toBe('system');
+  });
+
+  it('Schema v8 支持 adjustment 调账往返、拒绝畸形调账并兼容导入 v7 旧备份', () => {
+    const withAdjustment = buildLedgerExportPayload({
+      accounts: SAMPLE_ACCOUNTS,
+      categories: SAMPLE_CATEGORIES,
+      transactions: [
+        ...SAMPLE_TRANSACTIONS,
+        {
+          id: 'tx_adj_1',
+          type: 'adjustment',
+          amountCents: 50000,
+          categoryId: null,
+          accountId: 'acc_wallet',
+          toAccountId: null,
+          refundOfId: null,
+          feeOfId: null,
+          cycleStatementDate: null,
+          counterparty: '',
+          adjustmentKind: 'opening',
+          adjustmentDeltaCents: 50000,
+          balanceBeforeCents: 0,
+          balanceAfterCents: 50000,
+          occurredOn: '2026-11-25',
+          note: '',
+          createdAt: '2026-11-25T10:00:00.000Z',
+          updatedAt: '2026-11-25T10:00:00.000Z',
+          categoryName: null,
+          categoryIcon: null,
+          categoryColor: null,
+          categoryParentId: null,
+          categoryParentName: null,
+          categoryParentIcon: null,
+          categoryParentColor: null,
+          accountName: '钱包',
+          toAccountName: null,
+          refundedCents: 0,
+        },
+      ],
+      quickTemplates: SAMPLE_QUICK_TEMPLATES,
+      exportedAt: '2026-11-26T13:00:00.000Z',
+    });
+    expect(withAdjustment.schemaVersion).toBe(8);
+    const validated = validateLedgerImportJson(serializeLedgerToJson(withAdjustment));
+    expect(validated.checksumMatched).toBe(true);
+    const adj = validated.payload.transactions.find((t) => t.id === 'tx_adj_1');
+    expect(adj).toMatchObject({
+      type: 'adjustment',
+      typeLabel: '调账',
+      adjustmentKind: 'opening',
+      adjustmentDeltaCents: 50000,
+      balanceBeforeCents: 0,
+      balanceAfterCents: 50000,
+    });
+
+    // 畸形调账：前后余额差与 delta 不一致被拒绝
+    const badAdj = JSON.parse(serializeLedgerToJson(withAdjustment)) as Record<string, unknown>;
+    (badAdj.transactions as Record<string, unknown>[])[1]!.balanceAfterCents = 40000;
+    expect(() => validateLedgerImportJson(JSON.stringify(badAdj))).toThrow('不一致');
+
+    // v7 旧备份（不含 adjustment 四列）宽容兼容导入并归零为 null
+    const legacyV7 = JSON.parse(serializeLedgerToJson(
+      buildLedgerExportPayload({
+        accounts: SAMPLE_ACCOUNTS,
+        categories: SAMPLE_CATEGORIES,
+        transactions: SAMPLE_TRANSACTIONS,
+        quickTemplates: SAMPLE_QUICK_TEMPLATES,
+        exportedAt: '2026-11-26T13:00:00.000Z',
+      })
+    )) as Record<string, unknown>;
+    legacyV7.schemaVersion = 7;
+    const t0 = (legacyV7.transactions as Record<string, unknown>[])[0]!;
+    delete t0.adjustmentKind;
+    delete t0.adjustmentDeltaCents;
+    delete t0.balanceBeforeCents;
+    delete t0.balanceAfterCents;
+    const validatedV7 = validateLedgerImportJson(JSON.stringify(legacyV7));
+    expect(validatedV7.payload.transactions[0]?.adjustmentKind).toBeNull();
+    expect(validatedV7.payload.transactions[0]?.adjustmentDeltaCents).toBeNull();
   });
 });

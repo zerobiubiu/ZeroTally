@@ -1,8 +1,8 @@
 /**
  * 约束简报（Workflow B）：
- * - 基于统一 BottomSheet 承载 Google Drive OAuth 2.0 PKCE 授权配置（支持编译期预置 Client ID 或应用内自填）
+ * - 基于统一 BottomSheet 承载 Google Drive 备份点的新增与重新授权（OAuth 2.0 PKCE + 自定义文件夹）
  * - 展示固定回调 URI（com.keepaccounts.app:/cloud-backup）与包名一键复制，附可折叠 3 步配置指引保持默认视图整洁
- * - 断开授权经 sheetRef.dismiss 收起后交由父页确认弹窗执行，杜绝 Android 双层 Modal 叠加
+ * - 删除备份点经 sheetRef.dismiss 收起后交由父页确认弹窗执行，杜绝 Android 双层 Modal 叠加
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -19,36 +19,39 @@ import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSh
 import { Button } from '../../../shared/ui/Button';
 import { useTheme } from '../../../theme/theme-context';
 import { GOOGLE_DRIVE_FOLDER_NAME, GOOGLE_DRIVE_REDIRECT_URI } from '../rules';
-import type { GoogleDriveConfig } from '../types';
+import type { ConnectGoogleDriveEndpointInput, GoogleDriveEndpoint } from '../types';
 
 const ANDROID_PACKAGE_NAME = 'com.keepaccounts.app';
 
 export interface GoogleDriveConfigSheetProps {
   visible: boolean;
-  config: GoogleDriveConfig;
+  /** 编辑态传入已有备份点；新增态传 null */
+  endpoint: GoogleDriveEndpoint | null;
   hasSavedTokens: boolean;
   presetClientId: string;
   onClose: () => void;
-  onAuthorize: (clientId: string) => Promise<void>;
-  onRequestDisconnect: () => void;
+  onAuthorize: (input: ConnectGoogleDriveEndpointInput) => Promise<void>;
+  onRequestRemove?: () => void;
 }
 
 export function GoogleDriveConfigSheet({
   visible,
-  config,
+  endpoint,
   hasSavedTokens,
   presetClientId,
   onClose,
   onAuthorize,
-  onRequestDisconnect,
+  onRequestRemove,
 }: GoogleDriveConfigSheetProps): React.JSX.Element {
   const { theme } = useTheme();
   const sheetRef = useRef<BottomSheetHandle>(null);
 
   const [prevVisible, setPrevVisible] = useState(false);
-  const [clientId, setClientId] = useState(config.clientId);
+  const [name, setName] = useState(endpoint?.name ?? '');
+  const [folderName, setFolderName] = useState(endpoint?.folderName ?? GOOGLE_DRIVE_FOLDER_NAME);
+  const [clientId, setClientId] = useState(endpoint?.clientId ?? '');
   const [guideOpen, setGuideOpen] = useState(
-    !presetClientId && !config.clientId && !hasSavedTokens
+    !presetClientId && !(endpoint?.clientId ?? '') && !hasSavedTokens
   );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [authorizing, setAuthorizing] = useState(false);
@@ -56,8 +59,10 @@ export function GoogleDriveConfigSheet({
 
   if (visible && !prevVisible) {
     setPrevVisible(true);
-    setClientId(config.clientId);
-    setGuideOpen(!presetClientId && !config.clientId && !hasSavedTokens);
+    setName(endpoint?.name ?? '');
+    setFolderName(endpoint?.folderName ?? GOOGLE_DRIVE_FOLDER_NAME);
+    setClientId(endpoint?.clientId ?? '');
+    setGuideOpen(!presetClientId && !(endpoint?.clientId ?? '') && !hasSavedTokens);
     setCopiedKey(null);
     setErrorText(null);
   } else if (!visible && prevVisible) {
@@ -85,7 +90,12 @@ export function GoogleDriveConfigSheet({
     setAuthorizing(true);
     setErrorText(null);
     try {
-      await onAuthorize(clientId.trim());
+      await onAuthorize({
+        id: endpoint?.id,
+        name: name.trim() || undefined,
+        folderName: folderName.trim() || GOOGLE_DRIVE_FOLDER_NAME,
+        clientId: clientId.trim() || undefined,
+      });
       hapticSuccess();
       sheetRef.current?.dismiss();
     } catch (err) {
@@ -96,19 +106,20 @@ export function GoogleDriveConfigSheet({
     }
   };
 
-  const isConnected = hasSavedTokens && config.enabled;
+  const isEditing = endpoint !== null;
+  const isConnected = isEditing && hasSavedTokens;
 
   return (
     <BottomSheet
       ref={sheetRef}
       visible={visible}
       onClose={onClose}
-      title="配置 Google Drive"
-      subtitle={`仅申请 drive.file 最小权限，备份至 ${GOOGLE_DRIVE_FOLDER_NAME}/ 目录`}
+      title={isEditing ? '编辑 Google Drive 备份点' : '添加 Google Drive 备份点'}
+      subtitle="仅申请 drive.file 最小权限"
       expandable
       scrollable
       avoidKeyboard
-      collapsedRatio={0.72}
+      collapsedRatio={0.76}
       contentContainerStyle={{
         paddingHorizontal: theme.spacing.lg,
         paddingTop: theme.spacing.sm,
@@ -129,7 +140,7 @@ export function GoogleDriveConfigSheet({
           ]}
         >
           <Button
-            label={isConnected ? '重新登录并刷新授权' : '登录并授权 Google Drive'}
+            label={isConnected ? '重新登录并保存' : '登录并授权 Google Drive'}
             variant="primary"
             loading={authorizing}
             onPress={() => void handleAuthorize()}
@@ -163,7 +174,7 @@ export function GoogleDriveConfigSheet({
                 fontWeight: theme.fontWeight.semibold,
               }}
             >
-              {config.accountEmail ?? config.accountName ?? '已授权 Google 账号'}
+              {endpoint.accountEmail ?? endpoint.accountName ?? '已授权 Google 账号'}
             </Text>
             <Text
               style={{
@@ -177,6 +188,75 @@ export function GoogleDriveConfigSheet({
           </View>
         </View>
       ) : null}
+
+      {/* 备份点名称 */}
+      <View style={{ gap: theme.spacing.xs }}>
+        <Text
+          style={{
+            color: theme.colors.textSecondary,
+            fontSize: theme.fontSize.xs,
+            fontWeight: theme.fontWeight.semibold,
+          }}
+        >
+          备份点名称
+        </Text>
+        <TextInput
+          value={name}
+          onChangeText={(text) => {
+            setName(text);
+            setErrorText(null);
+          }}
+          placeholder="如 Google Drive 主号（留空默认邮箱/Google Drive）"
+          placeholderTextColor={theme.colors.textMuted}
+          maxLength={32}
+          editable={!authorizing}
+          style={[
+            styles.input,
+            {
+              color: theme.colors.text,
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.borderStrong,
+              borderRadius: theme.radius.md,
+              fontSize: theme.fontSize.sm,
+            },
+          ]}
+        />
+      </View>
+
+      {/* 云端文件夹名 */}
+      <View style={{ gap: theme.spacing.xs }}>
+        <Text
+          style={{
+            color: theme.colors.textSecondary,
+            fontSize: theme.fontSize.xs,
+            fontWeight: theme.fontWeight.semibold,
+          }}
+        >
+          云端目录名
+        </Text>
+        <TextInput
+          value={folderName}
+          onChangeText={(text) => {
+            setFolderName(text);
+            setErrorText(null);
+          }}
+          placeholder={GOOGLE_DRIVE_FOLDER_NAME}
+          placeholderTextColor={theme.colors.textMuted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          editable={!authorizing}
+          style={[
+            styles.input,
+            {
+              color: theme.colors.text,
+              backgroundColor: theme.colors.surface,
+              borderColor: theme.colors.borderStrong,
+              borderRadius: theme.radius.md,
+              fontSize: theme.fontSize.sm,
+            },
+          ]}
+        />
+      </View>
 
       {/* Android OAuth Client ID */}
       <View style={{ gap: theme.spacing.xs }}>
@@ -378,21 +458,21 @@ export function GoogleDriveConfigSheet({
         </View>
       ) : null}
 
-      {hasSavedTokens ? (
+      {isEditing && onRequestRemove ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="断开 Google Drive 授权"
+          accessibilityLabel="删除该 Google Drive 备份点"
           disabled={authorizing}
           onPress={() => {
             hapticLight();
-            sheetRef.current?.dismiss(onRequestDisconnect);
+            sheetRef.current?.dismiss(onRequestRemove);
           }}
           style={({ pressed }) => [
             styles.disconnectBtn,
             pressed && { opacity: theme.opacity.pressed },
           ]}
         >
-          <AppIcon name="unlink-outline" size={16} color={theme.colors.expense} />
+          <AppIcon name="trash-outline" size={16} color={theme.colors.expense} />
           <Text
             style={{
               color: theme.colors.expense,
@@ -400,7 +480,7 @@ export function GoogleDriveConfigSheet({
               fontWeight: theme.fontWeight.semibold,
             }}
           >
-            断开授权并清除本地令牌
+            删除备份点并清除本地令牌
           </Text>
         </Pressable>
       ) : null}

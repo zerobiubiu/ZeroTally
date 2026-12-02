@@ -13,6 +13,7 @@ import {
   reorderAccounts,
   restoreAccount,
   updateAccount,
+  updateAccountStatementDayRule,
 } from './service';
 
 describe('accounts 服务层（真实 SQLite）', () => {
@@ -242,9 +243,17 @@ describe('accounts 服务层（真实 SQLite）', () => {
     });
     expect(credit.templateType).toBe('credit');
     expect(credit.statementDay).toBe(20);
+    expect(credit.statementDayRule).toBe('next');
     expect(credit.creditLimitCents).toBe(5_000_000);
 
-    // 编辑：模板专属字段可改，分类锁定沿用原值（输入不带 category/templateType）
+    // 单独切换信用账户出账日消费归属规则，非信用账户被拒绝
+    const switchedCredit = await updateAccountStatementDayRule(db, credit.id, 'current');
+    expect(switchedCredit.statementDayRule).toBe('current');
+    await expect(updateAccountStatementDayRule(db, stored.id, 'current')).rejects.toThrow(
+      '仅信用账户支持设置出账日消费归属规则'
+    );
+
+    // 编辑：模板专属字段可改，未显式传入 statementDayRule 时沿用原规则；分类锁定沿用原值
     const updatedCredit = await updateAccount(db, credit.id, {
       name: '招行信用卡',
       includeInNetWorth: true,
@@ -263,6 +272,7 @@ describe('accounts 服务层（真实 SQLite）', () => {
     expect(updatedCredit.templateType).toBe('credit');
     expect(updatedCredit.category).toBe('credit');
     expect(updatedCredit.statementDay).toBe(25);
+    expect(updatedCredit.statementDayRule).toBe('current');
     expect(updatedCredit.creditLimitCents).toBeNull();
 
     // 模板与子类型错配被拒绝

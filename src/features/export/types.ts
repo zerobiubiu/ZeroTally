@@ -1,8 +1,13 @@
 import type { ThemePreference } from '../../theme/theme-context';
-import type { AccountCategory, AccountKind, AccountTemplateType } from '../accounts/types';
+import type {
+  AccountCategory,
+  AccountKind,
+  AccountTemplateType,
+  StatementDayRule,
+} from '../accounts/types';
 import type { CategoryType } from '../categories/types';
 import type { QuickRecordType } from '../quick-record/types';
-import type { TransactionType } from '../transactions/types';
+import type { AdjustmentKind, TransactionType } from '../transactions/types';
 
 export interface ExportedAccount {
   id: string;
@@ -30,6 +35,8 @@ export interface ExportedAccount {
   openedOn: string;
   /** 出账日（1-31，仅 credit），未设为 null */
   statementDay: number | null;
+  /** 出账日当天消费归属规则（'next' 计入下一期 / 'current' 计入本期；旧备份缺失默认 'next'） */
+  statementDayRule: StatementDayRule;
   /** 每月还款日 / 收款日（1-31，credit / debt / lent），未设为 null */
   repaymentDay: number | null;
   /** 信用额度（分，仅 credit），未设为 null */
@@ -103,6 +110,14 @@ export interface ExportedTransaction {
   cycleStatementDate: string | null;
   /** 欠款 / 借出转账的对方（v7 起导出），未填为空串 */
   counterparty: string;
+  /** 调账子类型（v8 起导出，仅 adjustment 非空）：settle / interest / opening */
+  adjustmentKind: AdjustmentKind | null;
+  /** 调账有符号变动额（分，v8 起导出，仅 adjustment 非空） */
+  adjustmentDeltaCents: number | null;
+  /** 调账前账户净余额（分，v8 起导出，仅 adjustment 可非空） */
+  balanceBeforeCents: number | null;
+  /** 调账后账户净余额（分，v8 起导出，仅 adjustment 可非空） */
+  balanceAfterCents: number | null;
   /** 累计已退款金额（分） */
   refundedCents: number;
   note: string;

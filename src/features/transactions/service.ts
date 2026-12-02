@@ -17,6 +17,7 @@ import {
 } from '../accounts/repository';
 import {
   allocateRepaymentToCycles,
+  dueDateForBillingCycle,
   enumerateBillingCycles,
   type BillingCycle,
 } from '../accounts/billing-cycle-rules';
@@ -27,6 +28,8 @@ import type { Account } from '../accounts/types';
 import { findCategories, findCategoryById } from '../categories/repository';
 import {
   deleteTransactionRow,
+  findAccountCycleRepayments,
+  findAccountCycleSpendingItems,
   findAllTransactions,
   findCategoryAccountMemory,
   findEarliestExpenseDate,
@@ -172,6 +175,14 @@ function transactionLogSnapshot(record: Transaction): Record<string, unknown> {
     feeOfId: record.feeOfId,
     cycleStatementDate: record.cycleStatementDate,
     counterparty: record.counterparty,
+    ...(record.type === 'adjustment'
+      ? {
+          adjustmentKind: record.adjustmentKind,
+          adjustmentDeltaCents: record.adjustmentDeltaCents,
+          balanceBeforeCents: record.balanceBeforeCents,
+          balanceAfterCents: record.balanceAfterCents,
+        }
+      : {}),
     occurredOn: record.occurredOn,
     note: record.note,
   };
@@ -228,6 +239,10 @@ async function buildFeeRecord(
     feeOfId: repayment.id,
     cycleStatementDate: null,
     counterparty: '',
+    adjustmentKind: null,
+    adjustmentDeltaCents: null,
+    balanceBeforeCents: null,
+    balanceAfterCents: null,
     occurredOn: repayment.occurredOn,
     note: REPAYMENT_FEE_NOTE,
     createdAt: now,
@@ -315,6 +330,10 @@ export async function createTransaction(
           feeOfId: null,
           cycleStatementDate: null,
           counterparty: input.counterparty ?? '',
+          adjustmentKind: null,
+          adjustmentDeltaCents: null,
+          balanceBeforeCents: null,
+          balanceAfterCents: null,
           occurredOn: input.occurredOn,
           note: input.note ?? '',
           createdAt: now,
@@ -376,6 +395,9 @@ export async function updateTransaction(
         }
         if (existing.type === 'repayment') {
           throw new Error('还款记录请使用还款编辑入口修改');
+        }
+        if (existing.type === 'adjustment') {
+          throw new Error('调账记录不支持直接编辑，如需修正请删除后重新平账');
         }
 
         if (existing.feeOfId && input.type !== 'expense') {
@@ -507,6 +529,10 @@ export async function createRefundTransaction(
           feeOfId: null,
           cycleStatementDate: null,
           counterparty: '',
+          adjustmentKind: null,
+          adjustmentDeltaCents: null,
+          balanceBeforeCents: null,
+          balanceAfterCents: null,
           occurredOn: normalized.occurredOn,
           note: normalized.note ?? '',
           createdAt: now,
@@ -716,6 +742,10 @@ export async function createRepaymentTransaction(
           feeOfId: null,
           cycleStatementDate: input.cycleStatementDate ?? null,
           counterparty: '',
+          adjustmentKind: null,
+          adjustmentDeltaCents: null,
+          balanceBeforeCents: null,
+          balanceAfterCents: null,
           occurredOn: input.occurredOn,
           note: input.note ?? '',
           createdAt: now,
@@ -958,17 +988,18 @@ export async function deleteTransaction(db: SqlExecutor, id: string): Promise<vo
 }
 
 export interface SettleAccountBalanceOptions {
-  /** 是否生成一笔平账收支记录（默认不生成，仅修改余额） */
+  /** 是否同步生成一条平账收支记录（默认 false，仅调整账户余额不生成明细） */
   generateRecord?: boolean;
-  /** 生成记录时的归属分类；缺省自动落到「其他收入 / 其他支出」 */
+  /** 生成平账记录时的归属分类；缺省自动落到「其他收入 / 其他支出」 */
   categoryId?: string;
-  /** 本次平账为利息入账：同事务顺延计息起点，避免同一段利息重复入账 */
+  /** 本次平账为利息入账：同事务顺延计息起点 */
   interestPosting?: boolean;
 }
 
 /**
- * 平账：将账户净余额直接修改为目标值并返回差额；
- * 可选在同一事务内生成一笔收入 / 支出平账记录（备注「平账(旧 ~ 新)」），保证余额与流水自洽。
+ * 平账与利息入账统一编排：将账户净余额修改为目标值并返回差额。
+ * 默认仅更新账户余额（不写入任何流水记录）；勾选「生成平账记录」且差额非零时，
+ * 在同一 SQLite 事务内追加一条带分类的 income / expense 流水并遵循模板交易限制。
  */
 export async function settleAccountBalance(
   db: SqlExecutor,
@@ -985,16 +1016,14 @@ export async function settleAccountBalance(
   return traceWriteOperation({
     module: 'accounts',
     event: 'balance_settled',
-    message: '平账账户余额',
+    message: options?.interestPosting ? '利息入账更新余额' : '平账账户余额',
     context: () => ({
       input: { accountId: id, targetBalanceCents, ...options },
       before: { accountId: id, balanceCents: beforeBalanceCents },
       after: { accountId: id, balanceCents: afterBalanceCents },
       deltaCents,
       interestStart,
-      generatedRecord: generatedRecord
-        ? { id: generatedRecord.id, type: generatedRecord.type, amountCents: generatedRecord.amountCents }
-        : null,
+      generatedRecord: generatedRecord ? transactionLogSnapshot(generatedRecord) : null,
     }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
@@ -1052,6 +1081,10 @@ export async function settleAccountBalance(
             feeOfId: null,
             cycleStatementDate: null,
             counterparty: '',
+            adjustmentKind: null,
+            adjustmentDeltaCents: null,
+            balanceBeforeCents: null,
+            balanceAfterCents: null,
             occurredOn: getTodayIsoDate(),
             note: `平账(${formatCentsPlain(existing.balanceCents)} ~ ${formatCentsPlain(validated)})`,
             createdAt: now,
@@ -1219,10 +1252,12 @@ export async function getYearlyLedger(db: SqlExecutor, year: number): Promise<Pe
 }
 
 /**
- * 获取全部历史时间的账单汇总与按日分组流水。
+ * 获取全部历史时间的账单汇总与按日分组流水（隐藏历史遗留的期初余额调账项）。
  */
 export async function getAllLedger(db: SqlExecutor): Promise<PeriodLedger> {
-  const items = await findAllTransactions(db);
+  const items = (await findAllTransactions(db)).filter(
+    (item) => !(item.type === 'adjustment' && item.adjustmentKind === 'opening')
+  );
   return {
     mode: 'all',
     periodKey: 'all',
@@ -1242,16 +1277,32 @@ export async function listAccountTransactions(
   return findTransactionsByAccountId(db, accountId, limit);
 }
 
-/** 信用账户单个账期的消费净额与剩余待还 */
+/** 信用账户单个账期的消费统计与剩余待还 */
 export interface CreditCycle extends BillingCycle {
+  /** 期内原始支出总额（分，>= 0） */
+  expenseCents: number;
+  /** 期内关联退款总额（分，>= 0） */
+  refundCents: number;
   /** 期内消费净额（分，支出 − 退款，可为负） */
   netCents: number;
+  /** 本期已抵扣还款总额（含指定该期还款 + 顺抵总额，分，>= 0） */
+  repaidCents: number;
   /** 抵扣还款后剩余待还（分，>= 0） */
   remainingCents: number;
+  /** 该期对应的还款日（未设每月还款日为 null） */
+  dueDate: string | null;
+}
+
+/** 信用账期详情二级页完整数据 */
+export interface CreditCycleDetail {
+  cycles: CreditCycle[];
+  cycle: CreditCycle;
+  spendingItems: TransactionListItem[];
+  repaymentItems: TransactionListItem[];
 }
 
 /**
- * 信用账户全部账期（最早消费期 → 当前未出账期）及剩余待还，详情页与还款页共用同一口径。
+ * 信用账户全部账期（最早消费期 → 当前未出账期）及剩余待还，详情页、账期详情页与还款页共用同一口径。
  * 未设出账日返回空数组。
  */
 export async function getCreditCycles(
@@ -1266,7 +1317,12 @@ export async function getCreditCycles(
     findEarliestExpenseDate(db, account.id),
     sumRepaymentsByCycle(db, account.id),
   ]);
-  const cycles = enumerateBillingCycles(account.statementDay, todayIso, earliest);
+  const cycles = enumerateBillingCycles(
+    account.statementDay,
+    todayIso,
+    earliest,
+    account.statementDayRule
+  );
   const nets = await Promise.all(
     cycles.map((cycle) =>
       summarizeAccountTransactionsByDateRange(db, account.id, cycle.startDate, cycle.endDate)
@@ -1280,24 +1336,69 @@ export async function getCreditCycles(
     Math.max(0, -account.balanceCents),
     repaidByCycle
   );
-  return cycles.map((cycle, i) => ({
-    ...cycle,
-    netCents: allocated[i]!.netCents,
-    remainingCents: allocated[i]!.remainingCents,
-  }));
+  return cycles.map((cycle, i) => {
+    const netSummary = nets[i]!;
+    const alloc = allocated[i]!;
+    const owed = Math.max(0, alloc.netCents);
+    return {
+      ...cycle,
+      expenseCents: netSummary.expenseCents,
+      refundCents: netSummary.refundCents,
+      netCents: alloc.netCents,
+      repaidCents: Math.max(0, owed - alloc.remainingCents),
+      remainingCents: alloc.remainingCents,
+      dueDate: dueDateForBillingCycle(cycle.statementDate, account.repaymentDay),
+    };
+  });
 }
 
-/** 读取账户余额变动流（计息分段用） */
+/**
+ * 读取指定信用账期的详情（汇总 + 期内消费/退款明细 + 指定归属该期的还款明细）。
+ * 若 statementDate 未命中（例如切换出账日归属规则导致锚点变化），自动落到最接近或最新账期。
+ */
+export async function getCreditCycleDetail(
+  db: SqlExecutor,
+  account: Account,
+  statementDate: string | null | undefined,
+  todayIso: string = getTodayIsoDate()
+): Promise<CreditCycleDetail | null> {
+  const cycles = await getCreditCycles(db, account, todayIso);
+  if (cycles.length === 0) {
+    return null;
+  }
+  const matched = statementDate
+    ? cycles.find((c) => c.statementDate === statementDate)
+    : undefined;
+  const cycle = matched ?? cycles[cycles.length - 1]!;
+  const [spendingItems, repaymentItems] = await Promise.all([
+    findAccountCycleSpendingItems(db, account.id, cycle.startDate, cycle.endDate),
+    findAccountCycleRepayments(db, account.id, cycle.statementDate),
+  ]);
+  return {
+    cycles,
+    cycle,
+    spendingItems,
+    repaymentItems,
+  };
+}
+
+/**
+ * 读取账户余额变动流（按日计息分段用）。
+ * 跳过 adjustmentKind='opening' 期初调账：当用户补建旧欠款/借出并倒签早于建户日的起息日时，
+ * 期初余额代表起息时已存在的初始本金，若按今日逆推会误将历史区间本金抹零。
+ */
 export async function getAccountBalanceFlows(
   db: SqlExecutor,
   accountId: string
 ): Promise<{ occurredOn: string; deltaCents: number }[]> {
   const rows = await findRawTransactionsByAccountId(db, accountId);
-  return rows.flatMap((row) =>
-    computeBalanceDeltas(row)
-      .filter((delta) => delta.accountId === accountId)
-      .map((delta) => ({ occurredOn: row.occurredOn, deltaCents: delta.deltaCents }))
-  );
+  return rows
+    .filter((row) => !(row.type === 'adjustment' && row.adjustmentKind === 'opening'))
+    .flatMap((row) =>
+      computeBalanceDeltas(row)
+        .filter((delta) => delta.accountId === accountId)
+        .map((delta) => ({ occurredOn: row.occurredOn, deltaCents: delta.deltaCents }))
+    );
 }
 
 /**
@@ -1436,6 +1537,10 @@ export async function createTransactionsBatch(
             feeOfId: null,
             cycleStatementDate: null,
             counterparty: input.counterparty ?? '',
+            adjustmentKind: null,
+            adjustmentDeltaCents: null,
+            balanceBeforeCents: null,
+            balanceAfterCents: null,
             occurredOn: input.occurredOn,
             note: input.note ?? '',
             createdAt: now,

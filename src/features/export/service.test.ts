@@ -12,7 +12,9 @@ import { createCategory, listCategories } from '../categories/service';
 import { createQuickTemplate, listAllQuickTemplates } from '../quick-record/service';
 import {
   getAppSetting,
+  getSettleCategoryMemory,
   getThemePreferenceSetting,
+  saveSettleCategoryMemory,
   setThemePreferenceSetting,
 } from '../settings/repository';
 import { createRefundTransaction, createTransaction, getAllLedger } from '../transactions/service';
@@ -213,5 +215,119 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
     ]);
     expect(getDiagnosticEntries().filter((e) => e.event === 'app_setting_written')).toHaveLength(0);
     __resetDiagnosticsForTests();
+  });
+
+  it('v8 全量备份往返保留历史 adjustment 调账流水与外键完整，且总明细隐藏期初项', async () => {
+    const { findAllTransactions, insertTransactionRow } = await import(
+      '../transactions/repository'
+    );
+    const card = await createAccount(db, {
+      name: '建行卡',
+      templateType: 'funds',
+      category: 'bank',
+      initialBalanceCents: 35_000,
+      icon: 'card-outline',
+      color: '#0284C7',
+    });
+    const now = new Date().toISOString();
+    await insertTransactionRow(db, {
+      id: 'tx_export_opening',
+      type: 'adjustment',
+      amountCents: 30_000,
+      categoryId: null,
+      accountId: card.id,
+      toAccountId: null,
+      refundOfId: null,
+      feeOfId: null,
+      cycleStatementDate: null,
+      counterparty: '',
+      adjustmentKind: 'opening',
+      adjustmentDeltaCents: 30_000,
+      balanceBeforeCents: 0,
+      balanceAfterCents: 30_000,
+      occurredOn: '2026-11-01',
+      note: '',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await insertTransactionRow(db, {
+      id: 'tx_export_settle',
+      type: 'adjustment',
+      amountCents: 5_000,
+      categoryId: null,
+      accountId: card.id,
+      toAccountId: null,
+      refundOfId: null,
+      feeOfId: null,
+      cycleStatementDate: null,
+      counterparty: '',
+      adjustmentKind: 'settle',
+      adjustmentDeltaCents: 5_000,
+      balanceBeforeCents: 30_000,
+      balanceAfterCents: 35_000,
+      occurredOn: '2026-11-02',
+      note: '',
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const artifact = await generateLedgerExport(db);
+    await resetDatabase(db);
+    const validated = parseAndValidateFullBackup(artifact.content);
+    await importFullLedgerBackup(db, validated.payload);
+
+    // 底层导出表完整往返保留两条 adjustment 记录
+    const rawAdj = (await findAllTransactions(db)).filter((i) => i.type === 'adjustment');
+    expect(rawAdj).toHaveLength(2);
+    expect(rawAdj.map((i) => i.adjustmentKind).sort()).toEqual(['opening', 'settle']);
+
+    // 明细页展示自动隐藏历史 opening 期初项，仅展示 settle 且不计消费收支
+    const ledger = await getAllLedger(db);
+    const visibleAdj = ledger.sections
+      .flatMap((s) => s.items)
+      .filter((i) => i.type === 'adjustment');
+    expect(visibleAdj).toHaveLength(1);
+    expect(visibleAdj[0]?.adjustmentKind).toBe('settle');
+    expect(ledger.summary.incomeCents).toBe(0);
+    expect(ledger.summary.expenseCents).toBe(0);
+    expect((await getAccountById(db, card.id))?.balanceCents).toBe(35_000);
+    const fkIssues = await db.getAll('PRAGMA foreign_key_check;');
+    expect(fkIssues).toHaveLength(0);
+  });
+
+  it('v8 全量备份往返保留信用账户出账日归属规则 statementDayRule 与平账分类记忆，且清空重置清除记忆', async () => {
+    const credit = await createAccount(db, {
+      name: '招行信用卡',
+      templateType: 'credit',
+      category: 'credit',
+      initialBalanceCents: 0,
+      statementDay: 20,
+      statementDayRule: 'current',
+      repaymentDay: 10,
+      icon: 'card-outline',
+      color: '#D97706',
+    });
+    await saveSettleCategoryMemory(db, {
+      incomeCategoryId: 'cat_inc_other',
+      expenseCategoryId: 'cat_exp_other',
+    });
+
+    const artifact = await generateLedgerExport(db);
+    await resetDatabase(db);
+    expect(await getSettleCategoryMemory(db)).toEqual({
+      incomeCategoryId: null,
+      expenseCategoryId: null,
+    });
+
+    const validated = parseAndValidateFullBackup(artifact.content);
+    expect(validated.checksumMatched).toBe(true);
+    await importFullLedgerBackup(db, validated.payload);
+
+    const restoredCredit = await getAccountById(db, credit.id);
+    expect(restoredCredit?.statementDayRule).toBe('current');
+    expect(await getSettleCategoryMemory(db)).toEqual({
+      incomeCategoryId: 'cat_inc_other',
+      expenseCategoryId: 'cat_exp_other',
+    });
   });
 });

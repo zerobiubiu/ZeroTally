@@ -47,9 +47,9 @@ export function QuickScrubOverlay({
   }
 
   const isDark = theme.mode === 'dark';
-  const glassBg = isDark ? 'rgba(20, 32, 29, 0.86)' : 'rgba(255, 255, 255, 0.86)';
-  const glassBorder = isDark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(255, 255, 255, 0.72)';
-  const chipBg = isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(15, 23, 42, 0.06)';
+  const glassBg = isDark ? 'rgba(24, 28, 35, 0.92)' : 'rgba(255, 255, 255, 0.88)';
+  const glassBorder = isDark ? 'rgba(237, 242, 247, 0.14)' : 'rgba(255, 255, 255, 0.72)';
+  const chipBg = isDark ? 'rgba(237, 242, 247, 0.09)' : 'rgba(15, 23, 42, 0.06)';
 
   const sign = scrub.item.type === 'expense' ? '-' : '+';
   const amountColor = scrub.item.type === 'expense' ? theme.colors.expense : theme.colors.income;

@@ -471,6 +471,379 @@ function createCustomDualVector(colorPlateBg, colorElements, outlineElements, op
 // 全量精选品牌 / 银行 / 国际卡 / 消费 App / 专户矢量映射表
 // ============================================================================
 const ASSETS = {
+  // -------------------- 通用账户（28 项 24x24 原生双模式矢量，全彩与线框一一对应） --------------------
+  'general-wallet': createCustomDualVector(
+    '#0D9488',
+    [
+      { tag: 'rect', x: 3.5, y: 6.2, width: 17, height: 12.6, rx: 2.8, fill: '#FFFFFF' },
+      { tag: 'path', d: 'M5.5 6.2V5C5.5 4.2 6.2 3.6 7 3.7L17.4 5C18.1 5.1 18.6 5.6 18.6 6.2H5.5Z', fill: '#99F6E4' },
+      { tag: 'rect', x: 14.2, y: 10.6, width: 6.3, height: 4, rx: 1.4, fill: '#0D9488' },
+      { tag: 'circle', cx: 16.4, cy: 12.6, r: 1, fill: '#FFFFFF' },
+    ],
+    [
+      { tag: 'rect', x: 3.5, y: 6.5, width: 17, height: 12.2, rx: 2.5 },
+      { tag: 'path', d: 'M6 6.5V5.2C6 4.4 6.6 3.9 7.4 4L17 5.2C17.6 5.3 18 5.8 18 6.5' },
+      { tag: 'path', d: 'M20.5 10.6H15.8C14.8 10.6 14 11.4 14 12.4V12.8C14 13.8 14.8 14.6 15.8 14.6H20.5' },
+      { tag: 'circle', cx: 16.5, cy: 12.6, r: 0.7, fill: 'currentColor', stroke: 'none' },
+    ]
+  ),
+  'general-cash': createCustomDualVector(
+    '#059669',
+    [
+      { tag: 'rect', x: 3, y: 6.2, width: 18, height: 11.6, rx: 2.4, fill: '#FFFFFF' },
+      { tag: 'circle', cx: 12, cy: 12, r: 3.1, fill: '#059669' },
+      { tag: 'circle', cx: 6.2, cy: 9.2, r: 1, fill: '#A7F3D0' },
+      { tag: 'circle', cx: 17.8, cy: 14.8, r: 1, fill: '#A7F3D0' },
+    ],
+    [
+      { tag: 'rect', x: 3.2, y: 6.4, width: 17.6, height: 11.2, rx: 2.2 },
+      { tag: 'circle', cx: 12, cy: 12, r: 2.8 },
+      { tag: 'path', d: 'M6.4 9.2H6.5M17.5 14.8H17.6' },
+    ]
+  ),
+  'general-card': createCustomDualVector(
+    '#0284C7',
+    [
+      { tag: 'rect', x: 3, y: 5.8, width: 18, height: 12.4, rx: 2.6, fill: '#FFFFFF' },
+      { tag: 'rect', x: 3, y: 9, width: 18, height: 2.8, fill: '#7DD3FC' },
+      { tag: 'rect', x: 5.5, y: 13.8, width: 4.5, height: 2, rx: 0.9, fill: '#0284C7' },
+      { tag: 'rect', x: 14.5, y: 13.8, width: 3.8, height: 2, rx: 0.9, fill: '#BAE6FD' },
+    ],
+    [
+      { tag: 'rect', x: 3.2, y: 6, width: 17.6, height: 12, rx: 2.4 },
+      { tag: 'path', d: 'M3.2 10H20.8' },
+      { tag: 'path', d: 'M6.2 14.5H10.4M15.2 14.5H17.8' },
+    ]
+  ),
+  'general-mobile-pay': createCustomDualVector(
+    '#2563EB',
+    [
+      { tag: 'rect', x: 6.2, y: 3.2, width: 11.6, height: 17.6, rx: 2.4, fill: '#FFFFFF' },
+      { tag: 'rect', x: 8, y: 5.6, width: 8, height: 11.2, rx: 1, fill: '#DBEAFE' },
+      { tag: 'path', d: 'M10 11.2L11.4 12.6L14.2 9.6', fill: 'none', stroke: '#2563EB', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' },
+      { tag: 'circle', cx: 12, cy: 18.6, r: 0.9, fill: '#2563EB' },
+    ],
+    [
+      { tag: 'rect', x: 6.4, y: 3.4, width: 11.2, height: 17.2, rx: 2.2 },
+      { tag: 'path', d: 'M10.2 11.2L11.5 12.5L14 9.8' },
+      { tag: 'path', d: 'M10.5 17.8H13.5' },
+    ]
+  ),
+  'general-invest': createCustomDualVector(
+    '#D97706',
+    [
+      { tag: 'path', d: 'M4.5 17.8H19.5', fill: 'none', stroke: '#FDE68A', strokeWidth: 1.8, strokeLinecap: 'round' },
+      { tag: 'path', d: 'M4.8 14.8L9.2 10.4L12.6 13.4L18.8 6.8', fill: 'none', stroke: '#FFFFFF', strokeWidth: 2.3, strokeLinecap: 'round', strokeLinejoin: 'round' },
+      { tag: 'path', d: 'M14.6 6.8H18.8V11', fill: 'none', stroke: '#FFFFFF', strokeWidth: 2.3, strokeLinecap: 'round', strokeLinejoin: 'round' },
+    ],
+    [
+      { tag: 'path', d: 'M4.5 18H19.5' },
+      { tag: 'path', d: 'M4.8 14.8L9.2 10.4L12.6 13.4L18.6 7' },
+      { tag: 'path', d: 'M14.8 7H18.6V10.8' },
+    ]
+  ),
+  'general-institution': createCustomDualVector(
+    '#475569',
+    [
+      { tag: 'rect', x: 4.5, y: 4.2, width: 10.2, height: 15.8, rx: 1.6, fill: '#FFFFFF' },
+      { tag: 'path', d: 'M14.7 9.5H18.5C19.1 9.5 19.6 10 19.6 10.6V20H14.7V9.5Z', fill: '#CBD5E1' },
+      { tag: 'rect', x: 6.7, y: 6.8, width: 2, height: 2, rx: 0.4, fill: '#475569' },
+      { tag: 'rect', x: 10.5, y: 6.8, width: 2, height: 2, rx: 0.4, fill: '#475569' },
+      { tag: 'rect', x: 6.7, y: 10.8, width: 2, height: 2, rx: 0.4, fill: '#475569' },
+      { tag: 'rect', x: 10.5, y: 10.8, width: 2, height: 2, rx: 0.4, fill: '#475569' },
+      { tag: 'rect', x: 8.4, y: 15.2, width: 2.6, height: 4.8, rx: 0.5, fill: '#475569' },
+    ],
+    [
+      { tag: 'path', d: 'M4.8 19.8V5.2C4.8 4.6 5.3 4.2 5.9 4.2H13.5C14.1 4.2 14.6 4.6 14.6 5.2V19.8' },
+      { tag: 'path', d: 'M14.6 9.6H18.4C19 9.6 19.4 10 19.4 10.6V19.8' },
+      { tag: 'path', d: 'M3.5 19.8H20.5' },
+      { tag: 'path', d: 'M7.8 7.8H8M11.4 7.8H11.6M7.8 11.4H8M11.4 11.4H11.6M9.6 19.8V16' },
+    ]
+  ),
+  'general-bill': createCustomDualVector(
+    '#EA580C',
+    [
+      { tag: 'path', d: 'M5.5 4.2C5.5 3.6 6 3.2 6.6 3.2H17.4C18 3.2 18.5 3.6 18.5 4.2V20.2L16.2 18.6L14.1 20.2L12 18.6L9.9 20.2L7.8 18.6L5.5 20.2V4.2Z', fill: '#FFFFFF' },
+      { tag: 'path', d: 'M8.2 8H15.8M8.2 11.4H15.8M8.2 14.8H12.8', fill: 'none', stroke: '#EA580C', strokeWidth: 1.7, strokeLinecap: 'round' },
+    ],
+    [
+      { tag: 'path', d: 'M5.8 4.2C5.8 3.7 6.2 3.4 6.8 3.4H17.2C17.8 3.4 18.2 3.7 18.2 4.2V20L16.1 18.6L14 20L12 18.6L10 20L7.9 18.6L5.8 20V4.2Z' },
+      { tag: 'path', d: 'M8.5 8.2H15.5M8.5 11.6H15.5M8.5 15H12.5' },
+    ]
+  ),
+  'general-multi': createCustomDualVector(
+    '#6366F1',
+    [
+      { tag: 'polygon', points: '12,4.2 20,8.4 12,12.6 4,8.4', fill: '#FFFFFF' },
+      { tag: 'path', d: 'M4.5 12.2L12 16.1L19.5 12.2', fill: 'none', stroke: '#C7D2FE', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+      { tag: 'path', d: 'M4.5 15.8L12 19.7L19.5 15.8', fill: 'none', stroke: '#E0E7FF', strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+    ],
+    [
+      { tag: 'polygon', points: '12,4.4 19.6,8.4 12,12.4 4.4,8.4' },
+      { tag: 'path', d: 'M4.4 12.2L12 16.2L19.6 12.2' },
+      { tag: 'path', d: 'M4.4 15.8L12 19.8L19.6 15.8' },
+    ]
+  ),
+  'general-piggy': createCustomDualVector(
+    '#EC4899',
+    [
+      { tag: 'ellipse', cx: 11.6, cy: 13, rx: 6.6, ry: 5.1, fill: '#FFFFFF' },
+      { tag: 'rect', x: 16.8, y: 11.2, width: 3.4, height: 3.4, rx: 1.2, fill: '#FBCFE8' },
+      { tag: 'path', d: 'M8.2 8.2L7 5.6L10.4 7.4Z', fill: '#FFFFFF' },
+      { tag: 'path', d: 'M8.2 17.5V19.6M14.8 17.5V19.6', fill: 'none', stroke: '#FFFFFF', strokeWidth: 2.1, strokeLinecap: 'round' },
+      { tag: 'path', d: 'M10.2 10.6H13.4', fill: 'none', stroke: '#EC4899', strokeWidth: 1.6, strokeLinecap: 'round' },
+      { tag: 'circle', cx: 15, cy: 11.6, r: 0.9, fill: '#EC4899' },
+      { tag: 'circle', cx: 11.8, cy: 5.5, r: 1.7, fill: '#FDE047' },
+    ],
+    [
+      { tag: 'path', d: 'M17.5 11.4H19.4C19.8 11.4 20.2 11.8 20.2 12.2V13.8C20.2 14.2 19.8 14.6 19.4 14.6H17.6C17.1 16.4 15.8 17.4 14.6 17.8V19.6H12.8V18.1H9.8V19.6H8V17.6C6.1 16.8 4.8 15 4.8 12.9C4.8 10.2 7.1 8 10.4 7.8L8 5.6L11.4 7.8C14.8 7.8 16.9 9.4 17.5 11.4Z' },
+      { tag: 'path', d: 'M10.4 10.6H13.2' },
+      { tag: 'circle', cx: 15, cy: 11.8, r: 0.7, fill: 'currentColor', stroke: 'none' },
+    ]
+  ),
+  'general-bank': createCustomDualVector(
+    '#1D4ED8',
+    [
+      { tag: 'polygon', points: '12,4 20.2,8.8 3.8,8.8', fill: '#FFFFFF' },
+      { tag: 'rect', x: 5.4, y: 10.4, width: 2.3, height: 6.4, rx: 0.6, fill: '#DBEAFE' },
+      { tag: 'rect', x: 10.85, y: 10.4, width: 2.3, height: 6.4, rx: 0.6, fill: '#DBEAFE' },
+      { tag: 'rect', x: 16.3, y: 10.4, width: 2.3, height: 6.4, rx: 0.6, fill: '#DBEAFE' },
+      { tag: 'rect', x: 3.6, y: 17.8, width: 16.8, height: 2.4, rx: 0.9, fill: '#FFFFFF' },
+    ],
+    [
+      { tag: 'polygon', points: '12,4.2 19.8,8.8 4.2,8.8' },
+      { tag: 'path', d: 'M6.5 9V17.6M12 9V17.6M17.5 9V17.6' },
+      { tag: 'path', d: 'M3.8 17.8H20.2M3.2 20H20.8' },
+    ]
+  ),
+  'general-safe': createCustomDualVector(
+    '#334155',
+    [
+      { tag: 'rect', x: 4, y: 4.4, width: 16, height: 15.2, rx: 2.6, fill: '#FFFFFF' },
+      { tag: 'circle', cx: 12.6, cy: 12, r: 4.1, fill: '#CBD5E1' },
+      { tag: 'circle', cx: 12.6, cy: 12, r: 1.9, fill: '#334155' },
+      { tag: 'path', d: 'M12.6 8.3V9.8M12.6 14.2V15.7M8.9 12H10.4M14.8 12H16.3', fill: 'none', stroke: '#334155', strokeWidth: 1.5, strokeLinecap: 'round' },
+      { tag: 'rect', x: 3.2, y: 7.4, width: 2, height: 2.6, rx: 0.7, fill: '#94A3B8' },
+      { tag: 'rect', x: 3.2, y: 14, width: 2, height: 2.6, rx: 0.7, fill: '#94A3B8' },
+    ],
+    [
+      { tag: 'rect', x: 4.2, y: 4.6, width: 15.6, height: 14.8, rx: 2.4 },
+      { tag: 'circle', cx: 12.4, cy: 12, r: 3.6 },
+      { tag: 'circle', cx: 12.4, cy: 12, r: 1.2 },
+      { tag: 'path', d: 'M3.2 8.2H4.2M3.2 15.8H4.2' },
+    ]
+  ),
+  'general-banknotes': createCustomDualVector(
+    '#10B981',
+    [
+      { tag: 'rect', x: 5, y: 4.8, width: 16, height: 10, rx: 2, fill: '#A7F3D0' },
+      { tag: 'rect', x: 3, y: 8.6, width: 16, height: 10.6, rx: 2.2, fill: '#FFFFFF' },
+      { tag: 'circle', cx: 11, cy: 13.9, r: 2.7, fill: '#10B981' },
+    ],
+    [
+      { tag: 'path', d: 'M5.6 8.8V6.6C5.6 5.6 6.4 4.8 7.4 4.8H19C20 4.8 20.8 5.6 20.8 6.6V13.4C20.8 14.4 20 15.2 19 15.2H18.2' },
+      { tag: 'rect', x: 3.2, y: 8.8, width: 15, height: 10.2, rx: 2 },
+      { tag: 'circle', cx: 10.7, cy: 13.9, r: 2.4 },
+    ]
+  ),
+  'general-chip-card': createCustomDualVector(
+    '#0369A1',
+    [
+      { tag: 'rect', x: 3, y: 5.8, width: 18, height: 12.4, rx: 2.6, fill: '#FFFFFF' },
+      { tag: 'rect', x: 5.4, y: 9.4, width: 5.4, height: 4.4, rx: 1, fill: '#F59E0B' },
+      { tag: 'path', d: 'M8.1 9.4V13.8M5.4 11.6H10.8', fill: 'none', stroke: '#FEF3C7', strokeWidth: 1 },
+      { tag: 'path', d: 'M14.2 10.2C15.2 11 15.2 12.8 14.2 13.6M16.5 9C18.1 10.4 18.1 13.4 16.5 14.8', fill: 'none', stroke: '#0369A1', strokeWidth: 1.6, strokeLinecap: 'round' },
+    ],
+    [
+      { tag: 'rect', x: 3.2, y: 6, width: 17.6, height: 12, rx: 2.4 },
+      { tag: 'rect', x: 5.6, y: 9.6, width: 4.8, height: 4, rx: 0.8 },
+      { tag: 'path', d: 'M14 10.3C15 11.1 15 12.7 14 13.5M16.4 9.1C18 10.5 18 13.3 16.4 14.7' },
+    ]
+  ),
+  'general-member-card': createCustomDualVector(
+    '#7C3AED',
+    [
+      { tag: 'rect', x: 3, y: 5.6, width: 18, height: 12.8, rx: 2.6, fill: '#FFFFFF' },
+      { tag: 'polygon', points: '7.5,14 6.5,9.6 9.3,11.4 12,8.5 14.7,11.4 17.5,9.6 16.5,14', fill: '#F59E0B' },
+      { tag: 'rect', x: 7.4, y: 15, width: 9.2, height: 1.5, rx: 0.75, fill: '#7C3AED' },
+    ],
+    [
+      { tag: 'rect', x: 3.2, y: 5.8, width: 17.6, height: 12.4, rx: 2.4 },
+      { tag: 'path', d: 'M7.5 14.4L6.6 9.8L9.4 11.6L12 8.8L14.6 11.6L17.4 9.8L16.5 14.4H7.5Z' },
+    ]
+  ),
+  'general-gift-card': createCustomDualVector(
+    '#E11D48',
+    [
+      { tag: 'rect', x: 3.4, y: 7.4, width: 17.2, height: 11.4, rx: 2.4, fill: '#FFFFFF' },
+      { tag: 'rect', x: 10.8, y: 7.4, width: 2.4, height: 11.4, fill: '#FDA4AF' },
+      { tag: 'rect', x: 3.4, y: 11.8, width: 17.2, height: 2.4, fill: '#FDA4AF' },
+      { tag: 'path', d: 'M12 7.4C10.2 5 7.4 5 7.8 7.2C8 8 10.1 7.6 12 7.4ZM12 7.4C13.8 5 16.6 5 16.2 7.2C16 8 13.9 7.6 12 7.4Z', fill: '#FEF08A' },
+    ],
+    [
+      { tag: 'rect', x: 3.5, y: 7.6, width: 17, height: 11, rx: 2.2 },
+      { tag: 'path', d: 'M12 7.6V18.6M3.5 12.4H20.5' },
+      { tag: 'path', d: 'M12 7.6C10.8 5.2 8.2 5 8.2 6.8C8.2 7.5 9.8 7.6 12 7.6C14.2 7.6 15.8 7.5 15.8 6.8C15.8 5 13.2 5.2 12 7.6Z' },
+    ]
+  ),
+  'general-loan': createCustomDualVector(
+    '#B45309',
+    [
+      { tag: 'circle', cx: 14.2, cy: 7.4, r: 3.4, fill: '#FDE047' },
+      { tag: 'path', d: 'M13.2 6.4L14.2 7.5L15.2 6.4M14.2 7.5V9M13.2 8.1H15.2', fill: 'none', stroke: '#B45309', strokeWidth: 1.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+      { tag: 'path', d: 'M3.5 14.2H8.4L11.2 12.8H16.2C17.1 12.8 17.8 13.5 17.8 14.3C17.8 15.1 17.2 15.7 16.4 15.8L19.4 14.8C20.2 14.5 21 15.1 20.9 16C20.8 16.6 20.4 17 19.8 17.3L13.4 19.4C12.2 19.8 10.9 19.8 9.7 19.4L6.8 18.4H3.5V14.2Z', fill: '#FFFFFF' },
+    ],
+    [
+      { tag: 'circle', cx: 14.2, cy: 7.4, r: 3.1 },
+      { tag: 'path', d: 'M3.5 14.4H8.4L11.2 13H15.8C16.7 13 17.4 13.7 17.4 14.5C17.4 15.3 16.7 16 15.8 16H12' },
+      { tag: 'path', d: 'M16.2 15.8L19.2 14.9C20 14.6 20.7 15.2 20.5 16C20.4 16.5 20 16.9 19.5 17.1L13.2 19.2C12 19.6 10.8 19.6 9.6 19.2L6.6 18.2H3.5' },
+      { tag: 'path', d: 'M3.5 14.4V18.2' },
+    ]
+  ),
+  'general-cny': createCustomDualVector(
+    '#DC2626',
+    [
+      { tag: 'path', d: 'M7.2 5.2L12 11.4L16.8 5.2M12 11.4V19M7.2 12.4H16.8M7.2 15.8H16.8', fill: 'none', stroke: '#FFFFFF', strokeWidth: 2.3, strokeLinecap: 'round', strokeLinejoin: 'round' },
+    ],
+    [
+      { tag: 'path', d: 'M7.2 5.2L12 11.4L16.8 5.2M12 11.4V19M7.2 12.4H16.8M7.2 15.8H16.8' },
+    ]
+  ),
+  'general-usd': createCustomDualVector(
+    '#16A34A',
+    [
+      { tag: 'path', d: 'M12 4.2V19.8', fill: 'none', stroke: '#BBF7D0', strokeWidth: 2, strokeLinecap: 'round' },
+      { tag: 'path', d: 'M15.8 8.2C15.5 6.6 13.9 5.8 12 5.8C9.8 5.8 8.2 7 8.2 8.7C8.2 10.6 9.9 11.3 12.1 11.8C14.5 12.4 16 13.2 16 15.2C16 17.1 14.3 18.3 11.9 18.3C9.8 18.3 8.2 17.3 7.8 15.7', fill: 'none', stroke: '#FFFFFF', strokeWidth: 2.3, strokeLinecap: 'round' },
+    ],
+    [
+      { tag: 'path', d: 'M12 4.2V19.8' },
+      { tag: 'path', d: 'M15.8 8.2C15.5 6.6 13.9 5.8 12 5.8C9.8 5.8 8.2 7 8.2 8.7C8.2 10.6 9.9 11.3 12.1 11.8C14.5 12.4 16 13.2 16 15.2C16 17.1 14.3 18.3 11.9 18.3C9.8 18.3 8.2 17.3 7.8 15.7' },
+    ]
+  ),
+  'general-eur': createCustomDualVector(
+    '#2563EB',
+    [
+      { tag: 'path', d: 'M17.2 7.2C16 5.9 14.4 5.2 12.5 5.2C8.9 5.2 6.5 8.1 6.5 12C6.5 15.9 8.9 18.8 12.5 18.8C14.4 18.8 16 18.1 17.2 16.8', fill: 'none', stroke: '#FFFFFF', strokeWidth: 2.3, strokeLinecap: 'round' },
+      { tag: 'path', d: 'M5.2 10.3H14.2M5.2 13.7H13.4', fill: 'none', stroke: '#BAE6FD', strokeWidth: 2.1, strokeLinecap: 'round' },
+    ],
+    [
+      { tag: 'path', d: 'M17.2 7.2C16 5.9 14.4 5.2 12.5 5.2C8.9 5.2 6.5 8.1 6.5 12C6.5 15.9 8.9 18.8 12.5 18.8C14.4 18.8 16 18.1 17.2 16.8' },
+      { tag: 'path', d: 'M5.2 10.3H14.2M5.2 13.7H13.4' },
+    ]
+  ),
+  'general-jpy': createCustomDualVector(
+    '#EA580C',
+    [
+      { tag: 'circle', cx: 12, cy: 12, r: 8.6, fill: '#FFFFFF' },
+      { tag: 'path', d: 'M8.6 7.4L12 11.8L15.4 7.4M12 11.8V17M8.8 12.6H15.2M8.8 15H15.2', fill: 'none', stroke: '#EA580C', strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round' },
+    ],
+    [
+      { tag: 'circle', cx: 12, cy: 12, r: 8.4 },
+      { tag: 'path', d: 'M8.8 7.8L12 11.8L15.2 7.8M12 11.8V16.8M9 12.6H15M9 14.9H15' },
+    ]
+  ),
+  'general-gbp': createCustomDualVector(
+    '#7C3AED',
+    [
+      { tag: 'path', d: 'M16.2 7.8C15.7 6.1 14.3 5.2 12.5 5.2C10.1 5.2 8.8 6.8 8.8 9.2V14.4C8.8 16.2 8.2 17.4 7 18.5H16.8', fill: 'none', stroke: '#FFFFFF', strokeWidth: 2.3, strokeLinecap: 'round', strokeLinejoin: 'round' },
+      { tag: 'path', d: 'M6.8 12.4H14.2', fill: 'none', stroke: '#DDD6FE', strokeWidth: 2.1, strokeLinecap: 'round' },
+    ],
+    [
+      { tag: 'path', d: 'M16.2 7.8C15.7 6.1 14.3 5.2 12.5 5.2C10.1 5.2 8.8 6.8 8.8 9.2V14.4C8.8 16.2 8.2 17.4 7 18.5H16.8' },
+      { tag: 'path', d: 'M6.8 12.4H14.2' },
+    ]
+  ),
+  'general-gold': createCustomDualVector(
+    '#CA8A04',
+    [
+      { tag: 'polygon', points: '8.2,7.2 15.8,7.2 17.2,11.4 6.8,11.4', fill: '#FEF08A' },
+      { tag: 'polygon', points: '4.6,13 11.2,13 12.4,17.8 3.4,17.8', fill: '#FFFFFF' },
+      { tag: 'polygon', points: '12.8,13 19.4,13 20.6,17.8 11.6,17.8', fill: '#FDE047' },
+    ],
+    [
+      { tag: 'polygon', points: '8.4,7.4 15.6,7.4 16.8,11.4 7.2,11.4' },
+      { tag: 'polygon', points: '4.8,13.2 11,13.2 12,17.6 3.8,17.6' },
+      { tag: 'polygon', points: '13,13.2 19.2,13.2 20.2,17.6 12,17.6' },
+    ]
+  ),
+  'general-stock': createCustomDualVector(
+    '#E11D48',
+    [
+      { tag: 'rect', x: 4.5, y: 13, width: 3.2, height: 6.2, rx: 0.9, fill: '#FECDD3' },
+      { tag: 'rect', x: 10.4, y: 9.8, width: 3.2, height: 9.4, rx: 0.9, fill: '#FFFFFF' },
+      { tag: 'rect', x: 16.3, y: 6.4, width: 3.2, height: 12.8, rx: 0.9, fill: '#FFFFFF' },
+      { tag: 'path', d: 'M5.2 9.4L10.8 6.4L13.4 7.8L18.4 4.2', fill: 'none', stroke: '#FEF08A', strokeWidth: 1.9, strokeLinecap: 'round', strokeLinejoin: 'round' },
+    ],
+    [
+      { tag: 'rect', x: 4.6, y: 13.2, width: 3, height: 6, rx: 0.7 },
+      { tag: 'rect', x: 10.5, y: 10, width: 3, height: 9.2, rx: 0.7 },
+      { tag: 'rect', x: 16.4, y: 6.6, width: 3, height: 12.6, rx: 0.7 },
+      { tag: 'path', d: 'M5 9.2L10.8 6.2L13.4 7.6L18.4 4.2' },
+    ]
+  ),
+  'general-fund': createCustomDualVector(
+    '#0891B2',
+    [
+      { tag: 'path', d: 'M11.4 12.6V4.6C7 4.9 3.6 8.6 3.6 13C3.6 17.5 7.2 21 11.6 21C16 21 19.6 17.5 19.8 13.2H11.4V12.6Z', fill: '#FFFFFF' },
+      { tag: 'path', d: 'M13.4 4.2V11H20.2C19.8 7.3 17.1 4.6 13.4 4.2Z', fill: '#A5F3FC' },
+    ],
+    [
+      { tag: 'path', d: 'M11.4 4.6C7.1 4.9 3.8 8.5 3.8 12.8C3.8 17.3 7.4 20.6 11.8 20.6C16.1 20.6 19.5 17.3 19.8 13H11.4V4.6Z' },
+      { tag: 'path', d: 'M13.6 4.4V10.8H20C19.6 7.4 17 4.8 13.6 4.4Z' },
+    ]
+  ),
+  'general-insurance': createCustomDualVector(
+    '#059669',
+    [
+      { tag: 'path', d: 'M12 3.2L19.4 6.2V11.8C19.4 16.3 16.3 19.7 12 21C7.7 19.7 4.6 16.3 4.6 11.8V6.2L12 3.2Z', fill: '#FFFFFF' },
+      { tag: 'path', d: 'M8.8 12.2L11 14.4L15.6 9.6', fill: 'none', stroke: '#059669', strokeWidth: 2.2, strokeLinecap: 'round', strokeLinejoin: 'round' },
+    ],
+    [
+      { tag: 'path', d: 'M12 3.4L19.2 6.3V11.8C19.2 16.2 16.2 19.5 12 20.8C7.8 19.5 4.8 16.2 4.8 11.8V6.3L12 3.4Z' },
+      { tag: 'path', d: 'M8.8 12.2L11 14.4L15.4 9.8' },
+    ]
+  ),
+  'general-property': createCustomDualVector(
+    '#0F766E',
+    [
+      { tag: 'path', d: 'M3.6 11.4L12 4.4L20.4 11.4H18.4V19.2C18.4 19.7 18 20.1 17.4 20.1H6.6C6 20.1 5.6 19.7 5.6 19.2V11.4H3.6Z', fill: '#FFFFFF' },
+      { tag: 'rect', x: 9.8, y: 13.4, width: 4.4, height: 6.7, rx: 1, fill: '#0F766E' },
+      { tag: 'circle', cx: 12, cy: 9.6, r: 1.5, fill: '#99F6E4' },
+    ],
+    [
+      { tag: 'path', d: 'M3.8 11.2L12 4.5L20.2 11.2' },
+      { tag: 'path', d: 'M6 9.8V19.4H18V9.8' },
+      { tag: 'path', d: 'M9.8 19.4V14.2C9.8 13.6 10.3 13.2 10.8 13.2H13.2C13.7 13.2 14.2 13.6 14.2 14.2V19.4' },
+    ]
+  ),
+  'general-trend': createCustomDualVector(
+    '#4F46E5',
+    [
+      { tag: 'path', d: 'M4.2 18.4V14.2C6.4 13.6 8 11.4 10.2 11.4C12.4 11.4 13.6 13.2 15.6 11.8C17.4 10.5 18.4 7.6 19.8 6.4V18.4H4.2Z', fill: '#C7D2FE' },
+      { tag: 'path', d: 'M4.2 14.2C6.4 13.6 8 11.4 10.2 11.4C12.4 11.4 13.6 13.2 15.6 11.8C17.4 10.5 18.4 7.6 19.8 6.4', fill: 'none', stroke: '#FFFFFF', strokeWidth: 2.2, strokeLinecap: 'round' },
+      { tag: 'circle', cx: 19.4, cy: 6.8, r: 1.6, fill: '#FFFFFF' },
+    ],
+    [
+      { tag: 'path', d: 'M4 18.6H20' },
+      { tag: 'path', d: 'M4.4 14.4C6.5 13.8 8.1 11.4 10.2 11.4C12.3 11.4 13.5 13.2 15.5 11.8C17.3 10.5 18.3 7.8 19.6 6.6' },
+      { tag: 'circle', cx: 19.4, cy: 6.8, r: 1.2 },
+    ]
+  ),
+  'general-salary': createCustomDualVector(
+    '#3B82F6',
+    [
+      { tag: 'path', d: 'M9 7.6V5.8C9 5 9.6 4.4 10.4 4.4H13.6C14.4 4.4 15 5 15 5.8V7.6', fill: 'none', stroke: '#DBEAFE', strokeWidth: 2, strokeLinecap: 'round' },
+      { tag: 'rect', x: 3.4, y: 7.6, width: 17.2, height: 11.8, rx: 2.4, fill: '#FFFFFF' },
+      { tag: 'path', d: 'M3.4 12.2H20.6', fill: 'none', stroke: '#93C5FD', strokeWidth: 1.8 },
+      { tag: 'rect', x: 10.4, y: 10.8, width: 3.2, height: 2.8, rx: 0.9, fill: '#3B82F6' },
+    ],
+    [
+      { tag: 'path', d: 'M9.2 7.6V5.8C9.2 5.1 9.8 4.6 10.4 4.6H13.6C14.2 4.6 14.8 5.1 14.8 5.8V7.6' },
+      { tag: 'rect', x: 3.6, y: 7.6, width: 16.8, height: 11.6, rx: 2.2 },
+      { tag: 'path', d: 'M3.6 12.2H20.4M10.8 12.2V13.8H13.2V12.2' },
+    ]
+  ),
+
   // -------------------- 电子支付与金融 App --------------------
   'wechat-pay': extractSimpleIcon('SIWechat', '#07C160', '#FFFFFF'),
   'wechat-lqt': createCustomDualVector(

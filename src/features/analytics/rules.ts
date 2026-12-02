@@ -337,6 +337,97 @@ export function computeSavingsRatePercent(
 }
 
 /**
+ * 构建指定月份 1 日至月末的逐日收支趋势（转账、还款、调账不计入收支，退款抵扣当日支出）。
+ */
+export function buildMonthDailyTrend(
+  monthKey: string,
+  items: readonly TransactionListItem[]
+): AnalyticsTrendPoint[] {
+  const [yearStr, monthStr] = monthKey.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  if (!Number.isInteger(year) || !Number.isInteger(month) || month < 1 || month > 12) {
+    return [];
+  }
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const map = new Map<string, AnalyticsTrendPoint>();
+  const keys: string[] = [];
+
+  for (let day = 1; day <= daysInMonth; day += 1) {
+    const key = `${monthKey}-${String(day).padStart(2, '0')}`;
+    keys.push(key);
+    map.set(key, {
+      key,
+      label: `${day}日`,
+      expenseCents: 0,
+      incomeCents: 0,
+      balanceCents: 0,
+      transactionCount: 0,
+    });
+  }
+
+  for (const item of items) {
+    const point = map.get(item.occurredOn);
+    if (!point) {
+      continue;
+    }
+    if (item.type === 'expense') {
+      point.expenseCents += item.amountCents;
+      point.transactionCount = (point.transactionCount ?? 0) + 1;
+    } else if (item.type === 'refund') {
+      point.expenseCents -= item.amountCents;
+      point.transactionCount = (point.transactionCount ?? 0) + 1;
+    } else if (item.type === 'income') {
+      point.incomeCents += item.amountCents;
+      point.transactionCount = (point.transactionCount ?? 0) + 1;
+    }
+    point.balanceCents = point.incomeCents - point.expenseCents;
+  }
+
+  return keys.map((key) => map.get(key)!);
+}
+
+/**
+ * 为当月单日看板挑选默认高亮日期：
+ * 优先选中「今日」（若落在本月且在当前维度有正金额），其次选中本维度峰值日，最后回退到本月任意有收支的最近一日。
+ */
+export function pickDefaultSelectedDayKey(
+  points: readonly AnalyticsTrendPoint[],
+  kind: AnalyticsKind,
+  todayIso: string = getTodayIsoDate()
+): string | null {
+  const valueOf = (pt: AnalyticsTrendPoint) =>
+    kind === 'expense' ? pt.expenseCents : pt.incomeCents;
+
+  const todayPoint = points.find((pt) => pt.key === todayIso);
+  if (todayPoint && valueOf(todayPoint) > 0) {
+    return todayPoint.key;
+  }
+
+  let peak: AnalyticsTrendPoint | null = null;
+  for (const pt of points) {
+    const v = valueOf(pt);
+    if (v <= 0) {
+      continue;
+    }
+    if (!peak || v > valueOf(peak) || (v === valueOf(peak) && pt.key > peak.key)) {
+      peak = pt;
+    }
+  }
+  if (peak) {
+    return peak.key;
+  }
+
+  for (let i = points.length - 1; i >= 0; i -= 1) {
+    const pt = points[i]!;
+    if ((pt.transactionCount ?? 0) > 0) {
+      return pt.key;
+    }
+  }
+  return todayPoint ? todayPoint.key : null;
+}
+
+/**
  * 构建以 endMonthKey 结尾的连续 6 个月收支趋势（转账不计入支出/收入）。
  */
 export function buildSixMonthTrend(

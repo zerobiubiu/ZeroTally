@@ -276,6 +276,23 @@ describe('analytics 账务分析服务集成测试（真实 SQLite）', () => {
     });
     expect(report.topExpenses).toHaveLength(2);
     expect(report.topExpenses[0]?.effectiveCents).toBe(18_000);
+    // 按月视图默认展示「本月单日分析」全月逐日柱图数据
+    expect(report.trendTitle).toBe('本月单日分析');
+    expect(report.trendGranularity).toBe('day');
+    expect(report.trendPoints).toHaveLength(30);
+    const day08 = report.trendPoints.find((pt) => pt.key === '2026-11-08');
+    expect(day08).toMatchObject({
+      label: '8日',
+      expenseCents: 30_000,
+      incomeCents: 0,
+      balanceCents: -30_000,
+      transactionCount: 2,
+    });
+    expect(report.trendPoints.find((pt) => pt.key === '2026-11-20')).toMatchObject({
+      expenseCents: 0,
+      incomeCents: 0,
+      transactionCount: 0,
+    });
   });
 });
 

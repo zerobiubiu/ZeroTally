@@ -5,7 +5,9 @@ import {
   allocateRepaymentToCycles,
   billingCycleForStatementDate,
   billingStatementDateForOccurrence,
+  dueDateForBillingCycle,
   enumerateBillingCycles,
+  formatStatementDayRuleLabel,
   shiftStatementDate,
   statementDateForMonth,
 } from './billing-cycle-rules';
@@ -92,6 +94,40 @@ describe('信用账期归属规则（出账日当天消费归下一期）', () =
     expect(
       enumerateBillingCycles(20, '2026-11-30', '2027-03-10').map((c) => c.statementDate)
     ).toEqual(['2026-12-20']);
+  });
+
+  it('rule=current：出账日当天消费计入本期、次日计入下一期，短月区间无缝衔接', () => {
+    // 出账日 20，rule='current'：11-20 仍归 11-20 本期，11-21 归 12-20 下一期
+    expect(billingStatementDateForOccurrence(20, '2026-11-20', 'current')).toBe('2026-11-20');
+    expect(billingStatementDateForOccurrence(20, '2026-11-21', 'current')).toBe('2026-12-20');
+
+    // 区间为 [上一出账日次日, 本出账日]；在出账日当天仍为未出账（本期），次日转已出账
+    const onStmtDay = billingCycleForStatementDate(20, '2026-11-20', '2026-11-20', 'current');
+    expect(onStmtDay).toEqual({
+      statementDate: '2026-11-20',
+      startDate: '2026-10-21',
+      endDate: '2026-11-20',
+      issued: false,
+    });
+    const nextDay = billingCycleForStatementDate(20, '2026-11-20', '2026-11-21', 'current');
+    expect(nextDay.issued).toBe(true);
+
+    // 31 号出账日在短月无缝衔接：2 月 02-01..02-28，3 月 03-01..03-31
+    const feb = billingCycleForStatementDate(31, '2026-02-28', '2026-03-10', 'current');
+    const mar = billingCycleForStatementDate(31, '2026-03-31', '2026-03-10', 'current');
+    expect(feb.startDate).toBe('2026-02-01');
+    expect(feb.endDate).toBe('2026-02-28');
+    expect(mar.startDate).toBe('2026-03-01');
+    expect(mar.endDate).toBe('2026-03-31');
+    expect(shiftIsoDate(feb.endDate, 1)).toBe(mar.startDate);
+
+    expect(formatStatementDayRuleLabel('next')).toBe('出账日当天消费计入下一期');
+    expect(formatStatementDayRuleLabel('current')).toBe('出账日当天消费计入本期');
+
+    // 还款日推导：还款日 > 出账日落同月，否则落次月
+    expect(dueDateForBillingCycle('2026-11-05', 25)).toBe('2026-11-25');
+    expect(dueDateForBillingCycle('2026-11-20', 10)).toBe('2026-12-10');
+    expect(dueDateForBillingCycle('2026-11-20', null)).toBeNull();
   });
 });
 

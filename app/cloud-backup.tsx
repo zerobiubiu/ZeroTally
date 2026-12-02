@@ -1,12 +1,14 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 职责边界：编排 WebDAV 与 Google Drive 双通道云备份配置、手动一键备份、历史快照浏览/校验恢复/删除及自动备份与保留策略
- * - 视觉与交互：遵循 useTheme() 语义令牌与两档字重，单一主按钮「立即备份」置顶概览卡；全部弹窗与确认框采用严格互斥状态机，杜绝 Android 双层 Modal 叠加且零原生 Alert.alert
+ * - 职责边界：编排多备份点云备份（不限数量 WebDAV / Google Drive）、一键同步全部备份点、单点备份、快照恢复与手动删除
+ * - 默认行为：账本变动自动单文件滚动同步至全部已启用备份点（无开关配置）；手动备份创建独立时间戳快照（无保留上限裁剪，由用户自主管理）
+ * - 视觉与交互：遵循 useTheme() 语义令牌与两档字重，单一主 CTA 置顶；全部弹窗由严格互斥状态机驱动，杜绝 Android 双层 Modal 叠加且零原生 Alert.alert
  */
 import { Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
+  Pressable,
   ScrollView,
   StyleSheet,
   Switch,
@@ -15,39 +17,37 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
-import { syncDailyReminderSchedule } from '../src/features/reminders/native-reminder';
-import { getDailyReminderConfig } from '../src/features/reminders/repository';
 import { CloudSnapshotsSheet } from '../src/features/cloud-backup/components/CloudSnapshotsSheet';
 import { GoogleDriveConfigSheet } from '../src/features/cloud-backup/components/GoogleDriveConfigSheet';
 import { WebDavConfigSheet } from '../src/features/cloud-backup/components/WebDavConfigSheet';
+import { formatCloudTimestamp } from '../src/features/cloud-backup/rules';
 import {
-  CLOUD_RETENTION_OPTIONS,
-  formatCloudTimestamp,
-  GOOGLE_DRIVE_FOLDER_NAME,
-} from '../src/features/cloud-backup/rules';
-import {
-  backupToAllEnabledProviders,
-  backupToCloudProvider,
-  connectGoogleDrive,
+  backupToAllEnabledEndpoints,
+  backupToCloudEndpoint,
+  connectGoogleDriveEndpoint,
   deleteCloudSnapshot,
-  disconnectGoogleDrive,
-  disconnectWebDav,
   downloadAndValidateCloudSnapshot,
   getCloudBackupOverview,
   listCloudSnapshots,
+  removeCloudEndpoint,
   restoreCloudSnapshot,
-  saveWebDavSettings,
-  testWebDavSettings,
-  updateCloudBackupPolicy,
+  saveWebDavEndpoint,
+  setCloudEndpointEnabled,
+  testWebDavEndpoint,
 } from '../src/features/cloud-backup/service';
 import type {
+  CloudBackupEndpoint,
+  CloudBackupEndpointOverview,
   CloudBackupOverview,
-  CloudProviderId,
-  CloudRetentionLimit,
   CloudSnapshotItem,
-  SaveWebDavInput,
+  ConnectGoogleDriveEndpointInput,
+  GoogleDriveEndpoint,
+  SaveWebDavEndpointInput,
+  WebDavEndpoint,
 } from '../src/features/cloud-backup/types';
 import type { ValidatedLedgerImport } from '../src/features/export/types';
+import { syncDailyReminderSchedule } from '../src/features/reminders/native-reminder';
+import { getDailyReminderConfig } from '../src/features/reminders/repository';
 import {
   hapticLight,
   hapticSuccess,
@@ -56,27 +56,28 @@ import {
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { Button } from '../src/shared/ui/Button';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
+import { EmptyState } from '../src/shared/ui/EmptyState';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
-import { SlidingSegmentedControl } from '../src/shared/ui/SlidingSegmentedControl';
+import { SectionHeader } from '../src/shared/ui/SectionHeader';
 import { useTheme } from '../src/theme/theme-context';
 
 type ActiveCloudModal =
   | { kind: 'none' }
-  | { kind: 'webdav-config' }
-  | { kind: 'google-config' }
-  | { kind: 'snapshots'; provider: CloudProviderId }
+  | { kind: 'webdav-config'; endpointId: string | null }
+  | { kind: 'google-config'; endpointId: string | null }
+  | { kind: 'snapshots'; endpoint: CloudBackupEndpoint }
   | {
       kind: 'confirm-restore';
-      provider: CloudProviderId;
+      endpoint: CloudBackupEndpoint;
       snapshot: CloudSnapshotItem;
       validated: ValidatedLedgerImport;
     }
   | {
       kind: 'confirm-delete-snapshot';
-      provider: CloudProviderId;
+      endpoint: CloudBackupEndpoint;
       snapshot: CloudSnapshotItem;
     }
-  | { kind: 'confirm-disconnect'; provider: CloudProviderId }
+  | { kind: 'confirm-remove'; endpoint: CloudBackupEndpoint }
   | {
       kind: 'notice';
       title: string;
@@ -84,15 +85,6 @@ type ActiveCloudModal =
       tone: 'primary' | 'destructive';
       icon: string;
     };
-
-const RETENTION_SEGMENT_OPTIONS = CLOUD_RETENTION_OPTIONS.map((item) => ({
-  value: String(item.value),
-  label: item.label,
-}));
-
-function providerDisplayName(provider: CloudProviderId): string {
-  return provider === 'google-drive' ? 'Google Drive' : 'WebDAV';
-}
 
 function summarizeHost(url: string): string {
   try {
@@ -110,7 +102,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
 
   const [overview, setOverview] = useState<CloudBackupOverview | null>(null);
   const [loadingOverview, setLoadingOverview] = useState(true);
-  const [backingUpTarget, setBackingUpTarget] = useState<'all' | CloudProviderId | null>(null);
+  const [backingUpTarget, setBackingUpTarget] = useState<'all' | string | null>(null);
   const [downloadingText, setDownloadingText] = useState<string | null>(null);
 
   const [activeModal, setActiveModal] = useState<ActiveCloudModal>({ kind: 'none' });
@@ -138,10 +130,9 @@ export default function CloudBackupScreen(): React.JSX.Element {
     if (!overview) {
       return null;
     }
-    const times = [
-      overview.config.webdav.lastBackupAt,
-      overview.config.googleDrive.lastBackupAt,
-    ].filter((item): item is string => Boolean(item));
+    const times = overview.endpoints
+      .map((item) => item.endpoint.lastBackupAt)
+      .filter((item): item is string => Boolean(item));
     if (times.length === 0) {
       return null;
     }
@@ -149,16 +140,16 @@ export default function CloudBackupScreen(): React.JSX.Element {
     return times[0] ?? null;
   }, [overview]);
 
-  const loadSnapshotsForProvider = useCallback(
-    async (provider: CloudProviderId) => {
+  const loadSnapshotsForEndpoint = useCallback(
+    async (endpointId: string) => {
       setSnapshotsLoading(true);
       setSnapshotsError(null);
       try {
-        const list = await listCloudSnapshots(db, provider);
+        const list = await listCloudSnapshots(db, endpointId);
         setSnapshots(list);
       } catch (err) {
         setSnapshots([]);
-        setSnapshotsError(err instanceof Error ? err.message : '无法读取云端历史快照');
+        setSnapshotsError(err instanceof Error ? err.message : '无法读取云端快照');
       } finally {
         setSnapshotsLoading(false);
       }
@@ -166,12 +157,12 @@ export default function CloudBackupScreen(): React.JSX.Element {
     [db]
   );
 
-  const handleOpenSnapshots = (provider: CloudProviderId) => {
+  const handleOpenSnapshots = (endpoint: CloudBackupEndpoint) => {
     hapticLight();
     setSnapshots([]);
     setSnapshotsError(null);
-    setActiveModal({ kind: 'snapshots', provider });
-    void loadSnapshotsForProvider(provider);
+    setActiveModal({ kind: 'snapshots', endpoint });
+    void loadSnapshotsForEndpoint(endpoint.id);
   };
 
   const handleBackupAll = async () => {
@@ -181,7 +172,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
     hapticLight();
     setBackingUpTarget('all');
     try {
-      const results = await backupToAllEnabledProviders(db);
+      const results = await backupToAllEnabledEndpoints(db);
       await reloadOverview();
       const succeeded = results.filter((r) => r.ok);
       const failed = results.filter((r) => !r.ok);
@@ -189,14 +180,11 @@ export default function CloudBackupScreen(): React.JSX.Element {
       if (failed.length === 0) {
         hapticSuccess();
         const details = succeeded
-          .map((r) => {
-            const pruneText = r.prunedCount > 0 ? `，已清理 ${r.prunedCount} 份旧快照` : '';
-            return `${providerDisplayName(r.provider)}（${r.transactionCount ?? 0} 笔账目${pruneText}）`;
-          })
+          .map((r) => `${r.endpointName}（${r.transactionCount ?? 0} 笔账目）`)
           .join('\n');
         setActiveModal({
           kind: 'notice',
-          title: '云备份完成',
+          title: '同步备份完成',
           message: details,
           tone: 'primary',
           icon: 'checkmark-circle-outline',
@@ -205,12 +193,12 @@ export default function CloudBackupScreen(): React.JSX.Element {
         hapticWarning();
         const lines = results.map((r) =>
           r.ok
-            ? `${providerDisplayName(r.provider)}：已上传 ${r.filename ?? ''}`
-            : `${providerDisplayName(r.provider)}：${r.error ?? '失败'}`
+            ? `${r.endpointName}：已上传 ${r.filename ?? ''}`
+            : `${r.endpointName}：${r.error ?? '失败'}`
         );
         setActiveModal({
           kind: 'notice',
-          title: succeeded.length > 0 ? '部分通道备份失败' : '云备份失败',
+          title: succeeded.length > 0 ? '部分备份点同步失败' : '云备份失败',
           message: lines.join('\n'),
           tone: 'destructive',
           icon: 'alert-circle-outline',
@@ -221,7 +209,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
       setActiveModal({
         kind: 'notice',
         title: '无法执行云备份',
-        message: err instanceof Error ? err.message : '请先配置并启用云备份通道',
+        message: err instanceof Error ? err.message : '请先添加并启用至少一个云备份点',
         tone: 'destructive',
         icon: 'alert-circle-outline',
       });
@@ -230,23 +218,21 @@ export default function CloudBackupScreen(): React.JSX.Element {
     }
   };
 
-  const handleBackupSingle = async (provider: CloudProviderId) => {
+  const handleBackupSingle = async (endpoint: CloudBackupEndpoint) => {
     if (backingUpTarget !== null) {
       return;
     }
     hapticLight();
-    setBackingUpTarget(provider);
+    setBackingUpTarget(endpoint.id);
     try {
-      const result = await backupToCloudProvider(db, provider);
+      const result = await backupToCloudEndpoint(db, endpoint.id);
       await reloadOverview();
       if (result.ok) {
         hapticSuccess();
-        const pruneSuffix =
-          result.prunedCount > 0 ? `，并自动清理 ${result.prunedCount} 份超限旧快照` : '';
         setActiveModal({
           kind: 'notice',
-          title: `${providerDisplayName(provider)} 备份成功`,
-          message: `已上传 ${result.filename ?? ''}（共 ${result.transactionCount ?? 0} 笔账目${pruneSuffix}）。`,
+          title: `${endpoint.name} 备份成功`,
+          message: `已上传 ${result.filename ?? ''}（共 ${result.transactionCount ?? 0} 笔账目）。`,
           tone: 'primary',
           icon: 'checkmark-circle-outline',
         });
@@ -254,7 +240,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
         hapticWarning();
         setActiveModal({
           kind: 'notice',
-          title: `${providerDisplayName(provider)} 备份失败`,
+          title: `${endpoint.name} 备份失败`,
           message: result.error ?? '上传备份失败',
           tone: 'destructive',
           icon: 'alert-circle-outline',
@@ -266,17 +252,17 @@ export default function CloudBackupScreen(): React.JSX.Element {
   };
 
   const handleRequestRestoreSnapshot = async (
-    provider: CloudProviderId,
+    endpoint: CloudBackupEndpoint,
     snapshot: CloudSnapshotItem
   ) => {
     setActiveModal({ kind: 'none' });
-    setDownloadingText(`正在从 ${providerDisplayName(provider)} 下载并校验快照…`);
+    setDownloadingText(`正在从 ${endpoint.name} 下载并校验快照…`);
     try {
-      const validated = await downloadAndValidateCloudSnapshot(db, provider, snapshot);
+      const validated = await downloadAndValidateCloudSnapshot(db, endpoint.id, snapshot);
       setModalError(null);
       setActiveModal({
         kind: 'confirm-restore',
-        provider,
+        endpoint,
         snapshot,
         validated,
       });
@@ -302,7 +288,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
     setModalError(null);
     try {
       const summary = await restoreCloudSnapshot(db, activeModal.validated, {
-        provider: activeModal.provider,
+        provider: activeModal.endpoint.provider,
         filename: activeModal.snapshot.filename,
       });
       setPreference(summary.themePreference);
@@ -329,16 +315,16 @@ export default function CloudBackupScreen(): React.JSX.Element {
     if (activeModal.kind !== 'confirm-delete-snapshot' || modalBusy) {
       return;
     }
-    const { provider, snapshot } = activeModal;
+    const { endpoint, snapshot } = activeModal;
     setModalBusy(true);
     setModalError(null);
     try {
-      await deleteCloudSnapshot(db, provider, snapshot);
+      await deleteCloudSnapshot(db, endpoint.id, snapshot);
       hapticSuccess();
       setActiveModal({
         kind: 'notice',
         title: '快照已删除',
-        message: `已从 ${providerDisplayName(provider)} 删除「${snapshot.filename}」。`,
+        message: `已从 ${endpoint.name} 删除「${snapshot.filename}」。`,
         tone: 'primary',
         icon: 'checkmark-circle-outline',
       });
@@ -350,81 +336,66 @@ export default function CloudBackupScreen(): React.JSX.Element {
     }
   };
 
-  const handleConfirmDisconnect = async () => {
-    if (activeModal.kind !== 'confirm-disconnect' || modalBusy) {
+  const handleConfirmRemove = async () => {
+    if (activeModal.kind !== 'confirm-remove' || modalBusy) {
       return;
     }
-    const { provider } = activeModal;
+    const { endpoint } = activeModal;
     setModalBusy(true);
     setModalError(null);
     try {
-      if (provider === 'webdav') {
-        await disconnectWebDav(db);
-      } else {
-        await disconnectGoogleDrive(db);
-      }
+      await removeCloudEndpoint(db, endpoint.id);
       notifyChange();
       await reloadOverview();
       hapticSuccess();
       setActiveModal({ kind: 'none' });
     } catch (err) {
       hapticWarning();
-      setModalError(err instanceof Error ? err.message : '断开连接失败');
+      setModalError(err instanceof Error ? err.message : '删除备份点失败');
     } finally {
       setModalBusy(false);
     }
   };
 
-  const handleSaveWebDav = async (input: SaveWebDavInput) => {
-    await saveWebDavSettings(db, input);
+  const handleSaveWebDav = async (input: SaveWebDavEndpointInput) => {
+    await saveWebDavEndpoint(db, input);
     notifyChange();
     await reloadOverview();
   };
 
-  const handleAuthorizeGoogle = async (clientId: string) => {
-    await connectGoogleDrive(db, { clientId });
+  const handleAuthorizeGoogle = async (input: ConnectGoogleDriveEndpointInput) => {
+    await connectGoogleDriveEndpoint(db, input);
     notifyChange();
     await reloadOverview();
   };
 
-  const handleToggleAutoBackup = async (enabled: boolean) => {
+  const handleToggleEndpoint = async (endpointId: string, enabled: boolean) => {
     hapticLight();
-    await updateCloudBackupPolicy(db, { autoBackupEnabled: enabled });
+    await setCloudEndpointEnabled(db, endpointId, enabled);
     notifyChange();
     await reloadOverview();
   };
 
-  const handleChangeRetention = async (maxSnapshots: CloudRetentionLimit) => {
-    await updateCloudBackupPolicy(db, { maxSnapshots });
-    notifyChange();
-    await reloadOverview();
-  };
+  const readyCount = overview?.readyEndpoints.length ?? 0;
+  const endpointItems = overview?.endpoints ?? [];
 
-  const handleToggleProvider = async (provider: CloudProviderId, enabled: boolean) => {
-    hapticLight();
-    await updateCloudBackupPolicy(
-      db,
-      provider === 'webdav' ? { webdavEnabled: enabled } : { googleDriveEnabled: enabled }
-    );
-    notifyChange();
-    await reloadOverview();
-  };
+  const editingWebDavItem: CloudBackupEndpointOverview | null =
+    activeModal.kind === 'webdav-config' && activeModal.endpointId
+      ? (endpointItems.find(
+          (item) => item.endpoint.id === activeModal.endpointId && item.endpoint.provider === 'webdav'
+        ) ?? null)
+      : null;
 
-  const webdavConfigured = Boolean(
-    overview &&
-      overview.config.webdav.serverUrl.trim() &&
-      overview.config.webdav.username.trim() &&
-      overview.hasWebDavPassword
-  );
-  const googleConfigured = Boolean(
-    overview &&
-      overview.hasGoogleDriveTokens &&
-      (overview.config.googleDrive.clientId.trim() || overview.presetGoogleClientId)
-  );
-  const readyCount = overview?.readyProviders.length ?? 0;
+  const editingGoogleItem: CloudBackupEndpointOverview | null =
+    activeModal.kind === 'google-config' && activeModal.endpointId
+      ? (endpointItems.find(
+          (item) =>
+            item.endpoint.id === activeModal.endpointId && item.endpoint.provider === 'google-drive'
+        ) ?? null)
+      : null;
 
   return (
-    <SafeScreen edges={['left', 'right']}>
+    <SafeScreen edges={['left', 'right']} style={{ backgroundColor: theme.colors.surfaceGrouped }}>
       <Stack.Screen options={{ title: '云备份' }} />
 
       {loadingOverview || !overview ? (
@@ -480,7 +451,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
                     fontWeight: theme.fontWeight.semibold,
                   }}
                 >
-                  {readyCount > 0 ? `已就绪 ${readyCount} 个云通道` : '配置云备份通道'}
+                  {readyCount > 0 ? `已启用 ${readyCount} 个备份点` : '添加云备份点'}
                 </Text>
                 <Text
                   style={{
@@ -490,8 +461,8 @@ export default function CloudBackupScreen(): React.JSX.Element {
                   }}
                 >
                   {latestSyncAt
-                    ? `最近备份：${formatCloudTimestamp(latestSyncAt)}`
-                    : '与手动导出的完整 JSON 备份格式 100% 互通'}
+                    ? `最近同步：${formatCloudTimestamp(latestSyncAt)} · 自动滚动单文件`
+                    : '账本变动默认自动滚动同步，手动备份创建独立快照'}
                 </Text>
               </View>
             </View>
@@ -522,7 +493,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
             ) : null}
 
             <Button
-              label={readyCount > 1 ? '立即备份全部通道' : '立即备份'}
+              label={readyCount > 1 ? `立即同步全部 ${readyCount} 个备份点` : '立即备份'}
               variant="primary"
               disabled={readyCount === 0 || backingUpTarget !== null || downloadingText !== null}
               loading={backingUpTarget === 'all'}
@@ -530,406 +501,312 @@ export default function CloudBackupScreen(): React.JSX.Element {
             />
           </View>
 
-          {/* WebDAV 通道卡片 */}
-          <View
-            style={[
-              styles.card,
-              theme.elevation.card,
-              {
-                backgroundColor: theme.colors.surfaceRaised,
-                borderRadius: theme.radius.lg,
-                padding: theme.spacing.md,
-                gap: theme.spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.providerHeader}>
-              <View
-                style={[
-                  styles.iconCircle,
-                  {
-                    backgroundColor: theme.colors.transferSubtle,
-                    borderRadius: theme.radius.full,
-                  },
-                ]}
-              >
-                <AppIcon
-                  name="server-outline"
-                  size={20}
-                  color={theme.colors.transferTextOnSubtle}
-                />
-              </View>
-
-              <View style={styles.flexBody}>
-                <View style={styles.titleBadgeRow}>
-                  <Text
-                    style={{
-                      color: theme.colors.text,
-                      fontSize: theme.fontSize.base,
-                      fontWeight: theme.fontWeight.semibold,
+          {/* 备份点列表 + 快速添加 */}
+          <View style={{ gap: theme.spacing.sm }}>
+            <SectionHeader
+              title={`备份点${endpointItems.length > 0 ? ` (${endpointItems.length})` : ''}`}
+              right={
+                <View style={styles.addRow}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="添加 WebDAV 备份点"
+                    onPress={() => {
+                      hapticLight();
+                      setActiveModal({ kind: 'webdav-config', endpointId: null });
                     }}
+                    style={({ pressed }) => [
+                      styles.addPill,
+                      {
+                        backgroundColor: theme.colors.surfaceRaised,
+                        borderRadius: theme.radius.full,
+                      },
+                      pressed && { opacity: theme.opacity.pressed },
+                    ]}
                   >
-                    WebDAV
-                  </Text>
-                  <StatusPill
-                    configured={webdavConfigured}
-                    enabled={overview.config.webdav.enabled}
-                    status={overview.config.webdav.lastStatus}
-                  />
-                </View>
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color: theme.colors.textMuted,
-                    fontSize: theme.fontSize.xs,
-                    marginTop: 2,
-                  }}
-                >
-                  {webdavConfigured
-                    ? `${summarizeHost(overview.config.webdav.serverUrl)} · ${overview.config.webdav.remoteDirectory}`
-                    : '坚果云、Nextcloud、群晖 NAS 等标准 WebDAV'}
-                </Text>
-              </View>
-
-              {webdavConfigured ? (
-                <Switch
-                  value={overview.config.webdav.enabled}
-                  onValueChange={(val) => void handleToggleProvider('webdav', val)}
-                  trackColor={{
-                    false: theme.colors.borderStrong,
-                    true: theme.colors.action,
-                  }}
-                  thumbColor={theme.colors.surfaceRaised}
-                />
-              ) : null}
-            </View>
-
-            {webdavConfigured ? (
-              <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                账号：{overview.config.webdav.username} · 最近备份：
-                {formatCloudTimestamp(overview.config.webdav.lastBackupAt)}
-              </Text>
-            ) : null}
-
-            {overview.config.webdav.lastStatus === 'error' &&
-            overview.config.webdav.lastError ? (
-              <View
-                style={[
-                  styles.errorStrip,
-                  {
-                    backgroundColor: theme.colors.expenseSubtle,
-                    borderLeftColor: theme.colors.expense,
-                    borderRadius: theme.radius.sm,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: theme.colors.expenseTextOnSubtle,
-                    fontSize: theme.fontSize.xs,
-                  }}
-                >
-                  {overview.config.webdav.lastError}
-                </Text>
-              </View>
-            ) : null}
-
-            <View style={styles.actionBar}>
-              <Button
-                label={webdavConfigured ? '配置' : '配置 WebDAV'}
-                variant="secondary"
-                size="sm"
-                onPress={() => {
-                  hapticLight();
-                  setActiveModal({ kind: 'webdav-config' });
-                }}
-                style={styles.actionBtn}
-              />
-              {webdavConfigured ? (
-                <>
-                  <Button
-                    label="备份"
-                    variant="secondary"
-                    size="sm"
-                    loading={backingUpTarget === 'webdav'}
-                    disabled={backingUpTarget !== null || downloadingText !== null}
-                    onPress={() => void handleBackupSingle('webdav')}
-                    style={styles.actionBtn}
-                  />
-                  <Button
-                    label="历史快照"
-                    variant="secondary"
-                    size="sm"
-                    disabled={backingUpTarget !== null || downloadingText !== null}
-                    onPress={() => handleOpenSnapshots('webdav')}
-                    style={styles.actionBtn}
-                  />
-                </>
-              ) : null}
-            </View>
-          </View>
-
-          {/* Google Drive 通道卡片 */}
-          <View
-            style={[
-              styles.card,
-              theme.elevation.card,
-              {
-                backgroundColor: theme.colors.surfaceRaised,
-                borderRadius: theme.radius.lg,
-                padding: theme.spacing.md,
-                gap: theme.spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.providerHeader}>
-              <View
-                style={[
-                  styles.iconCircle,
-                  {
-                    backgroundColor: theme.colors.actionSubtle,
-                    borderRadius: theme.radius.full,
-                  },
-                ]}
-              >
-                <AppIcon
-                  name="logo-google"
-                  size={19}
-                  color={theme.colors.actionTextOnSubtle}
-                />
-              </View>
-
-              <View style={styles.flexBody}>
-                <View style={styles.titleBadgeRow}>
-                  <Text
-                    style={{
-                      color: theme.colors.text,
-                      fontSize: theme.fontSize.base,
-                      fontWeight: theme.fontWeight.semibold,
+                    <AppIcon name="add" size={14} color={theme.colors.action} />
+                    <Text
+                      style={{
+                        color: theme.colors.action,
+                        fontSize: theme.fontSize.xs,
+                        fontWeight: theme.fontWeight.semibold,
+                      }}
+                    >
+                      WebDAV
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="添加 Google Drive 备份点"
+                    onPress={() => {
+                      hapticLight();
+                      setActiveModal({ kind: 'google-config', endpointId: null });
                     }}
+                    style={({ pressed }) => [
+                      styles.addPill,
+                      {
+                        backgroundColor: theme.colors.surfaceRaised,
+                        borderRadius: theme.radius.full,
+                      },
+                      pressed && { opacity: theme.opacity.pressed },
+                    ]}
                   >
-                    Google Drive
-                  </Text>
-                  <StatusPill
-                    configured={googleConfigured}
-                    enabled={overview.config.googleDrive.enabled}
-                    status={overview.config.googleDrive.lastStatus}
-                  />
+                    <AppIcon name="add" size={14} color={theme.colors.action} />
+                    <Text
+                      style={{
+                        color: theme.colors.action,
+                        fontSize: theme.fontSize.xs,
+                        fontWeight: theme.fontWeight.semibold,
+                      }}
+                    >
+                      Google Drive
+                    </Text>
+                  </Pressable>
                 </View>
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color: theme.colors.textMuted,
-                    fontSize: theme.fontSize.xs,
-                    marginTop: 2,
-                  }}
-                >
-                  {googleConfigured
-                    ? `${overview.config.googleDrive.accountEmail ?? '已授权账号'} · ${GOOGLE_DRIVE_FOLDER_NAME}/`
-                    : `OAuth 2.0 PKCE 授权，备份至 ${GOOGLE_DRIVE_FOLDER_NAME}/ 文件夹`}
-                </Text>
-              </View>
+              }
+            />
 
-              {googleConfigured ? (
-                <Switch
-                  value={overview.config.googleDrive.enabled}
-                  onValueChange={(val) => void handleToggleProvider('google-drive', val)}
-                  trackColor={{
-                    false: theme.colors.borderStrong,
-                    true: theme.colors.action,
-                  }}
-                  thumbColor={theme.colors.surfaceRaised}
-                />
-              ) : null}
-            </View>
-
-            {googleConfigured ? (
-              <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                最近备份：{formatCloudTimestamp(overview.config.googleDrive.lastBackupAt)}
-              </Text>
-            ) : null}
-
-            {overview.config.googleDrive.lastStatus === 'error' &&
-            overview.config.googleDrive.lastError ? (
+            {endpointItems.length === 0 ? (
               <View
                 style={[
-                  styles.errorStrip,
+                  styles.card,
+                  theme.elevation.card,
                   {
-                    backgroundColor: theme.colors.expenseSubtle,
-                    borderLeftColor: theme.colors.expense,
-                    borderRadius: theme.radius.sm,
+                    backgroundColor: theme.colors.surfaceRaised,
+                    borderRadius: theme.radius.lg,
+                    padding: theme.spacing.lg,
                   },
                 ]}
               >
-                <Text
-                  style={{
-                    color: theme.colors.expenseTextOnSubtle,
-                    fontSize: theme.fontSize.xs,
-                  }}
-                >
-                  {overview.config.googleDrive.lastError}
-                </Text>
+                <EmptyState
+                  icon="cloud-outline"
+                  title="尚未添加备份点"
+                  description="可同时添加多个 WebDAV 或 Google Drive，备份时自动同步至全部已启用备份点"
+                />
               </View>
-            ) : null}
+            ) : (
+              endpointItems.map((item) => {
+                const { endpoint, isConfigured } = item;
+                const isWebDav = endpoint.provider === 'webdav';
+                const subtitle = isWebDav
+                  ? `${summarizeHost(endpoint.serverUrl)} · ${endpoint.remoteDirectory}`
+                  : `${endpoint.accountEmail ?? '已授权账号'} · ${endpoint.folderName}/`;
+                const metaLine = isWebDav
+                  ? `${endpoint.username} · 最近 ${formatCloudTimestamp(endpoint.lastBackupAt)}`
+                  : `最近 ${formatCloudTimestamp(endpoint.lastBackupAt)}`;
 
-            <View style={styles.actionBar}>
-              <Button
-                label={googleConfigured ? '配置' : '连接 Google Drive'}
-                variant="secondary"
-                size="sm"
-                onPress={() => {
-                  hapticLight();
-                  setActiveModal({ kind: 'google-config' });
-                }}
-                style={styles.actionBtn}
-              />
-              {googleConfigured ? (
-                <>
-                  <Button
-                    label="备份"
-                    variant="secondary"
-                    size="sm"
-                    loading={backingUpTarget === 'google-drive'}
-                    disabled={backingUpTarget !== null || downloadingText !== null}
-                    onPress={() => void handleBackupSingle('google-drive')}
-                    style={styles.actionBtn}
-                  />
-                  <Button
-                    label="历史快照"
-                    variant="secondary"
-                    size="sm"
-                    disabled={backingUpTarget !== null || downloadingText !== null}
-                    onPress={() => handleOpenSnapshots('google-drive')}
-                    style={styles.actionBtn}
-                  />
-                </>
-              ) : null}
-            </View>
-          </View>
+                return (
+                  <View
+                    key={endpoint.id}
+                    style={[
+                      styles.card,
+                      theme.elevation.card,
+                      {
+                        backgroundColor: theme.colors.surfaceRaised,
+                        borderRadius: theme.radius.lg,
+                        padding: theme.spacing.md,
+                        gap: theme.spacing.sm + 2,
+                      },
+                    ]}
+                  >
+                    <View style={styles.providerHeader}>
+                      <View
+                        style={[
+                          styles.iconCircle,
+                          {
+                            backgroundColor: isWebDav
+                              ? theme.colors.transferSubtle
+                              : theme.colors.actionSubtle,
+                            borderRadius: theme.radius.full,
+                          },
+                        ]}
+                      >
+                        <AppIcon
+                          name={isWebDav ? 'server-outline' : 'logo-google'}
+                          size={isWebDav ? 19 : 18}
+                          color={
+                            isWebDav
+                              ? theme.colors.transferTextOnSubtle
+                              : theme.colors.actionTextOnSubtle
+                          }
+                        />
+                      </View>
 
-          {/* 备份策略设置卡片 */}
-          <View
-            style={[
-              styles.card,
-              theme.elevation.card,
-              {
-                backgroundColor: theme.colors.surfaceRaised,
-                borderRadius: theme.radius.lg,
-                padding: theme.spacing.md,
-                gap: theme.spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.policySwitchRow}>
-              <View style={styles.flexBody}>
-                <Text
-                  style={{
-                    color: theme.colors.text,
-                    fontSize: theme.fontSize.base,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  账本变动自动云备份
-                </Text>
-                <Text
-                  style={{
-                    color: theme.colors.textMuted,
-                    fontSize: theme.fontSize.xs,
-                    marginTop: 2,
-                  }}
-                >
-                  记账或改账后自动静默防抖上传，始终覆盖同一份自动备份文件，不占用历史快照名额
-                </Text>
-              </View>
-              <Switch
-                value={overview.config.autoBackupEnabled}
-                onValueChange={(val) => void handleToggleAutoBackup(val)}
-                trackColor={{
-                  false: theme.colors.borderStrong,
-                  true: theme.colors.action,
-                }}
-                thumbColor={theme.colors.surfaceRaised}
-              />
-            </View>
+                      <View style={styles.flexBody}>
+                        <View style={styles.titleBadgeRow}>
+                          <Text
+                            numberOfLines={1}
+                            style={{
+                              flexShrink: 1,
+                              color: theme.colors.text,
+                              fontSize: theme.fontSize.base,
+                              fontWeight: theme.fontWeight.semibold,
+                            }}
+                          >
+                            {endpoint.name}
+                          </Text>
+                          <StatusPill
+                            configured={isConfigured}
+                            enabled={endpoint.enabled}
+                            status={endpoint.lastStatus}
+                          />
+                        </View>
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: theme.colors.textMuted,
+                            fontSize: theme.fontSize.xs,
+                            marginTop: 2,
+                          }}
+                        >
+                          {subtitle}
+                        </Text>
+                      </View>
 
-            <View style={[styles.hairline, { backgroundColor: theme.colors.border }]} />
+                      {isConfigured ? (
+                        <Switch
+                          value={endpoint.enabled}
+                          onValueChange={(val) => void handleToggleEndpoint(endpoint.id, val)}
+                          trackColor={{
+                            false: theme.colors.borderStrong,
+                            true: theme.colors.action,
+                          }}
+                          thumbColor={theme.colors.surfaceRaised}
+                        />
+                      ) : null}
+                    </View>
 
-            <View style={{ gap: theme.spacing.sm }}>
-              <Text
-                style={{
-                  color: theme.colors.text,
-                  fontSize: theme.fontSize.sm,
-                  fontWeight: theme.fontWeight.semibold,
-                }}
-              >
-                历史快照保留上限
-              </Text>
-              <SlidingSegmentedControl
-                options={RETENTION_SEGMENT_OPTIONS}
-                value={String(overview.config.maxSnapshots)}
-                onChange={(next) => {
-                  const parsed = Number(next) as CloudRetentionLimit;
-                  void handleChangeRetention(parsed);
-                }}
-                fullWidth
-                height={40}
-                shape="pill"
-                trackTone="surface"
-                textSize="sm"
-              />
-            </View>
+                    <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
+                      {metaLine}
+                    </Text>
+
+                    {endpoint.lastStatus === 'error' && endpoint.lastError ? (
+                      <View
+                        style={[
+                          styles.errorStrip,
+                          {
+                            backgroundColor: theme.colors.expenseSubtle,
+                            borderLeftColor: theme.colors.expense,
+                            borderRadius: theme.radius.sm,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            color: theme.colors.expenseTextOnSubtle,
+                            fontSize: theme.fontSize.xs,
+                          }}
+                        >
+                          {endpoint.lastError}
+                        </Text>
+                      </View>
+                    ) : null}
+
+                    <View style={styles.actionBar}>
+                      <Button
+                        label="配置"
+                        variant="secondary"
+                        size="sm"
+                        onPress={() => {
+                          hapticLight();
+                          setActiveModal({
+                            kind: isWebDav ? 'webdav-config' : 'google-config',
+                            endpointId: endpoint.id,
+                          });
+                        }}
+                        style={styles.actionBtn}
+                      />
+                      {isConfigured ? (
+                        <>
+                          <Button
+                            label="备份"
+                            variant="secondary"
+                            size="sm"
+                            loading={backingUpTarget === endpoint.id}
+                            disabled={backingUpTarget !== null || downloadingText !== null}
+                            onPress={() => void handleBackupSingle(endpoint)}
+                            style={styles.actionBtn}
+                          />
+                          <Button
+                            label="快照"
+                            variant="secondary"
+                            size="sm"
+                            disabled={backingUpTarget !== null || downloadingText !== null}
+                            onPress={() => handleOpenSnapshots(endpoint)}
+                            style={styles.actionBtn}
+                          />
+                        </>
+                      ) : null}
+                    </View>
+                  </View>
+                );
+              })
+            )}
           </View>
         </ScrollView>
       )}
 
-      {/* 1. WebDAV 配置抽屉 */}
+      {/* 1. WebDAV 备份点配置抽屉 */}
       {overview ? (
         <WebDavConfigSheet
           visible={activeModal.kind === 'webdav-config'}
-          config={overview.config.webdav}
-          hasSavedPassword={overview.hasWebDavPassword}
+          endpoint={(editingWebDavItem?.endpoint as WebDavEndpoint | undefined) ?? null}
+          hasSavedPassword={editingWebDavItem?.hasCredentials ?? false}
           onClose={() => setActiveModal({ kind: 'none' })}
-          onTest={(input) => testWebDavSettings(input)}
+          onTest={(input) => testWebDavEndpoint(input)}
           onSave={handleSaveWebDav}
-          onRequestDisconnect={() => {
-            setModalError(null);
-            setActiveModal({ kind: 'confirm-disconnect', provider: 'webdav' });
-          }}
+          onRequestRemove={
+            editingWebDavItem
+              ? () => {
+                  setModalError(null);
+                  setActiveModal({
+                    kind: 'confirm-remove',
+                    endpoint: editingWebDavItem.endpoint,
+                  });
+                }
+              : undefined
+          }
         />
       ) : null}
 
-      {/* 2. Google Drive 授权配置抽屉 */}
+      {/* 2. Google Drive 备份点授权配置抽屉 */}
       {overview ? (
         <GoogleDriveConfigSheet
           visible={activeModal.kind === 'google-config'}
-          config={overview.config.googleDrive}
-          hasSavedTokens={overview.hasGoogleDriveTokens}
+          endpoint={(editingGoogleItem?.endpoint as GoogleDriveEndpoint | undefined) ?? null}
+          hasSavedTokens={editingGoogleItem?.hasCredentials ?? false}
           presetClientId={overview.presetGoogleClientId}
           onClose={() => setActiveModal({ kind: 'none' })}
           onAuthorize={handleAuthorizeGoogle}
-          onRequestDisconnect={() => {
-            setModalError(null);
-            setActiveModal({ kind: 'confirm-disconnect', provider: 'google-drive' });
-          }}
+          onRequestRemove={
+            editingGoogleItem
+              ? () => {
+                  setModalError(null);
+                  setActiveModal({
+                    kind: 'confirm-remove',
+                    endpoint: editingGoogleItem.endpoint,
+                  });
+                }
+              : undefined
+          }
         />
       ) : null}
 
-      {/* 3. 历史快照列表抽屉 */}
+      {/* 3. 快照列表抽屉 */}
       <CloudSnapshotsSheet
         visible={activeModal.kind === 'snapshots'}
-        provider={activeModal.kind === 'snapshots' ? activeModal.provider : null}
+        endpointName={activeModal.kind === 'snapshots' ? activeModal.endpoint.name : null}
         snapshots={snapshots}
         loading={snapshotsLoading}
         error={snapshotsError}
         onClose={() => setActiveModal({ kind: 'none' })}
         onRefresh={() => {
           if (activeModal.kind === 'snapshots') {
-            void loadSnapshotsForProvider(activeModal.provider);
+            void loadSnapshotsForEndpoint(activeModal.endpoint.id);
           }
         }}
         onRequestRestore={(snapshot) => {
           if (activeModal.kind === 'snapshots') {
-            void handleRequestRestoreSnapshot(activeModal.provider, snapshot);
+            void handleRequestRestoreSnapshot(activeModal.endpoint, snapshot);
           }
         }}
         onRequestDelete={(snapshot) => {
@@ -937,7 +814,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
             setModalError(null);
             setActiveModal({
               kind: 'confirm-delete-snapshot',
-              provider: activeModal.provider,
+              endpoint: activeModal.endpoint,
               snapshot,
             });
           }
@@ -950,7 +827,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
         title="确认用云端快照覆盖恢复？"
         message={
           activeModal.kind === 'confirm-restore'
-            ? `已从 ${providerDisplayName(activeModal.provider)} 下载并校验「${activeModal.snapshot.filename}」，确认后将完整替换当前账本与全部应用设置。`
+            ? `已从「${activeModal.endpoint.name}」下载并校验「${activeModal.snapshot.filename}」，确认后将完整替换当前账本与全部应用设置。`
             : ''
         }
         icon="cloud-download-outline"
@@ -1027,7 +904,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
         title="删除云端快照？"
         message={
           activeModal.kind === 'confirm-delete-snapshot'
-            ? `将从 ${providerDisplayName(activeModal.provider)} 永久删除「${activeModal.snapshot.filename}」，不影响本地账本数据。`
+            ? `将从「${activeModal.endpoint.name}」永久删除「${activeModal.snapshot.filename}」，不影响本地账本数据。`
             : ''
         }
         icon="trash-outline"
@@ -1044,18 +921,18 @@ export default function CloudBackupScreen(): React.JSX.Element {
         onConfirm={() => void handleConfirmDeleteSnapshot()}
       />
 
-      {/* 6. 断开云通道确认弹窗 */}
+      {/* 6. 删除备份点确认弹窗 */}
       <ConfirmDialog
-        visible={activeModal.kind === 'confirm-disconnect'}
+        visible={activeModal.kind === 'confirm-remove'}
         title={
-          activeModal.kind === 'confirm-disconnect'
-            ? `断开 ${providerDisplayName(activeModal.provider)}？`
+          activeModal.kind === 'confirm-remove'
+            ? `删除备份点「${activeModal.endpoint.name}」？`
             : ''
         }
-        message="将清除本机硬件安全存储中的凭据或授权令牌，已上传的云端历史快照会保留在你的网盘中。"
-        icon="unlink-outline"
+        message="将清除本机硬件安全存储中的凭据或授权令牌，已上传的云端备份文件会保留在你的网盘中。"
+        icon="trash-outline"
         tone="destructive"
-        confirmLabel="确认断开"
+        confirmLabel="确认删除"
         loading={modalBusy}
         error={modalError}
         onCancel={() => {
@@ -1064,7 +941,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
             setActiveModal({ kind: 'none' });
           }
         }}
-        onConfirm={() => void handleConfirmDisconnect()}
+        onConfirm={() => void handleConfirmRemove()}
       />
 
       {/* 7. 结果提示弹窗 */}
@@ -1094,15 +971,15 @@ function StatusPill({
 }): React.JSX.Element {
   const { theme } = useTheme();
 
-  let label = '未配置';
-  let bg = theme.colors.surfaceSunken;
-  let fg = theme.colors.textMuted;
+  let label = '缺凭据';
+  let bg = theme.colors.warningSubtle;
+  let fg = theme.colors.warningTextOnSubtle;
 
   if (configured) {
     if (!enabled) {
       label = '已暂停';
-      bg = theme.colors.warningSubtle;
-      fg = theme.colors.warningTextOnSubtle;
+      bg = theme.colors.surfaceSunken;
+      fg = theme.colors.textMuted;
     } else if (status === 'error') {
       label = '异常';
       bg = theme.colors.expenseSubtle;
@@ -1163,6 +1040,18 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
+  addRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  addPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
   providerHeader: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1198,15 +1087,6 @@ const styles = StyleSheet.create({
   },
   actionBtn: {
     flex: 1,
-  },
-  policySwitchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  hairline: {
-    height: StyleSheet.hairlineWidth,
   },
   previewBox: {},
 });

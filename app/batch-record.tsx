@@ -665,12 +665,7 @@ export default function BatchRecordScreen(): React.JSX.Element {
               >
                 点按模板 / 推荐追加一行
               </Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ gap: theme.spacing.sm }}
-              >
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
                 {quickItems.map((item) => (
                   <Pressable
                     key={item.id}
@@ -719,7 +714,7 @@ export default function BatchRecordScreen(): React.JSX.Element {
                     </Text>
                   </Pressable>
                 ))}
-              </ScrollView>
+              </View>
             </View>
           ) : null}
 

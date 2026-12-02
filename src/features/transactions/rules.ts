@@ -4,6 +4,7 @@ import { isTransferOnlyTemplate } from '../accounts/rules';
 import type { Account, AccountTemplateType } from '../accounts/types';
 import type { Category } from '../categories/types';
 import type {
+  AdjustmentKind,
   BalanceDelta,
   CategoryAccountMemory,
   CreateRepaymentInput,
@@ -17,6 +18,20 @@ import type {
 } from './types';
 
 export const MAX_TRANSACTION_NOTE_LENGTH = 120;
+
+/** 调账子类型中文展示标签 */
+export function formatAdjustmentKindLabel(kind: AdjustmentKind | null | undefined): string {
+  switch (kind) {
+    case 'settle':
+      return '平账';
+    case 'interest':
+      return '利息入账';
+    case 'opening':
+      return '期初余额';
+    default:
+      return '调账';
+  }
+}
 
 /** 手续费支出流水的默认备注（与还款记录经 feeOfId 关联，备注可自由修改） */
 export const REPAYMENT_FEE_NOTE = '还款手续费';
@@ -301,9 +316,12 @@ export function normalizeTransactionInput(input: CreateTransactionInput): Create
  * - refund：退款入账账户增加 amountCents（资金退回）
  * - transfer：转出账户扣减 amountCents，转入账户增加 amountCents
  * - repayment：负债账户（accountId）增加 amountCents（欠款减少）；若指定付款来源资产账户（toAccountId），同时扣减该资产账户 amountCents
+ * - adjustment：账户按有符号 adjustmentDeltaCents 变动（正数增余额/减欠款，负数减余额/增欠款）
  */
 export function computeBalanceDeltas(
-  tx: Pick<Transaction, 'type' | 'amountCents' | 'accountId' | 'toAccountId'>
+  tx: Pick<Transaction, 'type' | 'amountCents' | 'accountId' | 'toAccountId'> & {
+    adjustmentDeltaCents?: number | null;
+  }
 ): BalanceDelta[] {
   switch (tx.type) {
     case 'expense':
@@ -327,6 +345,13 @@ export function computeBalanceDeltas(
         deltas.push({ accountId: tx.toAccountId, deltaCents: -tx.amountCents });
       }
       return deltas;
+    }
+    case 'adjustment': {
+      const delta = tx.adjustmentDeltaCents;
+      if (typeof delta !== 'number' || !Number.isSafeInteger(delta) || delta === 0) {
+        throw new Error('调账记录缺少有效的变动差额');
+      }
+      return [{ accountId: tx.accountId, deltaCents: delta }];
     }
     default: {
       const exhaustive: never = tx.type;
@@ -365,7 +390,7 @@ export function mergeBalanceDeltas(deltas: readonly BalanceDelta[]): BalanceDelt
 
 /**
  * 权威月度统计规则：
- * - 转账与负债还款（无论是否指定转出资产账户）均不计入当月支出或收入。
+ * - 转账、负债还款（无论是否指定转出资产账户）与余额调账（平账 / 利息入账 / 期初余额）均不计入当月支出或收入。
  * - 退款抵扣当月支出（不虚增收入），月度净支出 = 支出 - 退款。
  * - 月度结余 = 当月收入 - 当月净支出。
  */

@@ -174,6 +174,7 @@ export async function importFullLedgerBackup(
             bankBranch: acc.bankBranch,
             openedOn: acc.openedOn,
             statementDay: acc.statementDay,
+            statementDayRule: acc.statementDayRule ?? 'next',
             repaymentDay: acc.repaymentDay,
             creditLimitCents: acc.creditLimitCents,
             counterparty: acc.counterparty,
@@ -243,8 +244,10 @@ export async function importFullLedgerBackup(
           await tx.run(
             `INSERT INTO transactions (
                id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
-               fee_of_id, cycle_statement_date, counterparty, occurred_on, note, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               fee_of_id, cycle_statement_date, counterparty,
+               adjustment_kind, adjustment_delta_cents, balance_before_cents, balance_after_cents,
+               occurred_on, note, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               txRow.id,
               txRow.type,
@@ -256,6 +259,10 @@ export async function importFullLedgerBackup(
               txRow.feeOfId,
               txRow.cycleStatementDate,
               txRow.counterparty,
+              txRow.adjustmentKind,
+              txRow.adjustmentDeltaCents,
+              txRow.balanceBeforeCents,
+              txRow.balanceAfterCents,
               txRow.occurredOn,
               txRow.note,
               txRow.createdAt,

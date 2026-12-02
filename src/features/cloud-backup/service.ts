@@ -1,5 +1,10 @@
 import type { SqlExecutor } from '../../db/types';
-import { logDebug, logDiagnostic, logWarn, traceWriteOperation } from '../../shared/diagnostics/logger';
+import {
+  logDebug,
+  logDiagnostic,
+  logWarn,
+  traceWriteOperation,
+} from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import type { ThemePreference } from '../../theme/theme-context';
 import {
@@ -9,10 +14,7 @@ import {
 } from '../export/service';
 import type { ValidatedLedgerImport } from '../export/types';
 import { getAppSetting, setAppSetting } from '../settings/repository';
-import {
-  getCloudBackupConfig,
-  saveCloudBackupConfig,
-} from './config-repository';
+import { getCloudBackupConfig, saveCloudBackupConfig } from './config-repository';
 import {
   authorizeGoogleDriveAccount,
   deleteGoogleDriveSnapshot,
@@ -26,23 +28,29 @@ import {
 import {
   AUTO_CLOUD_SNAPSHOT_FILENAME,
   buildCloudSnapshotFilename,
-  isValidRetentionLimit,
+  GOOGLE_DRIVE_FOLDER_NAME,
+  inferWebDavEndpointName,
+  normalizeCloudEndpointName,
   normalizeGoogleClientId,
+  normalizeGoogleDriveFolderName,
   normalizeWebDavDirectory,
   normalizeWebDavServerUrl,
-  selectSnapshotsToPrune,
 } from './rules';
 import type {
   CloudBackupConfig,
   CloudBackupDeps,
+  CloudBackupEndpoint,
+  CloudBackupEndpointOverview,
   CloudBackupOverview,
   CloudBackupRunResult,
   CloudCredentialStore,
   CloudProviderId,
-  CloudRetentionLimit,
   CloudSnapshotItem,
+  ConnectGoogleDriveEndpointInput,
+  GoogleDriveEndpoint,
   GoogleOAuthRuntime,
-  SaveWebDavInput,
+  SaveWebDavEndpointInput,
+  WebDavEndpoint,
 } from './types';
 import {
   deleteWebDavSnapshot,
@@ -106,38 +114,27 @@ function resolvePresetGoogleClientId(deps?: CloudBackupDeps): string {
   return typeof raw === 'string' ? raw.trim() : '';
 }
 
-function getEffectiveGoogleClientId(config: CloudBackupConfig, presetClientId: string): string {
-  const custom = config.googleDrive.clientId.trim();
+function getEffectiveGoogleClientId(
+  endpoint: Pick<GoogleDriveEndpoint, 'clientId'>,
+  presetClientId: string
+): string {
+  const custom = endpoint.clientId.trim();
   return custom || presetClientId;
 }
 
-function getReadyProviders(
+function findEndpointOrThrow(
   config: CloudBackupConfig,
-  hasWebDavPassword: boolean,
-  hasGoogleDriveTokens: boolean,
-  presetClientId: string
-): CloudProviderId[] {
-  const list: CloudProviderId[] = [];
-  if (
-    config.webdav.enabled &&
-    config.webdav.serverUrl.trim().length > 0 &&
-    config.webdav.username.trim().length > 0 &&
-    hasWebDavPassword
-  ) {
-    list.push('webdav');
+  endpointId: string
+): CloudBackupEndpoint {
+  const endpoint = config.endpoints.find((item) => item.id === endpointId);
+  if (!endpoint) {
+    throw new Error('未找到对应的云备份点，可能已被删除');
   }
-  if (
-    config.googleDrive.enabled &&
-    hasGoogleDriveTokens &&
-    getEffectiveGoogleClientId(config, presetClientId).length > 0
-  ) {
-    list.push('google-drive');
-  }
-  return list;
+  return endpoint;
 }
 
 /**
- * 读取云备份总览状态（含非敏感配置、安全凭据就绪标记与已启用通道列表）。
+ * 读取全部云备份点总览状态（含非敏感配置、各备份点硬件凭据就绪标记与已启用就绪备份点列表）。
  */
 export async function getCloudBackupOverview(
   db: SqlExecutor,
@@ -145,31 +142,47 @@ export async function getCloudBackupOverview(
 ): Promise<CloudBackupOverview> {
   const credentials = await resolveCredentials(deps);
   const presetGoogleClientId = resolvePresetGoogleClientId(deps);
-  const [config, webdavPwd, googleTokens] = await Promise.all([
-    getCloudBackupConfig(db),
-    credentials.getWebDavPassword(),
-    credentials.getGoogleDriveTokens(),
-  ]);
+  const config = await getCloudBackupConfig(db);
 
-  const hasWebDavPassword = typeof webdavPwd === 'string' && webdavPwd.length > 0;
-  const hasGoogleDriveTokens = googleTokens !== null;
+  const endpoints: CloudBackupEndpointOverview[] = await Promise.all(
+    config.endpoints.map(async (endpoint) => {
+      if (endpoint.provider === 'webdav') {
+        const pwd = await credentials.getWebDavPassword(endpoint.id);
+        const hasCredentials = typeof pwd === 'string' && pwd.length > 0;
+        const isConfigured =
+          endpoint.serverUrl.trim().length > 0 &&
+          endpoint.username.trim().length > 0 &&
+          hasCredentials;
+        return {
+          endpoint,
+          hasCredentials,
+          isConfigured,
+          isReady: endpoint.enabled && isConfigured,
+        };
+      }
+      const tokens = await credentials.getGoogleDriveTokens(endpoint.id);
+      const hasCredentials = tokens !== null;
+      const isConfigured =
+        hasCredentials && getEffectiveGoogleClientId(endpoint, presetGoogleClientId).length > 0;
+      return {
+        endpoint,
+        hasCredentials,
+        isConfigured,
+        isReady: endpoint.enabled && isConfigured,
+      };
+    })
+  );
 
   return {
     config,
-    hasWebDavPassword,
-    hasGoogleDriveTokens,
+    endpoints,
     presetGoogleClientId,
-    readyProviders: getReadyProviders(
-      config,
-      hasWebDavPassword,
-      hasGoogleDriveTokens,
-      presetGoogleClientId
-    ),
+    readyEndpoints: endpoints.filter((item) => item.isReady).map((item) => item.endpoint),
   };
 }
 
 async function resolveWebDavParamsFromInput(
-  input: SaveWebDavInput,
+  input: SaveWebDavEndpointInput,
   credentials: CloudCredentialStore
 ): Promise<WebDavConnectionParams> {
   const serverUrl = normalizeWebDavServerUrl(input.serverUrl, input.allowInsecureHttp);
@@ -180,8 +193,8 @@ async function resolveWebDavParamsFromInput(
   }
 
   let password = input.password ?? '';
-  if (!password) {
-    password = (await credentials.getWebDavPassword()) ?? '';
+  if (!password && input.id) {
+    password = (await credentials.getWebDavPassword(input.id)) ?? '';
   }
   if (!password) {
     throw new Error('请输入 WebDAV 密码或应用专用密码');
@@ -197,17 +210,23 @@ async function resolveWebDavParamsFromInput(
 }
 
 /**
- * 测试 WebDAV 连接（支持在编辑页留空密码时复用已安全保存的原密码）。
+ * 测试 WebDAV 备份点连接（编辑已有备份点留空密码时自动复用其加密保存的原密码）。
  */
-export async function testWebDavSettings(
-  input: SaveWebDavInput,
+export async function testWebDavEndpoint(
+  input: SaveWebDavEndpointInput,
   deps?: CloudBackupDeps
 ): Promise<void> {
   return traceWriteOperation({
     module: 'cloud-backup',
     event: 'webdav_tested',
-    message: '测试 WebDAV 连接',
-    context: () => ({ input: { allowInsecureHttp: input.allowInsecureHttp, remoteDirectory: input.remoteDirectory } }),
+    message: '测试 WebDAV 备份点连接',
+    context: () => ({
+      input: {
+        endpointId: input.id ?? null,
+        allowInsecureHttp: input.allowInsecureHttp,
+        remoteDirectory: input.remoteDirectory,
+      },
+    }),
     run: async (step) => {
       const credentials = await resolveCredentials(deps);
       const params = await resolveWebDavParamsFromInput(input, credentials);
@@ -219,100 +238,85 @@ export async function testWebDavSettings(
 }
 
 /**
- * 保存 WebDAV 配置：非敏感参数写入 SQLite app_settings，密码独立存入 SecureStore。
+ * 新增或编辑一个 WebDAV 备份点：非敏感参数写入 SQLite app_settings，密码独立存入 SecureStore。
  */
-export async function saveWebDavSettings(
+export async function saveWebDavEndpoint(
   db: SqlExecutor,
-  input: SaveWebDavInput,
+  input: SaveWebDavEndpointInput,
   deps?: CloudBackupDeps
-): Promise<CloudBackupConfig> {
+): Promise<{ config: CloudBackupConfig; endpoint: WebDavEndpoint }> {
+  let targetId = input.id ?? '';
   return traceWriteOperation({
     module: 'cloud-backup',
-    event: 'webdav_saved',
-    message: '保存 WebDAV 配置',
-    context: () => ({ input: { enabled: input.enabled ?? true, passwordChanged: Boolean(input.password) } }),
+    event: input.id ? 'webdav_updated' : 'webdav_added',
+    message: input.id ? '更新 WebDAV 备份点' : '新增 WebDAV 备份点',
+    context: () => ({
+      input: {
+        endpointId: targetId || null,
+        enabled: input.enabled ?? true,
+        passwordChanged: Boolean(input.password),
+      },
+    }),
     run: async (step) => {
       const credentials = await resolveCredentials(deps);
       const params = await resolveWebDavParamsFromInput(input, credentials);
       const current = await getCloudBackupConfig(db);
 
+      const existing = input.id
+        ? current.endpoints.find(
+            (item): item is WebDavEndpoint => item.id === input.id && item.provider === 'webdav'
+          )
+        : undefined;
+      const endpointId = existing?.id ?? createId('ep');
+      targetId = endpointId;
+
       if (input.password && input.password.length > 0) {
-        await credentials.setWebDavPassword(input.password);
+        await credentials.setWebDavPassword(endpointId, input.password);
+        step('保存加密密码');
       }
 
-      const next: CloudBackupConfig = {
-        ...current,
-        webdav: {
-          ...current.webdav,
-          enabled: input.enabled ?? true,
-          serverUrl: params.serverUrl,
-          username: params.username,
-          remoteDirectory: params.remoteDirectory,
-          allowInsecureHttp: params.allowInsecureHttp,
-          lastError: null,
-        },
+      const endpoint: WebDavEndpoint = {
+        id: endpointId,
+        provider: 'webdav',
+        name: normalizeCloudEndpointName(input.name, inferWebDavEndpointName(params.serverUrl)),
+        enabled: input.enabled ?? existing?.enabled ?? true,
+        serverUrl: params.serverUrl,
+        username: params.username,
+        remoteDirectory: params.remoteDirectory,
+        allowInsecureHttp: params.allowInsecureHttp,
+        lastBackupAt: existing?.lastBackupAt ?? null,
+        lastStatus: existing?.lastStatus === 'error' ? 'idle' : (existing?.lastStatus ?? 'idle'),
+        lastError: null,
       };
+
+      const nextEndpoints = existing
+        ? current.endpoints.map((item) => (item.id === endpointId ? endpoint : item))
+        : [...current.endpoints, endpoint];
+
+      const next: CloudBackupConfig = { endpoints: nextEndpoints };
       await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
-      return next;
+      return { config: next, endpoint };
     },
   });
 }
 
 /**
- * 断开 WebDAV 并彻底清除 SecureStore 中保存的密码。
+ * 新增或重新授权一个 Google Drive 备份点（OAuth 2.0 PKCE），按备份点 ID 独立保存加密令牌。
  */
-export async function disconnectWebDav(
+export async function connectGoogleDriveEndpoint(
   db: SqlExecutor,
+  input: ConnectGoogleDriveEndpointInput,
   deps?: CloudBackupDeps
-): Promise<CloudBackupConfig> {
+): Promise<{ config: CloudBackupConfig; endpoint: GoogleDriveEndpoint }> {
+  let targetId = input.id ?? '';
   let beforeEnabled: boolean | null = null;
-  return traceWriteOperation({
-    module: 'cloud-backup',
-    event: 'webdav_disconnected',
-    message: '断开 WebDAV',
-    level: 'warn',
-    context: () => ({
-      before: { webdavEnabled: beforeEnabled },
-      after: { webdavEnabled: false },
-    }),
-    run: async (step) => {
-      const credentials = await resolveCredentials(deps);
-      await credentials.deleteWebDavPassword();
-      step('清除 WebDAV 本地加密密码');
-      const current = await getCloudBackupConfig(db);
-      beforeEnabled = current.webdav.enabled;
-      const next: CloudBackupConfig = {
-        ...current,
-        webdav: {
-          ...current.webdav,
-          enabled: false,
-          lastStatus: 'idle',
-          lastError: null,
-        },
-      };
-      await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
-      return next;
-    },
-  });
-}
-
-/**
- * 执行 Google Drive OAuth 2.0 PKCE 登录授权并持久化令牌与账号信息。
- */
-export async function connectGoogleDrive(
-  db: SqlExecutor,
-  input: { clientId?: string },
-  deps?: CloudBackupDeps
-): Promise<CloudBackupConfig> {
-  let beforeEnabled: boolean | null = null;
-  let afterEnabled = true;
   return traceWriteOperation({
     module: 'cloud-backup',
     event: 'google_drive_connected',
-    message: '授权 Google Drive',
+    message: input.id ? '更新 Google Drive 备份点授权' : '新增 Google Drive 备份点',
     context: () => ({
-      before: { googleDriveEnabled: beforeEnabled },
-      after: { googleDriveEnabled: afterEnabled },
+      before: { endpointId: targetId || null, enabled: beforeEnabled },
+      after: { endpointId: targetId || null, enabled: true },
     }),
     run: async (step) => {
       const presetClientId = resolvePresetGoogleClientId(deps);
@@ -321,12 +325,25 @@ export async function connectGoogleDrive(
         resolveGoogleOAuthRuntime(deps),
         getCloudBackupConfig(db),
       ]);
-      beforeEnabled = current.googleDrive.enabled;
+
+      const existing = input.id
+        ? current.endpoints.find(
+            (item): item is GoogleDriveEndpoint =>
+              item.id === input.id && item.provider === 'google-drive'
+          )
+        : undefined;
+      beforeEnabled = existing?.enabled ?? null;
+
+      const folderName = normalizeGoogleDriveFolderName(
+        input.folderName ?? existing?.folderName ?? GOOGLE_DRIVE_FOLDER_NAME
+      );
 
       const rawClientId =
         input.clientId !== undefined && input.clientId.trim().length > 0
           ? input.clientId.trim()
-          : getEffectiveGoogleClientId(current, presetClientId);
+          : existing
+            ? getEffectiveGoogleClientId(existing, presetClientId)
+            : presetClientId;
       const normalizedClientId = normalizeGoogleClientId(rawClientId);
 
       const authResult = await authorizeGoogleDriveAccount({
@@ -337,77 +354,76 @@ export async function connectGoogleDrive(
       });
       step('完成 OAuth PKCE 授权');
 
-      await credentials.setGoogleDriveTokens(authResult.tokens);
+      const endpointId = existing?.id ?? createId('ep');
+      targetId = endpointId;
+
+      await credentials.setGoogleDriveTokens(endpointId, authResult.tokens);
       step('保存加密 OAuth 令牌');
 
-      // 若切换了不同 Google 账号，清空旧 folderId 缓存避免跨号引用
       const isDifferentAccount =
-        current.googleDrive.accountEmail !== null &&
+        existing !== undefined &&
+        existing.accountEmail !== null &&
         authResult.accountEmail !== null &&
-        current.googleDrive.accountEmail !== authResult.accountEmail;
+        existing.accountEmail !== authResult.accountEmail;
+      const isDifferentFolder = existing !== undefined && existing.folderName !== folderName;
 
-      const next: CloudBackupConfig = {
-        ...current,
-        googleDrive: {
-          ...current.googleDrive,
-          enabled: true,
-          clientId: input.clientId !== undefined ? input.clientId.trim() : current.googleDrive.clientId,
-          accountEmail: authResult.accountEmail,
-          accountName: authResult.accountName,
-          folderId: isDifferentAccount ? null : current.googleDrive.folderId,
-          lastError: null,
-        },
+      const endpoint: GoogleDriveEndpoint = {
+        id: endpointId,
+        provider: 'google-drive',
+        name: normalizeCloudEndpointName(
+          input.name,
+          existing?.name || authResult.accountEmail || 'Google Drive'
+        ),
+        enabled: true,
+        clientId:
+          input.clientId !== undefined ? input.clientId.trim() : (existing?.clientId ?? ''),
+        accountEmail: authResult.accountEmail,
+        accountName: authResult.accountName,
+        folderName,
+        folderId:
+          isDifferentAccount || isDifferentFolder ? null : (existing?.folderId ?? null),
+        lastBackupAt: existing?.lastBackupAt ?? null,
+        lastStatus: existing?.lastStatus === 'error' ? 'idle' : (existing?.lastStatus ?? 'idle'),
+        lastError: null,
       };
-      afterEnabled = next.googleDrive.enabled;
+
+      const nextEndpoints = existing
+        ? current.endpoints.map((item) => (item.id === endpointId ? endpoint : item))
+        : [...current.endpoints, endpoint];
+
+      const next: CloudBackupConfig = { endpoints: nextEndpoints };
       await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
-      return next;
+      return { config: next, endpoint };
     },
   });
 }
 
 /**
- * 断开 Google Drive：尽力吊销远端令牌、清除 SecureStore 令牌并重置账号连接状态。
+ * 启停指定备份点（仅控制是否参与同步备份，保留已存配置与加密凭据）。
  */
-export async function disconnectGoogleDrive(
+export async function setCloudEndpointEnabled(
   db: SqlExecutor,
-  deps?: CloudBackupDeps
+  endpointId: string,
+  enabled: boolean
 ): Promise<CloudBackupConfig> {
   let beforeEnabled: boolean | null = null;
   return traceWriteOperation({
     module: 'cloud-backup',
-    event: 'google_drive_disconnected',
-    message: '断开 Google Drive',
-    level: 'warn',
+    event: 'endpoint_toggled',
+    message: enabled ? '启用云备份点' : '暂停云备份点',
     context: () => ({
-      before: { googleDriveEnabled: beforeEnabled },
-      after: { googleDriveEnabled: false },
+      endpointId,
+      before: { enabled: beforeEnabled },
+      after: { enabled },
     }),
     run: async (step) => {
-      const credentials = await resolveCredentials(deps);
-      const existingTokens = await credentials.getGoogleDriveTokens();
-      if (existingTokens) {
-        await revokeGoogleDriveToken(
-          existingTokens.refreshToken || existingTokens.accessToken,
-          deps?.fetchFn ?? fetch
-        );
-        step('吊销远端令牌');
-      }
-      await credentials.deleteGoogleDriveTokens();
-      step('清除本地加密令牌');
-
       const current = await getCloudBackupConfig(db);
-      beforeEnabled = current.googleDrive.enabled;
+      const target = findEndpointOrThrow(current, endpointId);
+      beforeEnabled = target.enabled;
       const next: CloudBackupConfig = {
-        ...current,
-        googleDrive: {
-          ...current.googleDrive,
-          enabled: false,
-          accountEmail: null,
-          accountName: null,
-          folderId: null,
-          lastStatus: 'idle',
-          lastError: null,
-        },
+        endpoints: current.endpoints.map((item) =>
+          item.id === endpointId ? { ...item, enabled } : item
+        ),
       };
       await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
       return next;
@@ -416,46 +432,47 @@ export async function disconnectGoogleDrive(
 }
 
 /**
- * 更新云备份全局策略（自动云备份开关、历史快照保留上限、单通道开关）。
+ * 删除指定备份点并彻底清除其硬件安全存储中的凭据/令牌（Google Drive 会尽力吊销远端令牌；远端已上传快照不受影响）。
  */
-export async function updateCloudBackupPolicy(
+export async function removeCloudEndpoint(
   db: SqlExecutor,
-  patch: {
-    autoBackupEnabled?: boolean;
-    maxSnapshots?: CloudRetentionLimit;
-    webdavEnabled?: boolean;
-    googleDriveEnabled?: boolean;
-  }
+  endpointId: string,
+  deps?: CloudBackupDeps
 ): Promise<CloudBackupConfig> {
+  let removedProvider: CloudProviderId | null = null;
   return traceWriteOperation({
     module: 'cloud-backup',
-    event: 'backup_policy_updated',
-    message: '更新云备份策略',
-    context: () => ({ input: patch }),
+    event: 'endpoint_removed',
+    message: '删除云备份点',
+    level: 'warn',
+    context: () => ({
+      endpointId,
+      provider: removedProvider,
+    }),
     run: async (step) => {
+      const credentials = await resolveCredentials(deps);
       const current = await getCloudBackupConfig(db);
+      const target = findEndpointOrThrow(current, endpointId);
+      removedProvider = target.provider;
+
+      if (target.provider === 'webdav') {
+        await credentials.deleteWebDavPassword(endpointId);
+        step('清除 WebDAV 本地加密密码');
+      } else {
+        const existingTokens = await credentials.getGoogleDriveTokens(endpointId);
+        if (existingTokens) {
+          await revokeGoogleDriveToken(
+            existingTokens.refreshToken || existingTokens.accessToken,
+            deps?.fetchFn ?? fetch
+          );
+          step('吊销远端令牌');
+        }
+        await credentials.deleteGoogleDriveTokens(endpointId);
+        step('清除本地加密令牌');
+      }
+
       const next: CloudBackupConfig = {
-        ...current,
-        autoBackupEnabled:
-          patch.autoBackupEnabled !== undefined
-            ? patch.autoBackupEnabled
-            : current.autoBackupEnabled,
-        maxSnapshots:
-          patch.maxSnapshots !== undefined && isValidRetentionLimit(patch.maxSnapshots)
-            ? patch.maxSnapshots
-            : current.maxSnapshots,
-        webdav: {
-          ...current.webdav,
-          enabled:
-            patch.webdavEnabled !== undefined ? patch.webdavEnabled : current.webdav.enabled,
-        },
-        googleDrive: {
-          ...current.googleDrive,
-          enabled:
-            patch.googleDriveEnabled !== undefined
-              ? patch.googleDriveEnabled
-              : current.googleDrive.enabled,
-        },
+        endpoints: current.endpoints.filter((item) => item.id !== endpointId),
       };
       await saveCloudBackupConfig(db, next, undefined, { mergeInto: step });
       return next;
@@ -464,32 +481,32 @@ export async function updateCloudBackupPolicy(
 }
 
 async function getStoredWebDavParams(
-  config: CloudBackupConfig,
+  endpoint: WebDavEndpoint,
   credentials: CloudCredentialStore
 ): Promise<WebDavConnectionParams> {
-  const password = await credentials.getWebDavPassword();
-  if (!config.webdav.serverUrl.trim() || !config.webdav.username.trim() || !password) {
-    throw new Error('WebDAV 尚未完成配置，请先填写服务器与凭据');
+  const password = await credentials.getWebDavPassword(endpoint.id);
+  if (!endpoint.serverUrl.trim() || !endpoint.username.trim() || !password) {
+    throw new Error('该 WebDAV 备份点尚未完成配置，请先填写服务器与凭据');
   }
   return {
-    serverUrl: config.webdav.serverUrl,
-    username: config.webdav.username,
+    serverUrl: endpoint.serverUrl,
+    username: endpoint.username,
     password,
-    remoteDirectory: config.webdav.remoteDirectory,
-    allowInsecureHttp: config.webdav.allowInsecureHttp,
+    remoteDirectory: endpoint.remoteDirectory,
+    allowInsecureHttp: endpoint.allowInsecureHttp,
   };
 }
 
 async function resolveGoogleSession(
-  db: SqlExecutor,
-  config: CloudBackupConfig,
+  endpoint: GoogleDriveEndpoint,
   credentials: CloudCredentialStore,
   deps?: CloudBackupDeps
-): Promise<{ accessToken: string; folderId: string }> {
+): Promise<{ accessToken: string; folderId: string; folderIdChanged: boolean }> {
   const fetchFn = deps?.fetchFn ?? fetch;
   const presetClientId = resolvePresetGoogleClientId(deps);
-  const clientId = getEffectiveGoogleClientId(config, presetClientId);
+  const clientId = getEffectiveGoogleClientId(endpoint, presetClientId);
   const accessToken = await ensureValidGoogleAccessToken({
+    endpointId: endpoint.id,
     clientId,
     credentials,
     fetchFn,
@@ -497,254 +514,304 @@ async function resolveGoogleSession(
   });
   const folderId = await ensureGoogleDriveFolder(
     accessToken,
-    config.googleDrive.folderId,
-    fetchFn
+    endpoint.folderId,
+    fetchFn,
+    endpoint.folderName
   );
+  return {
+    accessToken,
+    folderId,
+    folderIdChanged: folderId !== endpoint.folderId,
+  };
+}
 
-  if (folderId !== config.googleDrive.folderId) {
-    const latest = await getCloudBackupConfig(db);
-    await saveCloudBackupConfig(
-      db,
-      {
-        ...latest,
-        googleDrive: {
-          ...latest.googleDrive,
-          folderId,
-        },
-      },
-      undefined,
-      { silent: true }
-    );
-  }
-
-  return { accessToken, folderId };
+async function persistGoogleFolderIdIfChanged(
+  db: SqlExecutor,
+  endpointId: string,
+  folderId: string
+): Promise<void> {
+  const latest = await getCloudBackupConfig(db);
+  const nextEndpoints = latest.endpoints.map((item) =>
+    item.id === endpointId && item.provider === 'google-drive'
+      ? { ...item, folderId }
+      : item
+  );
+  await saveCloudBackupConfig(db, { endpoints: nextEndpoints }, undefined, { silent: true });
 }
 
 export type CloudBackupMode = 'manual' | 'auto';
 
-/** 诊断快照：云通道备份状态（仅时间与状态，绝不携带服务器地址/用户名/凭据） */
-function cloudChannelStateSnapshot(
-  config: CloudBackupConfig,
-  provider: CloudProviderId
-): Record<string, unknown> {
-  const channel = provider === 'webdav' ? config.webdav : config.googleDrive;
+/** 诊断快照：备份点同步状态（仅 ID、类型、时间与状态，绝不携带 URL/账号/邮箱/凭据） */
+function endpointStateSnapshot(endpoint: CloudBackupEndpoint): Record<string, unknown> {
   return {
-    lastBackupAt: channel.lastBackupAt,
-    lastStatus: channel.lastStatus,
-    lastError: channel.lastError,
+    endpointId: endpoint.id,
+    provider: endpoint.provider,
+    lastBackupAt: endpoint.lastBackupAt,
+    lastStatus: endpoint.lastStatus,
+    lastError: endpoint.lastError,
   };
 }
 
-/**
- * 向指定云通道执行一次完整账本快照备份。
- * - 手动模式：生成带 UTC 时间戳的新快照，并按策略裁剪历史快照；
- * - 自动模式：始终覆盖固定单文件 `ZeroTally-auto.json`，不产生历史快照、不裁剪手动快照。
- */
-export async function backupToCloudProvider(
-  db: SqlExecutor,
-  provider: CloudProviderId,
-  deps?: CloudBackupDeps,
-  mode: CloudBackupMode = 'manual'
-): Promise<CloudBackupRunResult> {
+interface EndpointUploadOutcome {
+  endpointId: string;
+  result: CloudBackupRunResult;
+  syncedAt?: string;
+  updatedFolderId?: string;
+  beforeState: Record<string, unknown>;
+  steps: Record<string, unknown>[];
+  durationMs: number;
+}
+
+async function uploadArtifactToEndpoint(
+  endpoint: CloudBackupEndpoint,
+  artifact: { content: string; transactionCount: number },
+  filename: string,
+  mode: CloudBackupMode,
+  now: Date,
+  credentials: CloudCredentialStore,
+  deps?: CloudBackupDeps
+): Promise<EndpointUploadOutcome> {
   const fetchFn = deps?.fetchFn ?? fetch;
-  const nowFn = deps?.now ?? (() => new Date());
-  const now = nowFn();
   const startedAt = Date.now();
+  const beforeState = endpointStateSnapshot(endpoint);
   const steps: Record<string, unknown>[] = [];
   const step = (name: string, detail?: Record<string, unknown>): void => {
     steps.push({ step: name, ok: true, ...(detail ?? {}) });
   };
-  const credentials = await resolveCredentials(deps);
-  const config = await getCloudBackupConfig(db);
-  const beforeState = cloudChannelStateSnapshot(config, provider);
 
   try {
-    const artifact = await generateLedgerExport(db, now, { mergeInto: step });
-    const filename =
-      mode === 'auto' ? AUTO_CLOUD_SNAPSHOT_FILENAME : buildCloudSnapshotFilename(now);
-    let prunedCount = 0;
+    let updatedFolderId: string | undefined;
 
-    if (provider === 'webdav') {
-      const params = await getStoredWebDavParams(config, credentials);
+    if (endpoint.provider === 'webdav') {
+      const params = await getStoredWebDavParams(endpoint, credentials);
       await uploadWebDavSnapshot(params, filename, artifact.content, fetchFn);
       step('上传快照', { filename });
-
-      if (mode === 'manual' && config.maxSnapshots > 0) {
-        try {
-          const allSnapshots = await listWebDavSnapshots(params, fetchFn);
-          const toPrune = selectSnapshotsToPrune(allSnapshots, config.maxSnapshots);
-          for (const stale of toPrune) {
-            await deleteWebDavSnapshot(params, stale.filename, fetchFn);
-            prunedCount += 1;
-          }
-          step('裁剪历史快照', { prunedCount });
-        } catch (err) {
-          // 历史清理失败不影响本次备份成功，但须留痕
-          steps.push({ step: '裁剪历史快照', ok: false, prunedCount, error: String(err) });
-        }
-      }
     } else {
-      const { accessToken, folderId } = await resolveGoogleSession(
-        db,
-        config,
-        credentials,
-        deps
-      );
+      const session = await resolveGoogleSession(endpoint, credentials, deps);
+      if (session.folderIdChanged) {
+        updatedFolderId = session.folderId;
+      }
       await uploadGoogleDriveSnapshot({
-        accessToken,
-        folderId,
+        accessToken: session.accessToken,
+        folderId: session.folderId,
         filename,
         content: artifact.content,
         fetchFn,
         replaceExisting: mode === 'auto',
       });
       step('上传快照', { filename });
-
-      if (mode === 'manual' && config.maxSnapshots > 0) {
-        try {
-          const allSnapshots = await listGoogleDriveSnapshots(accessToken, folderId, fetchFn);
-          const toPrune = selectSnapshotsToPrune(allSnapshots, config.maxSnapshots);
-          for (const stale of toPrune) {
-            await deleteGoogleDriveSnapshot(accessToken, stale.id, fetchFn);
-            prunedCount += 1;
-          }
-          step('裁剪历史快照', { prunedCount });
-        } catch (err) {
-          // 历史清理失败不影响本次备份成功，但须留痕
-          steps.push({ step: '裁剪历史快照', ok: false, prunedCount, error: String(err) });
-        }
-      }
     }
 
-    const latest = await getCloudBackupConfig(db);
     const syncedAt = now.toISOString();
-    const updated: CloudBackupConfig =
-      provider === 'webdav'
-        ? {
-            ...latest,
-            webdav: {
-              ...latest.webdav,
-              lastBackupAt: syncedAt,
-              lastStatus: 'success',
-              lastError: null,
-            },
-          }
-        : {
-            ...latest,
-            googleDrive: {
-              ...latest.googleDrive,
-              lastBackupAt: syncedAt,
-              lastStatus: 'success',
-              lastError: null,
-            },
-          };
-    await saveCloudBackupConfig(db, updated, syncedAt, { silent: true });
-    step('落库备份状态', { syncedAt });
-
-    logDiagnostic('info', 'cloud-backup', `backup_${mode}_success`, '云备份完成', {
-      provider,
-      filename,
-      prunedCount,
-      transactionCount: artifact.transactionCount,
-      before: beforeState,
-      after: cloudChannelStateSnapshot(updated, provider),
+    return {
+      endpointId: endpoint.id,
+      result: {
+        endpointId: endpoint.id,
+        endpointName: endpoint.name,
+        provider: endpoint.provider,
+        ok: true,
+        filename,
+        transactionCount: artifact.transactionCount,
+      },
+      syncedAt,
+      updatedFolderId,
+      beforeState,
       steps,
       durationMs: Date.now() - startedAt,
-    });
-
-    return {
-      provider,
-      ok: true,
-      filename,
-      prunedCount,
-      transactionCount: artifact.transactionCount,
     };
   } catch (err) {
     const message = err instanceof Error ? err.message : '云备份失败';
-    const latest = await getCloudBackupConfig(db);
-    const updated: CloudBackupConfig =
-      provider === 'webdav'
-        ? {
-            ...latest,
-            webdav: {
-              ...latest.webdav,
-              lastStatus: 'error',
-              lastError: message,
-            },
-          }
-        : {
-            ...latest,
-            googleDrive: {
-              ...latest.googleDrive,
-              lastStatus: 'error',
-              lastError: message,
-            },
-          };
-    await saveCloudBackupConfig(db, updated, undefined, { silent: true });
-
-    // 降级事件（备份失败待重试）按分级语义记 warn，单条聚合含失败步骤与前后状态
     steps.push({ step: '备份失败', ok: false, error: message });
-    logWarn('cloud-backup', 'backup_failed', '云备份失败', {
-      provider,
-      mode,
-      error: message,
-      before: beforeState,
-      after: cloudChannelStateSnapshot(updated, provider),
+    return {
+      endpointId: endpoint.id,
+      result: {
+        endpointId: endpoint.id,
+        endpointName: endpoint.name,
+        provider: endpoint.provider,
+        ok: false,
+        error: message,
+      },
+      beforeState,
       steps,
       durationMs: Date.now() - startedAt,
-    });
-
-    return {
-      provider,
-      ok: false,
-      prunedCount: 0,
-      error: message,
     };
   }
 }
 
-/**
- * 向全部已启用且凭据就绪的云通道执行一次备份。
- */
-export async function backupToAllEnabledProviders(
+async function commitEndpointOutcomes(
   db: SqlExecutor,
-  deps?: CloudBackupDeps
-): Promise<CloudBackupRunResult[]> {
-  const overview = await getCloudBackupOverview(db, deps);
-  if (overview.readyProviders.length === 0) {
-    throw new Error('请先配置并启用至少一个云备份通道（WebDAV 或 Google Drive）');
+  outcomes: readonly EndpointUploadOutcome[],
+  mode: CloudBackupMode,
+  exportStep: Record<string, unknown>[]
+): Promise<void> {
+  if (outcomes.length === 0) {
+    return;
   }
+  const byId = new Map(outcomes.map((o) => [o.endpointId, o]));
+  const latest = await getCloudBackupConfig(db);
+  const nowIso = outcomes.find((o) => o.syncedAt)?.syncedAt;
 
-  const results: CloudBackupRunResult[] = [];
-  for (const provider of overview.readyProviders) {
-    results.push(await backupToCloudProvider(db, provider, deps));
+  const updatedEndpoints = latest.endpoints.map((ep) => {
+    const outcome = byId.get(ep.id);
+    if (!outcome) {
+      return ep;
+    }
+    if (outcome.result.ok) {
+      const patchedBase = {
+        ...ep,
+        lastBackupAt: outcome.syncedAt ?? ep.lastBackupAt,
+        lastStatus: 'success' as const,
+        lastError: null,
+      };
+      if (patchedBase.provider === 'google-drive' && outcome.updatedFolderId) {
+        return { ...patchedBase, folderId: outcome.updatedFolderId };
+      }
+      return patchedBase;
+    }
+    return {
+      ...ep,
+      lastStatus: 'error' as const,
+      lastError: outcome.result.error ?? '云备份失败',
+    };
+  });
+
+  await saveCloudBackupConfig(db, { endpoints: updatedEndpoints }, nowIso, { silent: true });
+
+  const afterById = new Map(updatedEndpoints.map((ep) => [ep.id, ep]));
+  for (const outcome of outcomes) {
+    const afterEp = afterById.get(outcome.endpointId);
+    const fullSteps = [
+      ...exportStep,
+      ...outcome.steps,
+      ...(outcome.result.ok ? [{ step: '落库备份状态', ok: true, syncedAt: outcome.syncedAt }] : []),
+    ];
+    if (outcome.result.ok) {
+      logDiagnostic('info', 'cloud-backup', `backup_${mode}_success`, '云备份完成', {
+        endpointId: outcome.endpointId,
+        provider: outcome.result.provider,
+        filename: outcome.result.filename,
+        transactionCount: outcome.result.transactionCount,
+        before: outcome.beforeState,
+        after: afterEp ? endpointStateSnapshot(afterEp) : null,
+        steps: fullSteps,
+        durationMs: outcome.durationMs,
+      });
+    } else {
+      logWarn('cloud-backup', 'backup_failed', '云备份失败', {
+        endpointId: outcome.endpointId,
+        provider: outcome.result.provider,
+        mode,
+        error: outcome.result.error,
+        before: outcome.beforeState,
+        after: afterEp ? endpointStateSnapshot(afterEp) : null,
+        steps: fullSteps,
+        durationMs: outcome.durationMs,
+      });
+    }
   }
-  return results;
 }
 
 /**
- * 列出指定云通道的全部历史备份快照（按时间倒序）。
+ * 向指定单个备份点执行一次完整账本快照备份：
+ * - 手动模式：生成带 UTC 时间戳的新快照（不自动裁剪，由用户自主管理）；
+ * - 自动模式：始终覆盖固定单文件 `ZeroTally-auto.json`。
+ */
+export async function backupToCloudEndpoint(
+  db: SqlExecutor,
+  endpointId: string,
+  deps?: CloudBackupDeps,
+  mode: CloudBackupMode = 'manual'
+): Promise<CloudBackupRunResult> {
+  const now = (deps?.now ?? (() => new Date()))();
+  const credentials = await resolveCredentials(deps);
+  const config = await getCloudBackupConfig(db);
+  const endpoint = findEndpointOrThrow(config, endpointId);
+
+  const exportSteps: Record<string, unknown>[] = [];
+  const artifact = await generateLedgerExport(db, now, {
+    mergeInto: (name, detail) => {
+      exportSteps.push({ step: name, ok: true, ...(detail ?? {}) });
+    },
+  });
+  const filename =
+    mode === 'auto' ? AUTO_CLOUD_SNAPSHOT_FILENAME : buildCloudSnapshotFilename(now);
+
+  const outcome = await uploadArtifactToEndpoint(
+    endpoint,
+    artifact,
+    filename,
+    mode,
+    now,
+    credentials,
+    deps
+  );
+  await commitEndpointOutcomes(db, [outcome], mode, exportSteps);
+  return outcome.result;
+}
+
+/**
+ * 向全部已启用且凭据就绪的备份点同步上传同一份完整账本快照（并发上传，单点异常不阻塞其他备份点）。
+ */
+export async function backupToAllEnabledEndpoints(
+  db: SqlExecutor,
+  deps?: CloudBackupDeps,
+  mode: CloudBackupMode = 'manual'
+): Promise<CloudBackupRunResult[]> {
+  const overview = await getCloudBackupOverview(db, deps);
+  if (overview.readyEndpoints.length === 0) {
+    throw new Error('请先添加并启用至少一个云备份点');
+  }
+
+  const now = (deps?.now ?? (() => new Date()))();
+  const credentials = await resolveCredentials(deps);
+  const exportSteps: Record<string, unknown>[] = [];
+  const artifact = await generateLedgerExport(db, now, {
+    mergeInto: (name, detail) => {
+      exportSteps.push({ step: name, ok: true, ...(detail ?? {}) });
+    },
+  });
+  const filename =
+    mode === 'auto' ? AUTO_CLOUD_SNAPSHOT_FILENAME : buildCloudSnapshotFilename(now);
+
+  const outcomes = await Promise.all(
+    overview.readyEndpoints.map((endpoint) =>
+      uploadArtifactToEndpoint(endpoint, artifact, filename, mode, now, credentials, deps)
+    )
+  );
+  await commitEndpointOutcomes(db, outcomes, mode, exportSteps);
+  return outcomes.map((o) => o.result);
+}
+
+/**
+ * 列出指定备份点的全部云端备份文件（含自动滚动文件与手动快照，按时间倒序）。
  */
 export async function listCloudSnapshots(
   db: SqlExecutor,
-  provider: CloudProviderId,
+  endpointId: string,
   deps?: CloudBackupDeps
 ): Promise<CloudSnapshotItem[]> {
   const startedAt = Date.now();
+  let provider: CloudProviderId | null = null;
   try {
     const fetchFn = deps?.fetchFn ?? fetch;
     const credentials = await resolveCredentials(deps);
     const config = await getCloudBackupConfig(db);
+    const endpoint = findEndpointOrThrow(config, endpointId);
+    provider = endpoint.provider;
 
     let snapshots: CloudSnapshotItem[];
-    if (provider === 'webdav') {
-      const params = await getStoredWebDavParams(config, credentials);
+    if (endpoint.provider === 'webdav') {
+      const params = await getStoredWebDavParams(endpoint, credentials);
       snapshots = await listWebDavSnapshots(params, fetchFn);
     } else {
-      const { accessToken, folderId } = await resolveGoogleSession(db, config, credentials, deps);
-      snapshots = await listGoogleDriveSnapshots(accessToken, folderId, fetchFn);
+      const session = await resolveGoogleSession(endpoint, credentials, deps);
+      if (session.folderIdChanged) {
+        await persistGoogleFolderIdIfChanged(db, endpoint.id, session.folderId);
+      }
+      snapshots = await listGoogleDriveSnapshots(session.accessToken, session.folderId, fetchFn);
     }
     logDebug('cloud-backup', 'snapshots_listed', '读取云端快照列表', {
+      endpointId,
       provider,
       count: snapshots.length,
       durationMs: Date.now() - startedAt,
@@ -752,6 +819,7 @@ export async function listCloudSnapshots(
     return snapshots;
   } catch (err) {
     logWarn('cloud-backup', 'snapshots_list_failed', '读取云端快照列表失败', {
+      endpointId,
       provider,
       error: err instanceof Error ? err.message : String(err),
       durationMs: Date.now() - startedAt,
@@ -761,11 +829,11 @@ export async function listCloudSnapshots(
 }
 
 /**
- * 从云端下载指定历史快照并执行完整结构、外键与完整性指纹校验（不修改本地数据库）。
+ * 从指定备份点下载云端快照并执行完整结构、外键与完整性指纹校验（不修改本地数据库）。
  */
 export async function downloadAndValidateCloudSnapshot(
   db: SqlExecutor,
-  provider: CloudProviderId,
+  endpointId: string,
   snapshot: CloudSnapshotItem,
   deps?: CloudBackupDeps
 ): Promise<ValidatedLedgerImport> {
@@ -773,19 +841,23 @@ export async function downloadAndValidateCloudSnapshot(
     module: 'cloud-backup',
     event: 'snapshot_downloaded',
     message: '下载并校验云端快照',
-    context: () => ({ input: { provider, filename: snapshot.filename } }),
+    context: () => ({ input: { endpointId, provider: snapshot.provider, filename: snapshot.filename } }),
     run: async (step) => {
       const fetchFn = deps?.fetchFn ?? fetch;
       const credentials = await resolveCredentials(deps);
       const config = await getCloudBackupConfig(db);
+      const endpoint = findEndpointOrThrow(config, endpointId);
 
       let rawText: string;
-      if (provider === 'webdav') {
-        const params = await getStoredWebDavParams(config, credentials);
+      if (endpoint.provider === 'webdav') {
+        const params = await getStoredWebDavParams(endpoint, credentials);
         rawText = await downloadWebDavSnapshot(params, snapshot.filename, fetchFn);
       } else {
-        const { accessToken } = await resolveGoogleSession(db, config, credentials, deps);
-        rawText = await downloadGoogleDriveSnapshot(accessToken, snapshot.id, fetchFn);
+        const session = await resolveGoogleSession(endpoint, credentials, deps);
+        if (session.folderIdChanged) {
+          await persistGoogleFolderIdIfChanged(db, endpoint.id, session.folderId);
+        }
+        rawText = await downloadGoogleDriveSnapshot(session.accessToken, snapshot.id, fetchFn);
       }
       step('下载快照正文', { bytes: rawText.length });
 
@@ -819,11 +891,11 @@ export async function restoreCloudSnapshot(
 }
 
 /**
- * 删除云端指定的单份历史快照。
+ * 删除指定备份点云端单份手动快照。
  */
 export async function deleteCloudSnapshot(
   db: SqlExecutor,
-  provider: CloudProviderId,
+  endpointId: string,
   snapshot: CloudSnapshotItem,
   deps?: CloudBackupDeps
 ): Promise<void> {
@@ -832,21 +904,25 @@ export async function deleteCloudSnapshot(
     event: 'snapshot_deleted',
     message: '删除云端快照',
     level: 'warn',
-    context: () => ({ input: { provider, filename: snapshot.filename } }),
+    context: () => ({ input: { endpointId, provider: snapshot.provider, filename: snapshot.filename } }),
     run: async (step) => {
       const fetchFn = deps?.fetchFn ?? fetch;
       const credentials = await resolveCredentials(deps);
       const config = await getCloudBackupConfig(db);
+      const endpoint = findEndpointOrThrow(config, endpointId);
 
-      if (provider === 'webdav') {
-        const params = await getStoredWebDavParams(config, credentials);
+      if (endpoint.provider === 'webdav') {
+        const params = await getStoredWebDavParams(endpoint, credentials);
         await deleteWebDavSnapshot(params, snapshot.filename, fetchFn);
         step('删除 WebDAV 快照', { filename: snapshot.filename });
         return;
       }
 
-      const { accessToken } = await resolveGoogleSession(db, config, credentials, deps);
-      await deleteGoogleDriveSnapshot(accessToken, snapshot.id, fetchFn);
+      const session = await resolveGoogleSession(endpoint, credentials, deps);
+      if (session.folderIdChanged) {
+        await persistGoogleFolderIdIfChanged(db, endpoint.id, session.folderId);
+      }
+      await deleteGoogleDriveSnapshot(session.accessToken, snapshot.id, fetchFn);
       step('删除 Google Drive 快照', { filename: snapshot.filename });
     },
   });
@@ -871,7 +947,7 @@ export async function markAutoBackupPending(db: SqlExecutor): Promise<void> {
   });
 }
 
-/** 清除待自动备份令牌（用于导入恢复 / 清空账本，或离线/关闭自动备份时防空转） */
+/** 清除待自动备份令牌（用于导入恢复 / 清空账本，或无就绪备份点时防空转） */
 export async function clearAutoBackupPending(db: SqlExecutor): Promise<void> {
   await db.run('DELETE FROM app_settings WHERE key = ?', [AUTO_BACKUP_PENDING_KEY]);
 }
@@ -881,9 +957,10 @@ export async function hasAutoBackupPending(db: SqlExecutor): Promise<boolean> {
 }
 
 /**
- * 静默自动云备份入口：由根布局在账本变动防抖后、启动时与重试到点时调用。
- * 冷却、并发与失败都不丢变更——返回 retryAfterMs 交由调用方重试，成功后才清除待备份令牌；
- * 未配置云通道或关闭自动备份时顺手清理残留待备份令牌，避免离线用户反复触发冷启动定时器。
+ * 静默自动云备份入口（默认始终开启，无独立开关）：
+ * 由根布局在账本变动防抖后、启动时、退后台与重试到点时调用，
+ * 将单文件 `ZeroTally-auto.json` 滚动同步至全部已启用且就绪的备份点；
+ * 冷却、并发与单点失败都不丢变更——返回 retryAfterMs 交由调用方重试，全部成功才按值 CAS 清除待备份令牌。
  */
 export async function runAutoCloudBackupIfNeeded(
   db: SqlExecutor,
@@ -904,16 +981,13 @@ export async function runAutoCloudBackupIfNeeded(
   autoBackupInFlight = true;
   try {
     const overview = await getCloudBackupOverview(db, deps);
-    if (!overview.config.autoBackupEnabled || overview.readyProviders.length === 0) {
+    if (overview.readyEndpoints.length === 0) {
       await clearAutoBackupPending(db);
       return { results: [], retryAfterMs: null };
     }
 
     const token = await getAppSetting(db, AUTO_BACKUP_PENDING_KEY);
-    const results: CloudBackupRunResult[] = [];
-    for (const provider of overview.readyProviders) {
-      results.push(await backupToCloudProvider(db, provider, deps, 'auto'));
-    }
+    const results = await backupToAllEnabledEndpoints(db, deps, 'auto');
     lastAutoBackupCompletedAtMs = (deps?.now ? deps.now() : new Date()).getTime();
     if (results.some((result) => !result.ok)) {
       return { results, retryAfterMs: AUTO_BACKUP_FAILURE_RETRY_MS };

@@ -21,7 +21,7 @@ const PRIVACY_ITEMS: readonly { icon: string; title: string; body: string }[] = 
   {
     icon: 'cloud-outline',
     title: '云备份完全由你主动授权并直连自有网盘',
-    body: '仅在你手动配置 WebDAV 或登录 Google Drive 后，应用才会将账本快照直接上传至你自己的服务端或 Google Drive 根目录 ZeroTally 文件夹（最小权限 drive.file，不读取其他云盘文件）。',
+    body: '仅在你手动添加一个或多个 WebDAV / Google Drive 备份点后，应用才会将账本自动滚动同步或按需上传快照至你自己的服务端或 Google Drive 目录（最小权限 drive.file，不读取其他云盘文件）。',
   },
   {
     icon: 'key-outline',

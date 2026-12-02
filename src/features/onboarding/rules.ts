@@ -58,7 +58,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'color-palette-outline',
     title: '账户图标分组横滑',
     gesture: '图标浮窗左右滑',
-    summary: '账户图标选择浮窗把全彩（含 219 家境内银行）与线框按分组分开罗列，左右横滑或点分组条切换，支持中英文实时搜索。',
+    summary: '账户图标提供通用、支付、221 家境内银行、国际卡与理财 5 类全彩/线框一对一分组，上下流畅滚动并支持跟手左右滑动切组与中英文搜索。',
   },
   {
     id: 'privacy-and-diagnostics',
@@ -115,9 +115,19 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     id: 'credit-billing-cycle',
     group: 'ledger',
     icon: 'card-outline',
-    title: '信用卡账期与分期还款',
-    gesture: '账户详情切账期',
-    summary: '信用卡详情按出账日分期查看消费与待还（出账日当天消费计入下一期），支持上一期/下一期切换与「去还这一期」；按账期/提前还款只抵当期，手续费可选。',
+    title: '信用账期滑动切期与账期详情',
+    gesture: '账期卡左右滑 / 点开详情',
+    summary:
+      '在信用账户详情页的账期卡左右滑动或点左右箭头即可切换历期账单，点击账期卡进入「账期详情」查看消费/退款/还款明细、切换「出账日当天消费」归属（计入下一期/计入本期）并发起「去还这一期」；大卡及吸顶小卡均快捷支持还款与记一笔，底部恒留「记一笔」。',
+  },
+  {
+    id: 'unified-ledger-adjustments',
+    group: 'ledger',
+    icon: 'git-compare-outline',
+    title: '单源明细与按需平账记录',
+    gesture: '平账默认调余额 / 勾选入明细',
+    summary:
+      '在账户详情中发起的记一笔、还款、转账以及勾选「生成平账记录」生成的收支流水均与总明细同源同步；平账勾选生成记录后，点「平账分类」进入记一笔同款二级分类网格选择并自动记住上次收/支分类；新建账户的期初余额与未勾选的平账仅调整余额，不写多余记录。',
   },
   {
     id: 'account-dashboard',
@@ -131,9 +141,10 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     id: 'card-info-copy',
     group: 'ledger',
     icon: 'clipboard-outline',
-    title: '账户信息一键复制',
-    gesture: '详情点按信息行',
-    summary: '在账户详情的账户信息区点按单行可单独复制卡号/开户行等字段，点按整组复制键可一键汇总复制到剪贴板。',
+    title: '账户信息二级页与一键复制',
+    gesture: '点详情右上角「账户信息 ›」',
+    summary:
+      '点击账户详情大卡右上角「账户信息 ›」文字链接进入完整账户信息页，集中查看卡号、开户行、额度、出账日规则、利率、备注与账务状态；点按任意信息行可单独复制，点「复制全部」可一键汇总复制到剪贴板。',
   },
   {
     id: 'counterparty-ledger',
@@ -147,9 +158,9 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     id: 'swipe-period',
     group: 'ledger',
     icon: 'calendar-outline',
-    title: '切期与进入财务分析',
+    title: '切期与本月单日财务分析',
     gesture: '滑顶部日期行 / 点卡',
-    summary: '按月或按年模式下左右滑动总览卡顶部日期行可切换周期，点击总览卡主体直达多维账务分析。',
+    summary: '按月或按年模式下左右滑动总览卡顶部日期行可切换周期，点击总览卡直达财务分析，按月视图支持「本月单日分析」逐日点选与下钻明细。',
   },
   {
     id: 'daily-balance-toggle',
@@ -163,9 +174,9 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     id: 'press-row-menu',
     group: 'ledger',
     icon: 'hand-left-outline',
-    title: '明细行长按滑选',
-    gesture: '按住行滑到动作松手',
-    summary: '按住明细行绽放动作胶囊，滑到「修改 / 复制 / 删除 / 退款」上松手即执行（按类型可用），原点附近松手取消。',
+    title: '明细行长按竖向菜单',
+    gesture: '按住滑选或松手定格点选',
+    summary: '长按明细行在手指按下位置弹出竖向菜单（自动避让屏幕边缘），可直接不松手滑到「修改 / 复制 / 删除 / 退款」松手执行；若未滑动直接松手，菜单会定格保留供点选，点空白处关闭。',
     highlightInFirstLaunch: true,
   },
   {

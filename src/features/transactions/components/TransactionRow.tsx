@@ -3,9 +3,9 @@
  * - 信息层级：主（分类名/转账方向 + 右对齐带符号金额 16px/600）、次（账户、备注与已退/实付状态 12px）、弱（左滑带出的类型感知操作按钮：修改 / 复制 / 删除 / 退款，固定全序按类型过滤）
  * - 语义双重编码：颜色 + 正负号前缀（-¥ / +¥ / 转账）+ 退款显式文字标签
  * - iOS 原生左滑手势复现：静息态操作区完全收在右侧屏外；左滑时所有操作按钮与记录行联动自右向左平推展开，按 iOS 抽屉比例匀速分摊可视宽度，越界带阻尼橡皮筋拉伸并按松手速度弹性回弹；纵向滑动交还 ScrollView
- * - 长按滑选：按住 300ms 绽放顶层动作胶囊浮层（与左滑菜单同源 buildRowActions），滑到动作上松手即执行；minDistance 恒 99999 防微抖抢单击（0027 教训）
+ * - 长按竖向菜单：按住 300ms 在手指按点绽放竖向操作菜单（按 左上>右上>左下>右下 定位），支持不松手滑选及松手停留点选；minDistance 恒 99999 防微抖抢单击（0027 教训）
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, usePanGesture } from 'react-native-gesture-handler';
 import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
@@ -15,6 +15,7 @@ import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
 import { useSecurity } from '../../security/security-context';
 import { buildRowActions, rowActionColors, type RowAction } from '../row-actions-rules';
+import { formatAdjustmentKindLabel } from '../rules';
 import type { TransactionListItem } from '../types';
 import type { TransactionPressMenuControls } from './useTransactionListInteractions';
 
@@ -65,6 +66,7 @@ export function TransactionRow({
   const isTransfer = item.type === 'transfer';
   const isRefund = item.type === 'refund';
   const isRepayment = item.type === 'repayment';
+  const isAdjustment = item.type === 'adjustment';
   const hasRefund = item.type === 'expense' && item.refundedCents > 0;
   const isFullyRefunded = hasRefund && item.refundedCents >= item.amountCents;
   const isExactFullRefund = hasRefund && item.refundedCents === item.amountCents;
@@ -91,7 +93,6 @@ export function TransactionRow({
   const actionsWidthRef = useRef(totalActionsWidth);
   const didLongPressRef = useRef(false);
   const pressActiveRef = useRef(false);
-  const rowRef = useRef<ComponentRef<typeof View>>(null);
 
   useEffect(() => {
     actionsWidthRef.current = totalActionsWidth;
@@ -179,20 +180,8 @@ export function TransactionRow({
       if (offsetRef.current !== 0) {
         snapTo(0, false);
       }
-      // RNGH v3 激活瞬间 translation 归零（0033），absoluteX/Y 即手指屏幕坐标（取消死区原点）
-      const originX = event.absoluteX;
-      const originY = event.absoluteY;
-      rowRef.current?.measureInWindow((x, y, width, height) => {
-        if (!pressActiveRef.current) {
-          return;
-        }
-        pressMenuControls?.open(
-          rowActions,
-          { left: x, top: y, right: x + width, bottom: y + height },
-          originX,
-          originY
-        );
-      });
+      // RNGH v3 激活瞬间 translation 归零（0033），absoluteX/Y 即手指屏幕坐标（锚点与静置门槛原点）
+      pressMenuControls?.open(rowActions, event.absoluteX, event.absoluteY);
     },
     onUpdate: (event) => {
       if (!pressActiveRef.current) {
@@ -234,7 +223,9 @@ export function TransactionRow({
       ? `还款 · ${item.accountName}`
       : isRefund
         ? `退款 · ${item.categoryName ?? '支出'}`
-        : categoryTitle;
+        : isAdjustment
+          ? formatAdjustmentKindLabel(item.adjustmentKind)
+          : categoryTitle;
 
   const subtitleParts: string[] = [];
   if (isTransfer) {
@@ -256,6 +247,19 @@ export function TransactionRow({
     } else {
       subtitleParts.push('无账户支出还款');
     }
+  } else if (isAdjustment) {
+    subtitleParts.push(item.accountName);
+    if (item.balanceBeforeCents !== null && item.balanceAfterCents !== null) {
+      const beforeText = maskSensitiveAmount(
+        formatCentsToYuan(item.balanceBeforeCents),
+        amountsHidden
+      );
+      const afterText = maskSensitiveAmount(
+        formatCentsToYuan(item.balanceAfterCents),
+        amountsHidden
+      );
+      subtitleParts.push(`${beforeText} → ${afterText}`);
+    }
   } else {
     subtitleParts.push(item.accountName);
   }
@@ -264,7 +268,7 @@ export function TransactionRow({
   }
 
   let amountColor = theme.colors.expense;
-  let amountText = formatTransactionAmount(item.type, item.amountCents);
+  let amountText = formatTransactionAmount(item.type, item.amountCents, item.adjustmentDeltaCents);
   let badgeBg = theme.colors.expenseSubtle;
   let badgeIconColor = theme.colors.expenseTextOnSubtle;
   // 分类图标恒线框：存量全彩 brand: 仅在渲染时映射，不改数据
@@ -292,6 +296,17 @@ export function TransactionRow({
       );
       amountColor = isOutgoingFromAsset ? theme.colors.transfer : theme.colors.income;
     }
+  } else if (isAdjustment) {
+    amountColor =
+      (item.adjustmentDeltaCents ?? 0) > 0 ? theme.colors.income : theme.colors.expense;
+    badgeBg = theme.colors.transferSubtle;
+    badgeIconColor = theme.colors.transferTextOnSubtle;
+    iconName =
+      item.adjustmentKind === 'interest'
+        ? 'trending-up-outline'
+        : item.adjustmentKind === 'opening'
+          ? 'flag-outline'
+          : 'options-outline';
   } else if (isTransfer) {
     amountColor = theme.colors.transfer;
     badgeBg = theme.colors.transferSubtle;
@@ -415,7 +430,7 @@ export function TransactionRow({
 
   return (
     <GestureDetector gesture={rowGestures}>
-      <View ref={rowRef} collapsable={false} style={styles.swipeContainer}>
+      <View style={styles.swipeContainer}>
         {/* 记录行本体随手势横向平推 */}
         <Animated.View style={{ transform: [{ translateX }] }}>{rowBody}</Animated.View>
 

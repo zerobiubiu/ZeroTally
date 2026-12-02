@@ -9,7 +9,17 @@ import {
 } from '../../shared/diagnostics/logger';
 import { saveBudgetConfig } from '../budgets/repository';
 import { saveDailyReminderConfig } from '../reminders/repository';
-import { getAppSetting, setAppSetting, setDiagnosticConfig } from './repository';
+import {
+  EXPORTABLE_SETTING_KEYS,
+  getAppSetting,
+  getSettleCategoryMemory,
+  LEDGER_REFERENCING_SETTING_KEYS,
+  parseSettleCategoryMemory,
+  saveSettleCategoryMemory,
+  setAppSetting,
+  setDiagnosticConfig,
+  SETTLE_CATEGORY_MEMORY_KEY,
+} from './repository';
 
 describe('settings 配置写入单事件聚合日志（真实 SQLite）', () => {
   let db: SqlExecutor;
@@ -104,5 +114,30 @@ describe('settings 配置写入单事件聚合日志（真实 SQLite）', () => 
     await setAppSetting(db, 'theme_preference', 'dark', undefined, { silent: true });
     expect(getDiagnosticEntries()).toHaveLength(0);
     expect(await getAppSetting(db, 'theme_preference')).toBe('dark');
+  });
+
+  it('平账分类记忆分别持久化收入与支出分类并纳入备份/清空白名单', async () => {
+    expect(EXPORTABLE_SETTING_KEYS).toContain(SETTLE_CATEGORY_MEMORY_KEY);
+    expect(LEDGER_REFERENCING_SETTING_KEYS).toContain(SETTLE_CATEGORY_MEMORY_KEY);
+    expect(parseSettleCategoryMemory('invalid json')).toEqual({
+      incomeCategoryId: null,
+      expenseCategoryId: null,
+    });
+    expect(await getSettleCategoryMemory(db)).toEqual({
+      incomeCategoryId: null,
+      expenseCategoryId: null,
+    });
+
+    await saveSettleCategoryMemory(db, { expenseCategoryId: 'cat_exp_food_lunch' });
+    expect(await getSettleCategoryMemory(db)).toEqual({
+      incomeCategoryId: null,
+      expenseCategoryId: 'cat_exp_food_lunch',
+    });
+
+    await saveSettleCategoryMemory(db, { incomeCategoryId: 'cat_inc_bonus' });
+    expect(await getSettleCategoryMemory(db)).toEqual({
+      incomeCategoryId: 'cat_inc_bonus',
+      expenseCategoryId: 'cat_exp_food_lunch',
+    });
   });
 });

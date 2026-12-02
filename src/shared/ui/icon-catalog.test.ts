@@ -170,16 +170,12 @@ describe('icon-catalog 分类与账户扩展图标库及 icongo 双模式矢量�
     expect(missing).toEqual([]);
   });
 
-  it('账户图标按全彩/线框拆分纯净分组（通用 + 6 组双模式），全部有效且无同组重复', () => {
-    expect(ACCOUNT_ICON_GROUPS.length).toBe(13);
-    expect(ALL_ACCOUNT_CATALOG_ICONS.length).toBeGreaterThanOrEqual(180);
+  it('账户图标按全彩/线框拆分纯净分组（含通用与统一银行组共 5 组双模式 10 组），全量 1:1 一一对应且无同组重复', () => {
+    expect(ACCOUNT_ICON_GROUPS.length).toBe(10);
+    expect(ALL_ACCOUNT_CATALOG_ICONS.length).toBeGreaterThanOrEqual(580);
 
-    // 品牌分组组内纯净：全彩组只含 brand:，线框组只含 brand-line:，绝不混排
+    // 全部账户分组组内纯净：全彩组只含 brand:，线框组只含 brand-line:，绝不混排
     for (const group of ACCOUNT_ICON_GROUPS) {
-      if (group.key === 'general') {
-        expect(group.icons.some((icon) => isBrandIconName(icon))).toBe(false);
-        continue;
-      }
       if (group.key.endsWith('_line')) {
         expect(group.label.endsWith('·线框')).toBe(true);
         expect(group.icons.every((icon) => isBrandLineIconName(icon))).toBe(true);
@@ -189,8 +185,8 @@ describe('icon-catalog 分类与账户扩展图标库及 icongo 双模式矢量�
       }
     }
 
-    // 每个全彩品牌分组都有同序对应的线框分组
-    for (const key of ['payment_apps', 'banks_cn', 'banks_city', 'banks_rural', 'global_cards', 'special']) {
+    // 每个全彩分组都有同序 1:1 对应的线框分组（通用账户与统一银行均完整配对）
+    for (const key of ['general', 'payment_apps', 'banks_cn', 'global_cards', 'special']) {
       const colorGroup = ACCOUNT_ICON_GROUPS.find((g) => g.key === key);
       const lineGroup = ACCOUNT_ICON_GROUPS.find((g) => g.key === `${key}_line`);
       expect(colorGroup).toBeDefined();
@@ -199,6 +195,13 @@ describe('icon-catalog 分类与账户扩展图标库及 icongo 双模式矢量�
         colorGroup!.icons.map((name) => toBrandIconVariant(name, 'outline'))
       );
     }
+
+    // 存量旧通用图标名定位到通用线框组
+    expect(findIconGroupKey(ACCOUNT_ICON_GROUPS, 'wallet-outline')).toBe('general_line');
+    expect(findIconGroupKey(ACCOUNT_ICON_GROUPS, 'brand:general-wallet')).toBe('general');
+    // 城商行与农商行均归入统一银行分组（不再细分城商行/农商农信）
+    expect(findIconGroupKey(ACCOUNT_ICON_GROUPS, 'brand:bank-hzb')).toBe('banks_cn');
+    expect(findIconGroupKey(ACCOUNT_ICON_GROUPS, 'brand-line:bank-rcb')).toBe('banks_cn_line');
 
     const missing: string[] = [];
     for (const group of ACCOUNT_ICON_GROUPS) {
