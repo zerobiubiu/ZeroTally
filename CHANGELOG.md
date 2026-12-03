@@ -2,6 +2,15 @@
 
 本文件记录「ZeroTally」的语义化版本变更。
 
+## [2.4.1] - 2026-12-03
+
+### 修复
+
+- **修复弹窗输入框输入时画面反复闪烁的缺陷**（退款金额、账户图标搜索等所有挂载于统一底部弹窗且含输入框的 11 处场景）：
+  - 根因：v2.3.1 为兼容 Android `adjustResize` 引入「按根容器实测高度动态切换 `KeyboardAvoidingView` behavior」的避让策略，但 Android 15+（targetSdk 35+）强制边到边后 Modal 窗口本就不随软键盘收缩，根容器实测高度反而被 KAV 自身 padding 挤压，形成「加 padding → 容器变矮 → 误判系统已收缩 → 撤 padding → 容器变高 → 再加 padding」的逐帧死循环，浮窗在「全展开高度」与「键盘收缩高度」间高频翻转（输入即闪烁）。
+  - 修复：`src/shared/ui/BottomSheet.tsx` 移除根容器 `onLayout` 实测高度与 `osResizedDelta` 动态补偿，`KeyboardAvoidingView` 恢复为恒定 `behavior="padding"`（KAV 在窗口已收缩时自补 0，天然兼容新旧 Android）；键盘弹出时面板高度改用「窗口高度 − 键盘高度」直接计算，信号链单一、无反馈环。
+  - 影响面：退款弹窗（金额 + 备注）、账户图标搜索、账单多维搜索、预算管理、隐私安全中心 PIN、WebDAV / Google Drive 配置、房贷提前还款、周期账单编辑、工资入账、报销核销共 11 处弹窗全部 32 个输入框；自带独立避让（分类编辑弹窗）与页面级固定 `keyboardVerticalOffset` 避让（记一笔、还款、账户表单、批量记账、删除/清空确认等）经排查本就无反馈环，不受影响。
+
 ## [2.4.0] - 2026-12-01
 
 ### 新增与优化

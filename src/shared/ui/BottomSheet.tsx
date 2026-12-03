@@ -170,17 +170,10 @@ export function BottomSheet({
   const [expanded, setExpanded] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
-  const [rootHeight, setRootHeight] = useState(windowHeight);
   if (visible && !mounted) {
     setMounted(true);
     if (expanded) {
       setExpanded(false);
-    }
-    if (keyboardVisible) {
-      setKeyboardVisible(false);
-    }
-    if (keyboardHeight !== 0) {
-      setKeyboardHeight(0);
     }
   }
 
@@ -204,15 +197,14 @@ export function BottomSheet({
   const scrollOffsetYRef = useRef(0);
   const onCloseRef = useRef(onClose);
 
-  // 兼容 Android adjustResize：若系统窗口已为输入法收缩 rootHeight，不再重复扣减键盘高度
-  const osResizedDelta = Math.max(0, windowHeight - rootHeight);
-  const effectiveKeyboardDelta =
-    avoidKeyboard && keyboardVisible && keyboardHeight > 0
-      ? Math.max(0, keyboardHeight - osResizedDelta)
-      : 0;
+  // 键盘弹出时同步夹紧面板高度防顶出屏。
+  // 注意：Android 15+（targetSdk 35+）强制边到边，Modal 窗口不随软键盘收缩（adjustResize 失效），
+  // 因此这里直接用「窗口高度 - 键盘高度」计算，且不得依据容器实测高度反推系统是否收缩——
+  // v2.3.1 曾按 rootHeight 动态切换 KeyboardAvoidingView behavior，rootHeight 被 KAV 自身
+  // padding 污染后形成「加 padding → 容器变矮 → 判定系统已收缩 → 撤 padding」的死循环（输入闪烁）。
   const keyboardSafeHeight =
     avoidKeyboard && keyboardVisible && keyboardHeight > 0
-      ? Math.max(200, Math.round(rootHeight - effectiveKeyboardDelta - topInset - 18))
+      ? Math.max(200, Math.round(windowHeight - keyboardHeight - topInset - 18))
       : expandedHeight;
   const renderedSheetHeight = Math.min(expandedHeight, keyboardSafeHeight);
 
@@ -820,15 +812,7 @@ export function BottomSheet({
   );
 
   const content = (
-    <View
-      style={styles.root}
-      onLayout={(e) => {
-        const nextH = e.nativeEvent.layout.height;
-        if (nextH > 0 && Math.abs(nextH - rootHeight) > 2) {
-          setRootHeight(nextH);
-        }
-      }}
-    >
+    <View style={styles.root}>
       <Animated.View
         style={[
           StyleSheet.absoluteFill,
@@ -861,11 +845,9 @@ export function BottomSheet({
       }}
     >
       <GestureHandlerRootView style={styles.flex}>
+        {/* 恒定 padding：KAV 自身在窗口已收缩时补 0，动态切换 behavior 反而制造振荡 */}
         {avoidKeyboard ? (
-          <KeyboardAvoidingView
-            style={styles.flex}
-            behavior={Platform.OS === 'ios' ? 'padding' : effectiveKeyboardDelta > 0 ? 'padding' : undefined}
-          >
+          <KeyboardAvoidingView style={styles.flex} behavior="padding">
             {content}
           </KeyboardAvoidingView>
         ) : (
