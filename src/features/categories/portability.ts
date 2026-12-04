@@ -19,7 +19,7 @@ import type { Category, CategoryType } from './types';
 export const CATEGORY_EXPORT_SCHEMA_VERSION = 1;
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const ICON_NAME_RE =
-  /^(?:(?:mci|feather|ant|fa5|fa6|mi|fi|brand|brand-line):)?[a-z0-9][a-z0-9-]{0,63}$/;
+  /^(?:(?:mci|feather|ant|fa5|fa6|fa|mi|fi|oct|sl|ent|evil|found|zoc|brand|brand-line):)?[a-z0-9][a-z0-9-]{0,63}$/;
 
 export interface ExportedCategoryChildItem {
   id?: string;

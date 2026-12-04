@@ -94,6 +94,11 @@
 | [changes/0073-global-picker-overhaul-account-info-and-credit-cycle.md](changes/0073-global-picker-overhaul-account-info-and-credit-cycle.md) | 变更记录 | 已执行 | 全局消除 10 处非必要横向滑动选择（平账改二级分类网格并记忆分类）、账户详情「账户信息 ›」独立二级页、信用账期卡滑切与「账期详情」二级页及逐卡出账日规则 Schema v10（v2.4.0） |
 | [changes/0074-fix-bottom-sheet-keyboard-flicker.md](changes/0074-fix-bottom-sheet-keyboard-flicker.md) | 变更记录 | 已执行 | 修复底部弹窗输入框输入时画面反复闪烁（退款金额、图标搜索等 11 弹窗 32 输入框）：消除 v2.3.1 动态 KAV behavior 反馈环，恢复恒定 padding 与「窗口高−键盘高」夹紧（v2.4.1） |
 | [changes/0075-reminders-keyboard-avoidance.md](changes/0075-reminders-keyboard-avoidance.md) | 变更记录 | 已执行 | 提醒页「提醒文案」输入框补键盘避让，修复 Android 15+ 边到边下被键盘遮挡的既有缺口（v2.4.1） |
+| [changes/0076-category-delete-migration-hierarchy-picker.md](changes/0076-category-delete-migration-hierarchy-picker.md) | 变更记录 | 已执行 | 分类删除的「迁移账务至」由一二级混排平铺改为按 sortOrder 分层分组、二级缩进的选择列表，并核对全程序分类选择入口（v2.4.2） |
+| [changes/0077-category-icon-catalog-expansion.md](changes/0077-category-icon-catalog-expansion.md) | 变更记录 | 已执行 | 分类图标库新增 140 枚线框图标并补齐中文展示名，13 组总量 494 项，规模门禁提升至 490+（v2.5.0） |
+| [changes/0078-category-icon-multi-family-expansion.md](changes/0078-category-icon-multi-family-expansion.md) | 变更记录 | 已执行 | 分类图标启用 Feather / FontAwesome 6 / Material Icons / Ant Design / Fontisto 五族 118 枚图标并补中文名，13 组总量 612 项，零新增依赖（v2.6.0） |
+| [changes/0079-category-icon-remaining-families.md](changes/0079-category-icon-remaining-families.md) | 变更记录 | 已执行 | AppIcon 接线剩余 Octicons / SimpleLineIcons / Entypo / EvilIcons / Foundation / FontAwesome 4 / Zocial 七族，补 91 枚分类图标，15 族总量 703 项（v2.7.0） |
+| [changes/0080-fix-fa6-icons-and-icon-search.md](changes/0080-fix-fa6-icons-and-icon-search.md) | 变更记录 | 已执行 | 修复 FontAwesome 6 图标全部回退为圆圈（多字重组件无静态 glyphMap），并增强图标搜索：分组同义词、80+ 图标别名、评分排序与字符子序列模糊匹配（v2.8.0） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 | [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 

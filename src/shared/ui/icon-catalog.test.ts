@@ -1,11 +1,18 @@
 import antGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/AntDesign.json';
+import entypoGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Entypo.json';
+import evilGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/EvilIcons.json';
 import featherGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Feather.json';
+import fa4GlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/FontAwesome.json';
 import fa5GlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/FontAwesome5Free.json';
 import fa6GlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/FontAwesome6Free.json';
 import fontistoGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Fontisto.json';
+import foundationGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Foundation.json';
 import ioniconsGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Ionicons.json';
 import mciGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/MaterialCommunityIcons.json';
 import miGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/MaterialIcons.json';
+import octiconsGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Octicons.json';
+import slGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/SimpleLineIcons.json';
+import zocialGlyphMap from '@expo/vector-icons/build/vendor/react-native-vector-icons/glyphmaps/Zocial.json';
 import { describe, expect, it } from 'vitest';
 import {
   BRAND_ICONS,
@@ -21,6 +28,7 @@ import {
   ALL_ACCOUNT_CATALOG_ICONS,
   ALL_CATALOG_ICONS,
   CATEGORY_ICON_GROUPS,
+  ICON_SEARCH_ALIASES,
   findIconGroupKey,
   getIconDisplayLabel,
   searchIconsInGroups,
@@ -48,6 +56,27 @@ function isKnownVectorGlyph(icon: string): boolean {
   }
   if (icon.startsWith('fi:')) {
     return icon.slice(3) in fontistoGlyphMap;
+  }
+  if (icon.startsWith('oct:')) {
+    return icon.slice(4) in octiconsGlyphMap;
+  }
+  if (icon.startsWith('sl:')) {
+    return icon.slice(3) in slGlyphMap;
+  }
+  if (icon.startsWith('ent:')) {
+    return icon.slice(4) in entypoGlyphMap;
+  }
+  if (icon.startsWith('evil:')) {
+    return icon.slice(5) in evilGlyphMap;
+  }
+  if (icon.startsWith('found:')) {
+    return icon.slice(6) in foundationGlyphMap;
+  }
+  if (icon.startsWith('fa:')) {
+    return icon.slice(3) in fa4GlyphMap;
+  }
+  if (icon.startsWith('zoc:')) {
+    return icon.slice(4) in zocialGlyphMap;
   }
   return icon in ioniconsGlyphMap;
 }
@@ -105,6 +134,41 @@ describe('icon-catalog 分类与账户扩展图标库及 icongo 双模式矢量�
     expect(getIconDisplayLabel('brand:bank-icbc')).toBe('工商银行');
   });
 
+  it('图标检索支持别名、分组同义词与字符子序列模糊匹配', () => {
+    const coffee = searchIconsInGroups(CATEGORY_ICON_GROUPS, '咖啡');
+    expect(coffee).toContain('feather:coffee');
+    expect(coffee).toContain('mci:coffee-outline');
+    expect(coffee).toContain('mci:coffee-maker-outline');
+
+    const taxi = searchIconsInGroups(CATEGORY_ICON_GROUPS, '打车');
+    expect(taxi).toContain('fa6:taxi');
+    expect(taxi).toContain('mci:taxi');
+
+    const hospital = searchIconsInGroups(CATEGORY_ICON_GROUPS, '医院');
+    expect(hospital).toContain('fa6:hospital');
+    expect(hospital).toContain('mi:local-hospital');
+
+    const fuzzy = searchIconsInGroups(CATEGORY_ICON_GROUPS, '咖机');
+    expect(fuzzy).toContain('mci:coffee-maker-outline');
+
+    const multiToken = searchIconsInGroups(CATEGORY_ICON_GROUPS, '购物 车');
+    expect(multiToken).toContain('fa6:cart-shopping');
+    expect(multiToken).toContain('cart-outline');
+  });
+
+  it('搜索别名表无死键，且分组同义词只在无图标级命中时兜底', () => {
+    const catalog = new Set(ALL_CATALOG_ICONS);
+    const deadAliases = Object.keys(ICON_SEARCH_ALIASES).filter((key) => !catalog.has(key));
+    expect(deadAliases).toEqual([]);
+
+    const coffee = searchIconsInGroups(CATEGORY_ICON_GROUPS, '咖啡');
+    expect(coffee.length).toBeLessThan(20);
+    expect(coffee).toContain('mci:coffee-maker-outline');
+
+    const transport = searchIconsInGroups(CATEGORY_ICON_GROUPS, '交通出行');
+    expect(transport.length).toBeGreaterThan(20);
+  });
+
   it('分类图标恒线框：目录零全彩条目，存量 brand: 仅在展示层映射', () => {
     for (const group of CATEGORY_ICON_GROUPS) {
       expect(group.icons.some((icon) => icon.startsWith('brand:'))).toBe(false);
@@ -151,9 +215,9 @@ describe('icon-catalog 分类与账户扩展图标库及 icongo 双模式矢量�
     }
   });
 
-  it('全部分类图标均有效且无同组重复，规模覆盖 340+ 项', () => {
+  it('全部分类图标均有效且无同组重复，规模覆盖 700+ 项', () => {
     expect(CATEGORY_ICON_GROUPS.length).toBeGreaterThanOrEqual(13);
-    expect(ALL_CATALOG_ICONS.length).toBeGreaterThanOrEqual(340);
+    expect(ALL_CATALOG_ICONS.length).toBeGreaterThanOrEqual(700);
 
     const missing: string[] = [];
     for (const group of CATEGORY_ICON_GROUPS) {

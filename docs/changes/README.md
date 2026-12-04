@@ -81,3 +81,8 @@
 | [0073-global-picker-overhaul-account-info-and-credit-cycle.md](0073-global-picker-overhaul-account-info-and-credit-cycle.md) | 变更记录 | 已执行 | v2.4.0 | 全局消除 10 处非必要横向滑动选择（平账改记一笔同款二级分类网格并记忆分类，其余改为弹窗二级视图或折行布局）、账户详情右上角「账户信息 ›」独立二级页、信用账期卡滑切与独立「账期详情」二级页（迁入「去还这一期」及逐卡出账日当天消费归属规则，Schema v10） |
 | [0074-fix-bottom-sheet-keyboard-flicker.md](0074-fix-bottom-sheet-keyboard-flicker.md) | 变更记录 | 已执行 | v2.4.1 | 修复底部弹窗输入框输入时画面反复闪烁：移除 v2.3.1 按根容器实测高度动态切换 KAV behavior 的反馈环（Android 15+ 边到边下被自身 padding 污染致逐帧振荡），恢复恒定 padding 并以「窗口高−键盘高」直接夹紧面板高度，覆盖 11 弹窗 32 输入框 |
 | [0075-reminders-keyboard-avoidance.md](0075-reminders-keyboard-avoidance.md) | 变更记录 | 已执行 | v2.4.1 | 提醒页「提醒文案」输入框补键盘避让（与账户表单/批量记账同构的恒定 padding + 原生标题栏偏移），修复 Android 15+ 边到边下输入框被键盘遮挡的既有缺口 |
+| [0076-category-delete-migration-hierarchy-picker.md](0076-category-delete-migration-hierarchy-picker.md) | 变更记录 | 已执行 | v2.4.2 | 分类删除的「迁移账务至」由一二级混排平铺改为按 sortOrder 分层分组、二级缩进的选择列表，并核对全程序分类选择入口 |
+| [0077-category-icon-catalog-expansion.md](0077-category-icon-catalog-expansion.md) | 变更记录 | 已执行 | v2.5.0 | 分类图标库新增 140 枚 MCI 线框图标（餐饮/购物/交通/居家/娱乐/运动/医疗/宠物育儿/学习/数码/金融/人情），补齐中文展示名，13 组总量 494 项 |
+| [0078-category-icon-multi-family-expansion.md](0078-category-icon-multi-family-expansion.md) | 变更记录 | 已执行 | v2.6.0 | 分类图标启用 Feather / FontAwesome 6 / Material Icons / Ant Design / Fontisto 五族 118 枚图标并补中文名，13 组总量 612 项，零新增依赖 |
+| [0079-category-icon-remaining-families.md](0079-category-icon-remaining-families.md) | 变更记录 | 已执行 | v2.7.0 | AppIcon 接线剩余 Octicons / SimpleLineIcons / Entypo / EvilIcons / Foundation / FontAwesome 4 / Zocial 七族，补 91 枚分类图标，15 族总量 703 项 |
+| [0080-fix-fa6-icons-and-icon-search.md](0080-fix-fa6-icons-and-icon-search.md) | 变更记录 | 已执行 | v2.8.0 | 修复 FA6 多字重组件 glyphMap 读取导致的圆圈回退，并增强图标搜索（分组同义词/别名/评分/子序列模糊） |

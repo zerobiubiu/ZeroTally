@@ -16,7 +16,8 @@ import { hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
-import type { Category } from '../types';
+import { buildCategoryTree } from '../rules';
+import type { Category, CategoryTreeNode } from '../types';
 
 export interface CategoryDeleteDialogProps {
   target: {
@@ -32,6 +33,98 @@ export interface CategoryDeleteDialogProps {
   onConfirm: (migrateToCategoryId: string | null) => void;
 }
 
+interface MigrationOptionRowProps {
+  category: Category;
+  selected: boolean;
+  /** 一级分类下属二级数量，用于在行内提示层级 */
+  childCount?: number;
+  /** 是否为二级分类（缩进、弱化字号与图标） */
+  isChild?: boolean;
+  showDivider: boolean;
+  accessibilityLabel: string;
+  onPress: () => void;
+}
+
+function MigrationOptionRow({
+  category,
+  selected,
+  childCount = 0,
+  isChild = false,
+  showDivider,
+  accessibilityLabel,
+  onPress,
+}: MigrationOptionRowProps): React.JSX.Element {
+  const { theme } = useTheme();
+  const iconSize = isChild ? 22 : 28;
+
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ selected }}
+      accessibilityLabel={accessibilityLabel}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.candidateRow,
+        {
+          minHeight: isChild ? 38 : 46,
+          paddingLeft: isChild ? theme.spacing.sm : theme.spacing.md,
+          paddingRight: theme.spacing.md,
+          paddingVertical: isChild ? theme.spacing.xs : 0,
+          backgroundColor: selected ? theme.colors.actionSubtle : 'transparent',
+          borderBottomColor: theme.colors.border,
+          borderBottomWidth: showDivider ? theme.borderWidth.hairline : 0,
+        },
+        pressed && { opacity: theme.opacity.pressed },
+      ]}
+    >
+      <View
+        style={[
+          styles.candIcon,
+          {
+            width: iconSize,
+            height: iconSize,
+            backgroundColor: selected ? theme.colors.surfaceRaised : `${category.color}1F`,
+            borderRadius: theme.radius.full,
+          },
+        ]}
+      >
+        <AppIcon
+          name={toCategoryLineIcon(category.icon)}
+          size={isChild ? 13 : 16}
+          color={category.color}
+        />
+      </View>
+
+      <View style={{ flex: 1 }}>
+        <Text
+          numberOfLines={1}
+          style={{
+            color: selected ? theme.colors.actionTextOnSubtle : theme.colors.text,
+            fontSize: isChild ? theme.fontSize.xs : theme.fontSize.sm,
+            fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
+          }}
+        >
+          {category.name}
+        </Text>
+        {childCount > 0 ? (
+          <Text
+            numberOfLines={1}
+            style={{
+              color: selected ? theme.colors.actionTextOnSubtle : theme.colors.textMuted,
+              fontSize: theme.fontSize.xs,
+              marginTop: 1,
+            }}
+          >
+            {childCount} 个子分类
+          </Text>
+        ) : null}
+      </View>
+
+      {selected ? <AppIcon name="checkmark" size={18} color={theme.colors.action} /> : null}
+    </Pressable>
+  );
+}
+
 export function CategoryDeleteDialog({
   target,
   allSameTypeCategories,
@@ -43,36 +136,34 @@ export function CategoryDeleteDialog({
   const { theme } = useTheme();
   const targetId = target?.category.id ?? '';
 
-  const migrationCandidates = useMemo(() => {
+  /** 迁移目标：剔除停用、待删分类及其直属子分类后，按 sortOrder 组装为「一级 + 二级」分组 */
+  const migrationGroups = useMemo<CategoryTreeNode[]>(() => {
     if (!target) {
       return [];
     }
-    const rootById = new Map(
-      allSameTypeCategories.filter((c) => c.parentId === null).map((c) => [c.id, c])
-    );
-
-    const eligible = allSameTypeCategories.filter(
-      (c) =>
-        !c.isArchived &&
-        c.id !== target.category.id &&
-        c.parentId !== target.category.id
-    );
-
-    return eligible.map((cat) => {
-      const parent = cat.parentId ? rootById.get(cat.parentId) : null;
-      return {
-        category: cat,
-        displayLabel: parent ? `${parent.name} · ${cat.name}` : cat.name,
-      };
-    });
+    const eligible = allSameTypeCategories
+      .filter(
+        (c) =>
+          !c.isArchived &&
+          c.id !== target.category.id &&
+          c.parentId !== target.category.id
+      )
+      .sort((a, b) => a.sortOrder - b.sortOrder);
+    return buildCategoryTree(eligible);
   }, [allSameTypeCategories, target]);
+
+  /** 与界面一致的层级阅读顺序：一级在前，紧随其下二级 */
+  const orderedCandidates = useMemo(
+    () => migrationGroups.flatMap((node) => [node.category, ...node.children]),
+    [migrationGroups]
+  );
 
   const [lastTargetId, setLastTargetId] = useState(targetId);
   const [selectedMigrateId, setSelectedMigrateId] = useState<string>('');
 
   if (targetId !== lastTargetId) {
     setLastTargetId(targetId);
-    setSelectedMigrateId(migrationCandidates[0]?.category.id ?? '');
+    setSelectedMigrateId(orderedCandidates[0]?.id ?? '');
   }
 
   if (!target) {
@@ -81,7 +172,7 @@ export function CategoryDeleteDialog({
 
   const needsMigration = target.transactionCount > 0;
   const effectiveMigrateId = needsMigration
-    ? selectedMigrateId || migrationCandidates[0]?.category.id || ''
+    ? selectedMigrateId || orderedCandidates[0]?.id || ''
     : null;
   const canConfirm = !loading && (!needsMigration || Boolean(effectiveMigrateId));
 
@@ -178,7 +269,7 @@ export function CategoryDeleteDialog({
                 迁移账务至：
               </Text>
 
-              {migrationCandidates.length === 0 ? (
+              {migrationGroups.length === 0 ? (
                 <View
                   style={[
                     styles.errorBox,
@@ -211,67 +302,52 @@ export function CategoryDeleteDialog({
                     },
                   ]}
                 >
-                  {migrationCandidates.map((cand, idx) => {
-                    const selected = cand.category.id === effectiveMigrateId;
+                  {migrationGroups.map((node, groupIndex) => {
+                    const isLastGroup = groupIndex === migrationGroups.length - 1;
                     return (
-                      <Pressable
-                        key={cand.category.id}
-                        accessibilityRole="radio"
-                        accessibilityState={{ selected }}
-                        onPress={() => {
-                          hapticSelection();
-                          setSelectedMigrateId(cand.category.id);
-                        }}
-                        style={({ pressed }) => [
-                          styles.candidateRow,
-                          {
-                            paddingHorizontal: theme.spacing.md,
-                            backgroundColor: selected
-                              ? theme.colors.actionSubtle
-                              : 'transparent',
-                            borderBottomColor: theme.colors.border,
-                            borderBottomWidth:
-                              idx < migrationCandidates.length - 1
-                                ? theme.borderWidth.hairline
-                                : 0,
-                          },
-                          pressed && { opacity: theme.opacity.pressed },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.candIcon,
-                            {
-                              backgroundColor: `${cand.category.color}1F`,
-                              borderRadius: theme.radius.full,
-                            },
-                          ]}
-                        >
-                          <AppIcon
-                            name={toCategoryLineIcon(cand.category.icon)}
-                            size={16}
-                            color={cand.category.color}
-                          />
-                        </View>
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            flex: 1,
-                            color: selected
-                              ? theme.colors.actionTextOnSubtle
-                              : theme.colors.text,
-                            fontSize: theme.fontSize.sm,
-                            fontWeight: selected
-                              ? theme.fontWeight.semibold
-                              : theme.fontWeight.regular,
+                      <View key={node.category.id}>
+                        <MigrationOptionRow
+                          category={node.category}
+                          selected={node.category.id === effectiveMigrateId}
+                          childCount={node.children.length}
+                          showDivider={!(isLastGroup && node.children.length === 0)}
+                          accessibilityLabel={`${node.category.name}${
+                            node.children.length > 0
+                              ? `，含 ${node.children.length} 个子分类`
+                              : ''
+                          }`}
+                          onPress={() => {
+                            hapticSelection();
+                            setSelectedMigrateId(node.category.id);
                           }}
-                        >
-                          {cand.displayLabel}
-                        </Text>
-                        {selected ? (
-                          <AppIcon name="checkmark" size={18} color={theme.colors.action} />
+                        />
+                        {node.children.length > 0 ? (
+                          <View
+                            style={{
+                              borderLeftColor: theme.colors.border,
+                              borderLeftWidth: theme.borderWidth.hairline,
+                              marginLeft: theme.spacing.md + 14,
+                            }}
+                          >
+                            {node.children.map((child, childIndex) => (
+                              <MigrationOptionRow
+                                key={child.id}
+                                category={child}
+                                isChild
+                                selected={child.id === effectiveMigrateId}
+                                showDivider={
+                                  !(isLastGroup && childIndex === node.children.length - 1)
+                                }
+                                accessibilityLabel={`${node.category.name} · ${child.name}`}
+                                onPress={() => {
+                                  hapticSelection();
+                                  setSelectedMigrateId(child.id);
+                                }}
+                              />
+                            ))}
+                          </View>
                         ) : null}
-                      </Pressable>
+                      </View>
                     );
                   })}
                 </ScrollView>

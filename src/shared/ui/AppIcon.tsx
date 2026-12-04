@@ -1,11 +1,18 @@
 import AntDesign from '@expo/vector-icons/AntDesign';
+import Entypo from '@expo/vector-icons/Entypo';
+import EvilIcons from '@expo/vector-icons/EvilIcons';
 import Feather from '@expo/vector-icons/Feather';
+import FontAwesome from '@expo/vector-icons/FontAwesome';
 import FontAwesome5 from '@expo/vector-icons/FontAwesome5';
 import FontAwesome6 from '@expo/vector-icons/FontAwesome6';
 import Fontisto from '@expo/vector-icons/Fontisto';
+import Foundation from '@expo/vector-icons/Foundation';
 import Ionicons from '@expo/vector-icons/Ionicons';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import Octicons from '@expo/vector-icons/Octicons';
+import SimpleLineIcons from '@expo/vector-icons/SimpleLineIcons';
+import Zocial from '@expo/vector-icons/Zocial';
 import React from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Circle, Ellipse, Path, Polygon, Rect } from 'react-native-svg';
@@ -34,6 +41,13 @@ export const FA5_ICON_PREFIX = 'fa5:';
 export const FA6_ICON_PREFIX = 'fa6:';
 export const MI_ICON_PREFIX = 'mi:';
 export const FI_ICON_PREFIX = 'fi:';
+export const OCT_ICON_PREFIX = 'oct:';
+export const SL_ICON_PREFIX = 'sl:';
+export const ENT_ICON_PREFIX = 'ent:';
+export const EVIL_ICON_PREFIX = 'evil:';
+export const FOUND_ICON_PREFIX = 'found:';
+export const FA4_ICON_PREFIX = 'fa:';
+export const ZOC_ICON_PREFIX = 'zoc:';
 
 interface AppIconProps {
   name: string;
@@ -44,12 +58,16 @@ interface AppIconProps {
 }
 
 function hasFa5Glyph(raw: string): boolean {
-  const glyphMap = FontAwesome5.glyphMap as Record<string, number> | undefined;
+  // FontAwesome5 同为多字重图标集，组件无静态 glyphMap，需走 getRawGlyphMap()
+  const glyphMap = (FontAwesome5.glyphMap ??
+    FontAwesome5.getRawGlyphMap?.()) as Record<string, number> | undefined;
   return Boolean(glyphMap && raw in glyphMap);
 }
 
 function hasFa6Glyph(raw: string): boolean {
-  const glyphMap = FontAwesome6.glyphMap as Record<string, number> | undefined;
+  // FontAwesome6 为多字重图标集，组件未挂静态 glyphMap，需走 getRawGlyphMap()（否则所有 fa6 图标回退为圆圈占位）
+  const glyphMap = (FontAwesome6.glyphMap ??
+    FontAwesome6.getRawGlyphMap?.()) as Record<string, number> | undefined;
   return Boolean(glyphMap && raw in glyphMap);
 }
 
@@ -216,6 +234,48 @@ function renderVectorIcon(name: string, size: number, color: string): React.JSX.
       return <Fontisto name={raw as FontistoIconName} size={Math.round(size * 0.9)} color={color} />;
     }
   }
+  if (name.startsWith(OCT_ICON_PREFIX)) {
+    const raw = name.slice(OCT_ICON_PREFIX.length);
+    if (raw in Octicons.glyphMap) {
+      return <Octicons name={raw as keyof typeof Octicons.glyphMap} size={Math.round(size * 0.92)} color={color} />;
+    }
+  }
+  if (name.startsWith(SL_ICON_PREFIX)) {
+    const raw = name.slice(SL_ICON_PREFIX.length);
+    if (raw in SimpleLineIcons.glyphMap) {
+      return <SimpleLineIcons name={raw as keyof typeof SimpleLineIcons.glyphMap} size={Math.round(size * 0.92)} color={color} />;
+    }
+  }
+  if (name.startsWith(ENT_ICON_PREFIX)) {
+    const raw = name.slice(ENT_ICON_PREFIX.length);
+    if (raw in Entypo.glyphMap) {
+      return <Entypo name={raw as keyof typeof Entypo.glyphMap} size={Math.round(size * 0.94)} color={color} />;
+    }
+  }
+  if (name.startsWith(EVIL_ICON_PREFIX)) {
+    const raw = name.slice(EVIL_ICON_PREFIX.length);
+    if (raw in EvilIcons.glyphMap) {
+      return <EvilIcons name={raw as keyof typeof EvilIcons.glyphMap} size={Math.round(size * 1.05)} color={color} />;
+    }
+  }
+  if (name.startsWith(FOUND_ICON_PREFIX)) {
+    const raw = name.slice(FOUND_ICON_PREFIX.length);
+    if (raw in Foundation.glyphMap) {
+      return <Foundation name={raw as keyof typeof Foundation.glyphMap} size={Math.round(size * 0.92)} color={color} />;
+    }
+  }
+  if (name.startsWith(FA4_ICON_PREFIX)) {
+    const raw = name.slice(FA4_ICON_PREFIX.length);
+    if (raw in FontAwesome.glyphMap) {
+      return <FontAwesome name={raw as keyof typeof FontAwesome.glyphMap} size={Math.round(size * 0.92)} color={color} />;
+    }
+  }
+  if (name.startsWith(ZOC_ICON_PREFIX)) {
+    const raw = name.slice(ZOC_ICON_PREFIX.length);
+    if (raw in Zocial.glyphMap) {
+      return <Zocial name={raw as keyof typeof Zocial.glyphMap} size={Math.round(size * 0.92)} color={color} />;
+    }
+  }
 
   const ionName: IoniconName =
     name in Ionicons.glyphMap ? (name as IoniconName) : 'ellipse-outline';
@@ -223,7 +283,7 @@ function renderVectorIcon(name: string, size: number, color: string): React.JSX.
 }
 
 /**
- * 校验图标标识是否在已支持的 8 大内置矢量图库或双模式矢量品牌库（`brand:` / `brand-line:`）中有效。
+ * 校验图标标识是否在已支持的 15 大内置矢量图库或双模式矢量品牌库（`brand:` / `brand-line:`）中有效。
  */
 export function isValidAppIconName(name: string): boolean {
   const trimmed = name.trim();
@@ -253,6 +313,27 @@ export function isValidAppIconName(name: string): boolean {
   }
   if (trimmed.startsWith(FI_ICON_PREFIX)) {
     return trimmed.slice(FI_ICON_PREFIX.length) in Fontisto.glyphMap;
+  }
+  if (trimmed.startsWith(OCT_ICON_PREFIX)) {
+    return trimmed.slice(OCT_ICON_PREFIX.length) in Octicons.glyphMap;
+  }
+  if (trimmed.startsWith(SL_ICON_PREFIX)) {
+    return trimmed.slice(SL_ICON_PREFIX.length) in SimpleLineIcons.glyphMap;
+  }
+  if (trimmed.startsWith(ENT_ICON_PREFIX)) {
+    return trimmed.slice(ENT_ICON_PREFIX.length) in Entypo.glyphMap;
+  }
+  if (trimmed.startsWith(EVIL_ICON_PREFIX)) {
+    return trimmed.slice(EVIL_ICON_PREFIX.length) in EvilIcons.glyphMap;
+  }
+  if (trimmed.startsWith(FOUND_ICON_PREFIX)) {
+    return trimmed.slice(FOUND_ICON_PREFIX.length) in Foundation.glyphMap;
+  }
+  if (trimmed.startsWith(FA4_ICON_PREFIX)) {
+    return trimmed.slice(FA4_ICON_PREFIX.length) in FontAwesome.glyphMap;
+  }
+  if (trimmed.startsWith(ZOC_ICON_PREFIX)) {
+    return trimmed.slice(ZOC_ICON_PREFIX.length) in Zocial.glyphMap;
   }
   return trimmed in Ionicons.glyphMap;
 }
