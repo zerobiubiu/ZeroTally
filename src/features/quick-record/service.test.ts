@@ -87,7 +87,7 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
       name: '早饭',
       type: 'expense',
       amountCents: 1200,
-      categoryId: 'cat_exp_food_breakfast',
+      categoryId: 'cat_exp_food_lunch',
       accountId: DEFAULT_WALLET_ACCOUNT_ID,
       note: '豆浆油条',
     });
@@ -96,7 +96,7 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
       name: '早餐套餐',
       type: 'expense',
       amountCents: 1500,
-      categoryId: 'cat_exp_food_breakfast',
+      categoryId: 'cat_exp_food_lunch',
       accountId: DEFAULT_WALLET_ACCOUNT_ID,
       note: '豆浆包子',
     });
@@ -119,7 +119,7 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
     // 删除模板后，此前一键入账留下的同签名高频流水重新成为未覆盖推荐
     expect(afterDelete.recommendations).toHaveLength(1);
     expect(afterDelete.recommendations[0]).toMatchObject({
-      categoryId: 'cat_exp_food_breakfast',
+      categoryId: 'cat_exp_food_lunch',
       amountCents: 1500,
     });
   });
@@ -201,7 +201,7 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
       name: '早餐',
       type: 'expense',
       amountCents: 1200,
-      categoryId: 'cat_exp_food_breakfast',
+      categoryId: 'cat_exp_food_lunch',
       accountId: DEFAULT_WALLET_ACCOUNT_ID,
       note: '',
     });
@@ -209,7 +209,7 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
       name: '早餐套餐',
       type: 'expense',
       amountCents: 1500,
-      categoryId: 'cat_exp_food_breakfast',
+      categoryId: 'cat_exp_food_lunch',
       accountId: DEFAULT_WALLET_ACCOUNT_ID,
       note: '',
     });

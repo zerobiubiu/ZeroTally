@@ -124,14 +124,14 @@ describe('analytics 账务分析服务集成测试（真实 SQLite）', () => {
     expect(report.expenseByCategory).toHaveLength(1);
     expect(report.expenseByCategory[0]).toMatchObject({
       categoryId: 'cat_exp_food',
-      name: '餐饮美食',
+      name: '餐饮饮食',
       totalCents: 5_000,
       count: 2,
       percentage: 100,
     });
     expect(report.incomeByCategory[0]).toMatchObject({
       categoryId: 'cat_inc_salary',
-      name: '工资薪金',
+      name: '职业薪酬',
       totalCents: 500_000,
     });
   });
@@ -405,7 +405,7 @@ describe('analytics 单账户看板服务集成测试（真实 SQLite）', () =>
     // 分类构成：餐饮净 10000 + 手续费落「其他支出」1200，退款已抵扣，转账 / 还款不进分类
     const shares = data!.report.expenseCategories;
     expect(shares).toHaveLength(2);
-    expect(shares[0]!.name).toBe('餐饮美食');
+    expect(shares[0]!.name).toBe('餐饮饮食');
     expect(shares[0]!.totalCents).toBe(10_000);
     expect(shares[0]!.percentage).toBe(89.3);
     expect(shares[1]!.totalCents).toBe(1_200);

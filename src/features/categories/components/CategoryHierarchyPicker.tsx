@@ -104,18 +104,13 @@ export function CategoryHierarchyPicker({
                 const isChildSelected = node.children.some((c) => c.id === selectedCategoryId);
                 const isHighlighted = isRootSelected || isChildSelected;
                 const isExpanded = expandedRootId === node.category.id && hasChildren;
+                const selectedChild = isChildSelected
+                  ? node.children.find((c) => c.id === selectedCategoryId)
+                  : null;
+                const activeColor = selectedChild?.color ?? node.category.color;
 
-                const badgeBg = isRootSelected
-                  ? theme.colors.action
-                  : isChildSelected
-                    ? theme.colors.actionSubtle
-                    : theme.colors.surfaceRaised;
-
-                const iconColor = isRootSelected
-                  ? theme.colors.onAction
-                  : isChildSelected
-                    ? theme.colors.actionTextOnSubtle
-                    : theme.colors.textSecondary;
+                const badgeBg = isHighlighted ? `${activeColor}1F` : theme.colors.surfaceRaised;
+                const iconColor = isHighlighted ? activeColor : node.category.color;
 
                 return (
                   <Pressable
@@ -136,8 +131,8 @@ export function CategoryHierarchyPicker({
                           {
                             backgroundColor: badgeBg,
                             borderRadius: theme.radius.full,
-                            borderColor: isChildSelected ? theme.colors.action : 'transparent',
-                            borderWidth: isChildSelected ? theme.borderWidth.focus : 0,
+                            borderColor: isHighlighted ? activeColor : 'transparent',
+                            borderWidth: isHighlighted ? theme.borderWidth.focus : 0,
                           },
                         ]}
                       >
@@ -150,7 +145,7 @@ export function CategoryHierarchyPicker({
                             styles.expandIndicator,
                             {
                               backgroundColor: isHighlighted
-                                ? theme.colors.actionSubtle
+                                ? `${activeColor}1F`
                                 : theme.colors.surfaceRaised,
                               borderColor: theme.colors.surface,
                               borderRadius: theme.radius.full,
@@ -160,11 +155,7 @@ export function CategoryHierarchyPicker({
                           <AppIcon
                             name={isExpanded ? 'chevron-up' : 'chevron-down'}
                             size={9}
-                            color={
-                              isHighlighted
-                                ? theme.colors.actionTextOnSubtle
-                                : theme.colors.textMuted
-                            }
+                            color={isHighlighted ? activeColor : theme.colors.textMuted}
                           />
                         </View>
                       ) : null}
@@ -175,9 +166,7 @@ export function CategoryHierarchyPicker({
                       adjustsFontSizeToFit
                       minimumFontScale={0.85}
                       style={{
-                        color: isHighlighted
-                          ? theme.colors.actionTextOnSubtle
-                          : theme.colors.textSecondary,
+                        color: isHighlighted ? theme.colors.text : theme.colors.textSecondary,
                         fontSize: theme.fontSize.xs,
                         fontWeight: isHighlighted
                           ? theme.fontWeight.semibold
@@ -247,7 +236,7 @@ function SubCategoryDrawer({
         style={[
           styles.drawerAnchorBar,
           {
-            backgroundColor: theme.colors.action,
+            backgroundColor: node.category.color,
             left: `${(expandedColIndex + 0.5) * (100 / GRID_COLUMNS)}%`,
             borderRadius: theme.radius.full,
           },
@@ -273,7 +262,7 @@ function SubCategoryDrawer({
                   style={({ pressed }) => [
                     styles.childCell,
                     {
-                      backgroundColor: selected ? theme.colors.actionSubtle : 'transparent',
+                      backgroundColor: selected ? `${child.color}1F` : 'transparent',
                       borderRadius: theme.radius.md,
                     },
                     pressed && { opacity: theme.opacity.pressed },
@@ -283,7 +272,9 @@ function SubCategoryDrawer({
                     style={[
                       styles.childIconCircle,
                       {
-                        backgroundColor: selected ? theme.colors.action : theme.colors.surface,
+                        backgroundColor: selected ? `${child.color}1F` : theme.colors.surface,
+                        borderColor: selected ? child.color : 'transparent',
+                        borderWidth: selected ? theme.borderWidth.focus : 0,
                         borderRadius: theme.radius.full,
                       },
                     ]}
@@ -291,7 +282,7 @@ function SubCategoryDrawer({
                     <AppIcon
                       name={toCategoryLineIcon(child.icon)}
                       size={14}
-                      color={selected ? theme.colors.onAction : theme.colors.textSecondary}
+                      color={child.color}
                     />
                   </View>
                   <Text
@@ -299,9 +290,7 @@ function SubCategoryDrawer({
                     adjustsFontSizeToFit
                     minimumFontScale={0.85}
                     style={{
-                      color: selected
-                        ? theme.colors.actionTextOnSubtle
-                        : theme.colors.textSecondary,
+                      color: selected ? theme.colors.text : theme.colors.textSecondary,
                       fontSize: 11,
                       fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
                       marginTop: 3,

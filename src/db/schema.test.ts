@@ -38,7 +38,7 @@ describe('db Schema 迁移与种子数据', () => {
 
     const stats = await getDatabaseStats(db);
     expect(stats.activeAccountCount).toBe(1);
-    expect(stats.activeCategoryCount).toBe(82);
+    expect(stats.activeCategoryCount).toBe(99);
     expect(stats.transactionCount).toBe(0);
 
     const wallet = await db.getFirst<{ id: string; name: string; balance_cents: number }>(
@@ -103,7 +103,7 @@ describe('db Schema 迁移与种子数据', () => {
     const after = await getDatabaseStats(db);
     expect(after.transactionCount).toBe(0);
     expect(after.activeAccountCount).toBe(1);
-    expect(after.activeCategoryCount).toBe(82);
+    expect(after.activeCategoryCount).toBe(99);
 
     const wallet = await db.getFirst<{ name: string; balance_cents: number }>(
       'SELECT name, balance_cents FROM accounts WHERE id = ?',
@@ -119,14 +119,14 @@ describe('db Schema 迁移与种子数据', () => {
 
   it('回归测试：删除默认一级与二级分类后模拟冷启动重复执行 seedDefaultData，绝不恢复已删除分类', async () => {
     // 删除一个默认二级分类与一个默认一级分类树
-    await db.run('DELETE FROM categories WHERE id = ?', ['cat_exp_food_breakfast']);
+    await db.run('DELETE FROM categories WHERE id = ?', ['cat_exp_food_dinner']);
     await db.run('DELETE FROM categories WHERE parent_id = ?', ['cat_exp_entertainment']);
     await db.run('DELETE FROM categories WHERE id = ?', ['cat_exp_entertainment']);
 
     const countBeforeRestart = await db.getFirst<{ count: number }>(
       'SELECT COUNT(*) AS count FROM categories'
     );
-    expect(countBeforeRestart?.count).toBe(82 - 1 - 6);
+    expect(countBeforeRestart?.count).toBe(99 - 1 - 5);
 
     // 模拟冷启动：重新跑 initializeSchema + seedDefaultData
     await initializeSchema(db);
@@ -134,7 +134,7 @@ describe('db Schema 迁移与种子数据', () => {
 
     const breakfast = await db.getFirst<{ id: string }>(
       'SELECT id FROM categories WHERE id = ?',
-      ['cat_exp_food_breakfast']
+      ['cat_exp_food_dinner']
     );
     const entertainment = await db.getFirst<{ id: string }>(
       'SELECT id FROM categories WHERE id = ?',

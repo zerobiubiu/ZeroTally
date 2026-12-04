@@ -99,6 +99,10 @@
 | [changes/0078-category-icon-multi-family-expansion.md](changes/0078-category-icon-multi-family-expansion.md) | 变更记录 | 已执行 | 分类图标启用 Feather / FontAwesome 6 / Material Icons / Ant Design / Fontisto 五族 118 枚图标并补中文名，13 组总量 612 项，零新增依赖（v2.6.0） |
 | [changes/0079-category-icon-remaining-families.md](changes/0079-category-icon-remaining-families.md) | 变更记录 | 已执行 | AppIcon 接线剩余 Octicons / SimpleLineIcons / Entypo / EvilIcons / Foundation / FontAwesome 4 / Zocial 七族，补 91 枚分类图标，15 族总量 703 项（v2.7.0） |
 | [changes/0080-fix-fa6-icons-and-icon-search.md](changes/0080-fix-fa6-icons-and-icon-search.md) | 变更记录 | 已执行 | 修复 FontAwesome 6 图标全部回退为圆圈（多字重组件无静态 glyphMap），并增强图标搜索：分组同义词、80+ 图标别名、评分排序与字符子序列模糊匹配（v2.8.0） |
+| [changes/0081-category-editor-scheme-a.md](changes/0081-category-editor-scheme-a.md) | 变更记录 | 已执行 | 分类新建/编辑弹窗重构为主表单 + 独立图标页：模板快捷项、名称计数、外观卡、归属就地切换、编辑使用量提示（v2.9.0） |
+| [changes/0082-category-custom-color-and-picker-color.md](changes/0082-category-custom-color-and-picker-color.md) | 变更记录 | 已执行 | 分类颜色支持自定义 #RRGGBB（8 色改为推荐），并让记一笔等分类选择器复用分类色（v2.10.0） |
+| [changes/0083-record-keypad-account-logos.md](changes/0083-record-keypad-account-logos.md) | 变更记录 | 已执行 | 记一笔账户条增加 22px 紧凑 logo（全彩品牌直显 / 线框用账户色），高度保持 46（v2.11.0） |
+| [changes/0084-default-category-presets-v2.md](changes/0084-default-category-presets-v2.md) | 变更记录 | 已执行 | 默认分类预设切换为用户整理版：支出 14 + 收入 5 一级、80 二级，共 99 项（v2.12.0） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 | [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 

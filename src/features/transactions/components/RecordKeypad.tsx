@@ -21,6 +21,7 @@ import { formatRelativeDateLabel } from '../../../shared/date/date';
 import { hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
 import { CURRENCY_SYMBOL, formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { isFullColorBrandIconName } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { describeAccountBalance } from '../../accounts/rules';
 import type { Account } from '../../accounts/types';
@@ -642,7 +643,7 @@ export function RecordKeypad({
                       borderWidth: selected
                         ? theme.borderWidth.focus
                         : theme.borderWidth.hairline,
-                      paddingHorizontal: selected ? 10 : 11,
+                      paddingHorizontal: selected ? 8 : 9,
                       paddingVertical: selected ? 4 : 5,
                       borderRadius: theme.radius.md,
                     },
@@ -650,34 +651,52 @@ export function RecordKeypad({
                   ];
                 }}
               >
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color:
+                <View
+                  style={[
+                    styles.accountLogoBox,
+                    { backgroundColor: theme.colors.surfaceGrouped, borderRadius: theme.radius.sm },
+                  ]}
+                >
+                  <AppIcon
+                    name="remove-circle-outline"
+                    size={14}
+                    color={
                       selectedAccountId === leadingAccountOption.id
                         ? activeChipText
-                        : theme.colors.text,
-                    fontSize: theme.fontSize.xs,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  {leadingAccountOption.label}
-                </Text>
-                {leadingAccountOption.caption ? (
+                        : theme.colors.textMuted
+                    }
+                  />
+                </View>
+                <View style={{ flexShrink: 1 }}>
                   <Text
                     numberOfLines={1}
                     style={{
                       color:
                         selectedAccountId === leadingAccountOption.id
                           ? activeChipText
-                          : theme.colors.textMuted,
-                      fontSize: 11,
-                      marginTop: 1,
+                          : theme.colors.text,
+                      fontSize: theme.fontSize.xs,
+                      fontWeight: theme.fontWeight.semibold,
                     }}
                   >
-                    {leadingAccountOption.caption}
+                    {leadingAccountOption.label}
                   </Text>
-                ) : null}
+                  {leadingAccountOption.caption ? (
+                    <Text
+                      numberOfLines={1}
+                      style={{
+                        color:
+                          selectedAccountId === leadingAccountOption.id
+                            ? activeChipText
+                            : theme.colors.textMuted,
+                        fontSize: 11,
+                        marginTop: 1,
+                      }}
+                    >
+                      {leadingAccountOption.caption}
+                    </Text>
+                  ) : null}
+                </View>
               </Pressable>
             ) : null}
 
@@ -721,51 +740,69 @@ export function RecordKeypad({
                       borderWidth: selected
                         ? theme.borderWidth.focus
                         : theme.borderWidth.hairline,
-                      paddingHorizontal: selected ? 10 : 11,
+                      paddingHorizontal: selected ? 8 : 9,
                       paddingVertical: selected ? 4 : 5,
                       borderRadius: theme.radius.md,
                     },
                     pressed && { opacity: theme.opacity.pressed },
                   ]}
                 >
-                  <View style={styles.accountNameRow}>
-                    <Text
-                      numberOfLines={1}
-                      style={{
-                        flexShrink: 1,
-                        color: selected ? activeChipText : theme.colors.text,
-                        fontSize: theme.fontSize.xs,
-                        fontWeight: theme.fontWeight.semibold,
-                      }}
-                    >
-                      {acc.name}
-                    </Text>
-                    {isCounterpart && counterpartBadge ? (
+                  <View
+                    style={
+                      isFullColorBrandIconName(acc.icon)
+                        ? styles.accountLogoPlain
+                        : [
+                            styles.accountLogoBox,
+                            { backgroundColor: `${acc.color}1F`, borderRadius: theme.radius.sm },
+                          ]
+                    }
+                  >
+                    <AppIcon
+                      name={acc.icon}
+                      size={isFullColorBrandIconName(acc.icon) ? 22 : 14}
+                      color={acc.color}
+                    />
+                  </View>
+                  <View style={{ flexShrink: 1 }}>
+                    <View style={styles.accountNameRow}>
                       <Text
+                        numberOfLines={1}
                         style={{
-                          color: theme.colors.textMuted,
-                          fontSize: 10,
+                          flexShrink: 1,
+                          color: selected ? activeChipText : theme.colors.text,
+                          fontSize: theme.fontSize.xs,
                           fontWeight: theme.fontWeight.semibold,
-                          marginLeft: 4,
                         }}
                       >
-                        {counterpartBadge}
+                        {acc.name}
                       </Text>
-                    ) : null}
+                      {isCounterpart && counterpartBadge ? (
+                        <Text
+                          style={{
+                            color: theme.colors.textMuted,
+                            fontSize: 10,
+                            fontWeight: theme.fontWeight.semibold,
+                            marginLeft: 4,
+                          }}
+                        >
+                          {counterpartBadge}
+                        </Text>
+                      ) : null}
+                    </View>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.tabular,
+                        {
+                          color: selected ? activeChipText : theme.colors.textMuted,
+                          fontSize: 11,
+                          marginTop: 1,
+                        },
+                      ]}
+                    >
+                      {bal.amountText}
+                    </Text>
                   </View>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.tabular,
-                      {
-                        color: selected ? activeChipText : theme.colors.textMuted,
-                        fontSize: 11,
-                        marginTop: 1,
-                      },
-                    ]}
-                  >
-                    {bal.amountText}
-                  </Text>
                 </Pressable>
               );
             })}
@@ -1020,8 +1057,22 @@ const styles = StyleSheet.create({
   },
   accountCard: {
     minHeight: 46,
-    minWidth: 88,
-    maxWidth: 152,
+    minWidth: 112,
+    maxWidth: 164,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  accountLogoPlain: {
+    width: 22,
+    height: 22,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  accountLogoBox: {
+    width: 22,
+    height: 22,
+    alignItems: 'center',
     justifyContent: 'center',
   },
   accountNameRow: {

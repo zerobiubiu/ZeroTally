@@ -361,7 +361,7 @@ describe('categories 服务层与分类 JSON 导入导出（真实 SQLite）', (
 
   it('支持二级分类转为一级分类、更换所属一级，以及一级分类转为二级分类（含子分类平滑归并）', async () => {
     // 1. 二级分类「早餐」提升为一级分类
-    const promoted = await updateCategory(db, 'cat_exp_food_breakfast', {
+    const promoted = await updateCategory(db, 'cat_exp_food_drinks', {
       name: '早餐独立',
       icon: 'sunny-outline',
       color: '#0F766E',

@@ -86,3 +86,7 @@
 | [0078-category-icon-multi-family-expansion.md](0078-category-icon-multi-family-expansion.md) | 变更记录 | 已执行 | v2.6.0 | 分类图标启用 Feather / FontAwesome 6 / Material Icons / Ant Design / Fontisto 五族 118 枚图标并补中文名，13 组总量 612 项，零新增依赖 |
 | [0079-category-icon-remaining-families.md](0079-category-icon-remaining-families.md) | 变更记录 | 已执行 | v2.7.0 | AppIcon 接线剩余 Octicons / SimpleLineIcons / Entypo / EvilIcons / Foundation / FontAwesome 4 / Zocial 七族，补 91 枚分类图标，15 族总量 703 项 |
 | [0080-fix-fa6-icons-and-icon-search.md](0080-fix-fa6-icons-and-icon-search.md) | 变更记录 | 已执行 | v2.8.0 | 修复 FA6 多字重组件 glyphMap 读取导致的圆圈回退，并增强图标搜索（分组同义词/别名/评分/子序列模糊） |
+| [0081-category-editor-scheme-a.md](0081-category-editor-scheme-a.md) | 变更记录 | 已执行 | v2.9.0 | 分类新建/编辑弹窗改为方案 A：主表单 + 独立图标选择页、支出/收入模板、二级隐藏颜色、归属就地切换、编辑使用量提示 |
+| [0082-category-custom-color-and-picker-color.md](0082-category-custom-color-and-picker-color.md) | 变更记录 | 已执行 | v2.10.0 | 分类支持自定义颜色（8 色仅推荐），非预设色正确回显；分类选择器一级/二级图标复用分类色 |
+| [0083-record-keypad-account-logos.md](0083-record-keypad-account-logos.md) | 变更记录 | 已执行 | v2.11.0 | 记一笔横向账户卡增加 22px logo，名称/余额两行不变、卡片高度 46；批量记账/快捷卡片同步 |
+| [0084-default-category-presets-v2.md](0084-default-category-presets-v2.md) | 变更记录 | 已执行 | v2.12.0 | 默认分类改为整理版：14 支出一级 + 5 收入一级、80 二级；保留稳定 ID，新增预设完整性测试 |

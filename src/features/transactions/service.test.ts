@@ -422,7 +422,7 @@ describe('transactions 事务与余额联动集成测试（真实 SQLite）', ()
     expect(
       resolveRememberedAccountId({
         txType: 'expense',
-        categoryId: 'cat_exp_food_breakfast',
+        categoryId: 'cat_exp_food_drinks',
         categories,
         accounts: activeAccounts,
         memory: memory1,

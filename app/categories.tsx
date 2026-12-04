@@ -37,6 +37,10 @@ import {
 } from '../src/features/categories/portability';
 import { buildCategoryTree } from '../src/features/categories/rules';
 import {
+  getRecentCategoryIcons,
+  rememberRecentCategoryIcon,
+} from '../src/features/categories/recent-icons';
+import {
   archiveCategory,
   createCategory,
   deleteCategoryWithMigration,
@@ -110,8 +114,10 @@ export default function CategoriesScreen(): React.JSX.Element {
   const [editorTarget, setEditorTarget] = useState<{
     editing: Category | null;
     parent: Category | null;
+    usageCount?: number | null;
   } | null>(null);
   const [editorSaving, setEditorSaving] = useState(false);
+  const [recentCategoryIcons, setRecentCategoryIcons] = useState<string[]>([]);
   const [editorError, setEditorError] = useState<string | null>(null);
 
   // 删除与账务迁移浮窗
@@ -140,6 +146,22 @@ export default function CategoriesScreen(): React.JSX.Element {
     tone?: 'primary' | 'destructive';
     icon?: string;
   } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void getRecentCategoryIcons(db)
+      .then((list) => {
+        if (active) {
+          setRecentCategoryIcons(list);
+        }
+      })
+      .catch(() => {
+        // 最近图标仅用于快捷复用，读取失败不阻塞分类管理
+      });
+    return () => {
+      active = false;
+    };
+  }, [db]);
 
   useEffect(() => {
     let active = true;
@@ -330,9 +352,18 @@ export default function CategoriesScreen(): React.JSX.Element {
       const parent = cat.parentId
         ? (categories.find((c) => c.id === cat.parentId) ?? null)
         : null;
-      setEditorTarget({ editing: cat, parent });
+      setEditorTarget({ editing: cat, parent, usageCount: null });
+      void getCategoryTreeTransactionCount(db, cat.id)
+        .then((count) => {
+          setEditorTarget((prev) =>
+            prev?.editing?.id === cat.id ? { ...prev, usageCount: count } : prev
+          );
+        })
+        .catch(() => {
+          // 使用量只用于提示，读取失败不阻塞编辑
+        });
     },
-    [categories]
+    [categories, db]
   );
 
   const handleSaveEditor = async (values: {
@@ -371,6 +402,11 @@ export default function CategoriesScreen(): React.JSX.Element {
           setExpandedRootIds((prev) => ({ ...prev, [targetParentId]: true }));
         }
       }
+      void rememberRecentCategoryIcon(db, values.icon)
+        .then(setRecentCategoryIcons)
+        .catch(() => {
+          // 最近图标写入失败不影响分类保存
+        });
       setEditorTarget(null);
       notifyChange();
       hapticSuccess();
@@ -903,6 +939,8 @@ export default function CategoriesScreen(): React.JSX.Element {
         parentCategory={editorTarget?.parent ?? null}
         availableRoots={availableRoots}
         editingChildCount={editingChildCount}
+        usageCount={editorTarget?.usageCount ?? null}
+        recentIcons={recentCategoryIcons}
         saving={editorSaving}
         error={editorError}
         onCancel={() => {
