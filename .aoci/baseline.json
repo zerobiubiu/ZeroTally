@@ -1,7 +1,7 @@
 {
   "version": 1,
   "created_at": "2026-11-27T04:56:50Z",
-  "updated_at": "2026-12-04T13:31:44Z",
+  "updated_at": "2026-12-05T08:34:47Z",
   "files": {
     ".gitattributes": {
       "role": "index",
@@ -47,9 +47,9 @@
     },
     "CHANGELOG.md": {
       "role": "index",
-      "sha256": "359545c9c4e24aa245460a31a2b973fd812e60b32ec8ed4f89b4da418076164d",
-      "size": 110042,
-      "normalized_sha256": "359545c9c4e24aa245460a31a2b973fd812e60b32ec8ed4f89b4da418076164d"
+      "sha256": "1ad2cb6caeeb0537a8c8b00626411e948c3c82d2b60b38a7bf35440fa744c1fe",
+      "size": 112970,
+      "normalized_sha256": "3cf6b872090a606b792ae441f1a90dbd95c0b3dd86d8e3f72ecc32f191f1722b"
     },
     "LICENSE": {
       "role": "index",
@@ -59,15 +59,15 @@
     },
     "README.md": {
       "role": "index",
-      "sha256": "a301c5bb35ee9ff6e36a11f1853e3b6d720a403c98a2b5805b9ab4903d802f0f",
-      "size": 28314,
-      "normalized_sha256": "a301c5bb35ee9ff6e36a11f1853e3b6d720a403c98a2b5805b9ab4903d802f0f"
+      "sha256": "89da985ea4f074c20efbaf7e0a070231692dfc504e8189c3cb0eb360b9444c90",
+      "size": 28704,
+      "normalized_sha256": "89da985ea4f074c20efbaf7e0a070231692dfc504e8189c3cb0eb360b9444c90"
     },
     "aoci.code.txt": {
       "role": "index",
-      "sha256": "622632b7bba3d103cb759385197422942e77824e1f9b1fa06aeb2e9aacd8ec03",
-      "size": 143381,
-      "normalized_sha256": "622632b7bba3d103cb759385197422942e77824e1f9b1fa06aeb2e9aacd8ec03"
+      "sha256": "77b25ccd0e803ba01e756412357153f2f64b3cef63e9fdcfa48278f2434f94f0",
+      "size": 146821,
+      "normalized_sha256": "77b25ccd0e803ba01e756412357153f2f64b3cef63e9fdcfa48278f2434f94f0"
     },
     "aoci.meta.txt": {
       "role": "index",
@@ -83,9 +83,9 @@
     },
     "app.json": {
       "role": "index",
-      "sha256": "77b3b0fc5d3164a869f0ab1cc167d34716a701771eef949f4f589ac22a02f593",
+      "sha256": "add4e282233736f0d5b37c07ba239ce5210fb2d7ed1a81c09c2b57b46752aa09",
       "size": 1243,
-      "normalized_sha256": "77b3b0fc5d3164a869f0ab1cc167d34716a701771eef949f4f589ac22a02f593"
+      "normalized_sha256": "add4e282233736f0d5b37c07ba239ce5210fb2d7ed1a81c09c2b57b46752aa09"
     },
     "app/(tabs)/_layout.tsx": {
       "role": "index",
@@ -101,15 +101,15 @@
     },
     "app/(tabs)/index.tsx": {
       "role": "index",
-      "sha256": "4a8383333949c8a7ffeb21deb924295f0d4f842467ee39a1141e86aa681bc5f0",
-      "size": 20241,
-      "normalized_sha256": "4a8383333949c8a7ffeb21deb924295f0d4f842467ee39a1141e86aa681bc5f0"
+      "sha256": "5a27ddb48992c052348f342a9fc21d4b86d4ffe857849d149e88f1a252390578",
+      "size": 20373,
+      "normalized_sha256": "5a27ddb48992c052348f342a9fc21d4b86d4ffe857849d149e88f1a252390578"
     },
     "app/_layout.tsx": {
       "role": "index",
-      "sha256": "6b7780e75cdd81c4bd483b21bc35d2834bcd396226324f0666b43d30e37f678f",
-      "size": 12668,
-      "normalized_sha256": "6b7780e75cdd81c4bd483b21bc35d2834bcd396226324f0666b43d30e37f678f"
+      "sha256": "0cbf90f1b5fe7bb2402209bf8ff905261b362f251dd90c391e9de43c9483f9b3",
+      "size": 12805,
+      "normalized_sha256": "0cbf90f1b5fe7bb2402209bf8ff905261b362f251dd90c391e9de43c9483f9b3"
     },
     "app/about.tsx": {
       "role": "index",
@@ -207,6 +207,12 @@
       "size": 4309,
       "normalized_sha256": "4352c24350554cb01e9563f486c950c63a038fea04b1d33a875d7a9f23cca1c2"
     },
+    "app/mortgage-schedule.tsx": {
+      "role": "index",
+      "sha256": "2f47f0fb3ddaa2eb40405196297a93039a6d98f471d909cdd2a79fef74b2dab7",
+      "size": 8603,
+      "normalized_sha256": "2f47f0fb3ddaa2eb40405196297a93039a6d98f471d909cdd2a79fef74b2dab7"
+    },
     "app/privacy.tsx": {
       "role": "index",
       "sha256": "fc8803e42930389ea2665a896b77b804a1116fc803eeaf14e71097dddbbe1c8a",
@@ -221,9 +227,9 @@
     },
     "app/recurring.tsx": {
       "role": "index",
-      "sha256": "cac87f6baf09cb99785466a6bba8a9ef6b26354e1852c17353ee54df78cc4234",
-      "size": 24100,
-      "normalized_sha256": "cac87f6baf09cb99785466a6bba8a9ef6b26354e1852c17353ee54df78cc4234"
+      "sha256": "0b8d0d8c940b75e46eb64414c79f841a154474cf5965247b5ff87430d9f22752",
+      "size": 26564,
+      "normalized_sha256": "0b8d0d8c940b75e46eb64414c79f841a154474cf5965247b5ff87430d9f22752"
     },
     "app/reimbursements.tsx": {
       "role": "index",
@@ -336,9 +342,9 @@
     },
     "docs/README.md": {
       "role": "index",
-      "sha256": "51886adca3707a175d26598b1636a5d63f8201751f72e4ed381cca04e3517ee3",
-      "size": 26208,
-      "normalized_sha256": "51886adca3707a175d26598b1636a5d63f8201751f72e4ed381cca04e3517ee3"
+      "sha256": "de53a0699bc8a529024b114fa6645921722efa281acf124920b1c4d05f8279e4",
+      "size": 26505,
+      "normalized_sha256": "de53a0699bc8a529024b114fa6645921722efa281acf124920b1c4d05f8279e4"
     },
     "docs/architecture/README.md": {
       "role": "index",
@@ -876,11 +882,17 @@
       "size": 4145,
       "normalized_sha256": "4ee38ce67917cee5c1204cf9be05a69a2e345c0feba0cca85f70c8eeaba084b2"
     },
+    "docs/changes/0085-recurring-mortgage-schedule-undo-and-quick-post.md": {
+      "role": "index",
+      "sha256": "88361b63df2d7d5abc885b0dd21466a1f40f7b94c7d2e897974f2d0d14a5eb0b",
+      "size": 9195,
+      "normalized_sha256": "86204f586852c787f1c54fa61c466c7cb464ff9b63b424512179f7e1d22334d2"
+    },
     "docs/changes/README.md": {
       "role": "index",
-      "sha256": "df672d823d0c7e3009650bf662006e2fedbccabfd56e7361911143ff95314dd1",
-      "size": 24708,
-      "normalized_sha256": "df672d823d0c7e3009650bf662006e2fedbccabfd56e7361911143ff95314dd1"
+      "sha256": "815c0b1728fd7db17d755c4ae468677171cb3bf5fac7e387686cfa4ad02419ef",
+      "size": 25050,
+      "normalized_sha256": "815c0b1728fd7db17d755c4ae468677171cb3bf5fac7e387686cfa4ad02419ef"
     },
     "docs/decisions/0001-tech-stack-and-architecture.md": {
       "role": "index",
@@ -926,9 +938,9 @@
     },
     "package.json": {
       "role": "index",
-      "sha256": "d01d9f70d0f3277cb586daf9a433ba6b09345b1882e9c50c0a29833b0bbdb6d8",
+      "sha256": "36dbb7d851fa27fd64474596a412fe79364654c90bb573a5878032869c39dbb9",
       "size": 1943,
-      "normalized_sha256": "d01d9f70d0f3277cb586daf9a433ba6b09345b1882e9c50c0a29833b0bbdb6d8"
+      "normalized_sha256": "36dbb7d851fa27fd64474596a412fe79364654c90bb573a5878032869c39dbb9"
     },
     "plugins/with-android-quick-widget.js": {
       "role": "index",
@@ -2876,9 +2888,9 @@
     },
     "src/features/onboarding/rules.ts": {
       "role": "index",
-      "sha256": "857ae0c1825a07e88099f0c382c98740e0e5085c2294819e3d3c56df61d5c811",
-      "size": 9541,
-      "normalized_sha256": "857ae0c1825a07e88099f0c382c98740e0e5085c2294819e3d3c56df61d5c811"
+      "sha256": "2cbd1262822f3904f602284750c337e538845debfdcf95aa809ba3a6856a24f0",
+      "size": 10392,
+      "normalized_sha256": "2cbd1262822f3904f602284750c337e538845debfdcf95aa809ba3a6856a24f0"
     },
     "src/features/quick-record/components/QuickRadialOverlay.tsx": {
       "role": "index",
@@ -2982,6 +2994,18 @@
       "size": 31824,
       "normalized_sha256": "89968e44493c5c97343c716eb355c0056fd84dbfd1a52022bf2b8c3e79eafede"
     },
+    "src/features/recurring/components/RecurringPostingWarningDialog.tsx": {
+      "role": "index",
+      "sha256": "7dee32ec425a9499392e198a257c93294d4cd27000e79714c7b599b07ec2747c",
+      "size": 2100,
+      "normalized_sha256": "7dee32ec425a9499392e198a257c93294d4cd27000e79714c7b599b07ec2747c"
+    },
+    "src/features/recurring/components/RecurringQuickStrip.tsx": {
+      "role": "index",
+      "sha256": "0c547efa89519bd8f68be6247093164f49a57bfde0a992a3b27553d7fc905984",
+      "size": 7646,
+      "normalized_sha256": "0c547efa89519bd8f68be6247093164f49a57bfde0a992a3b27553d7fc905984"
+    },
     "src/features/recurring/components/SalaryPostSheet.tsx": {
       "role": "index",
       "sha256": "224fd2c9662894f6c17208efb465d8d363cad64b648dad6ccfe378c0effb4217",
@@ -2990,45 +3014,51 @@
     },
     "src/features/recurring/mortgage-rules.test.ts": {
       "role": "observe",
-      "sha256": "5f7613a3267ce3a0a2bd7f9a0daaa2998c9a79ad28ceed5abb5c4caf1f04d586",
-      "size": 3594,
-      "normalized_sha256": "5f7613a3267ce3a0a2bd7f9a0daaa2998c9a79ad28ceed5abb5c4caf1f04d586"
+      "sha256": "4145046366e3389b74fe439ebbbde7813b00792e666f09423a1f183e8a183e13",
+      "size": 6930,
+      "normalized_sha256": "ab7a3f79b6e4a42179677b5dd26c7ae6f34d2c3c66df3708ea41987a0b0c090d"
     },
     "src/features/recurring/mortgage-rules.ts": {
       "role": "index",
-      "sha256": "c62a730a5b9bfe72ec8d2c65e7360842011bbadc01030c3f8382ca1308b31f3a",
-      "size": 8358,
-      "normalized_sha256": "c62a730a5b9bfe72ec8d2c65e7360842011bbadc01030c3f8382ca1308b31f3a"
+      "sha256": "1419af74e4b0983e6feec81cc827e94ab933f86bf5661effa5a18fd08a5f982e",
+      "size": 11788,
+      "normalized_sha256": "1419af74e4b0983e6feec81cc827e94ab933f86bf5661effa5a18fd08a5f982e"
     },
     "src/features/recurring/rules.test.ts": {
       "role": "observe",
-      "sha256": "33f06691663d85b1a8ce3d43401460245e62169ffbbce25fb16d785547ee6372",
-      "size": 2864,
-      "normalized_sha256": "33f06691663d85b1a8ce3d43401460245e62169ffbbce25fb16d785547ee6372"
+      "sha256": "adbf71c61b0b91653480abb992d011d06b9f9d398a90914a0ef35676bbd9e3f5",
+      "size": 3838,
+      "normalized_sha256": "adbf71c61b0b91653480abb992d011d06b9f9d398a90914a0ef35676bbd9e3f5"
     },
     "src/features/recurring/rules.ts": {
       "role": "index",
-      "sha256": "3e1e0ca51d45a226d1167e6c43a61f76f4b999e10d2f6804664300cef85cdb10",
-      "size": 5718,
-      "normalized_sha256": "3e1e0ca51d45a226d1167e6c43a61f76f4b999e10d2f6804664300cef85cdb10"
+      "sha256": "a23deba8d4bc72482c25c0777f19511a48a2a890c528c0bf5d8849dac5de9269",
+      "size": 7632,
+      "normalized_sha256": "a23deba8d4bc72482c25c0777f19511a48a2a890c528c0bf5d8849dac5de9269"
     },
     "src/features/recurring/service.test.ts": {
       "role": "observe",
-      "sha256": "3bb57725335b0f8c94a311fd933ae850e1b310f96d6ccac81370c2c56f882104",
-      "size": 6504,
-      "normalized_sha256": "3bb57725335b0f8c94a311fd933ae850e1b310f96d6ccac81370c2c56f882104"
+      "sha256": "1cdfe0bc6f44d4a8e0222ffa440e2a3a96e61077e86233b52c8297c5c42751c7",
+      "size": 10160,
+      "normalized_sha256": "1cdfe0bc6f44d4a8e0222ffa440e2a3a96e61077e86233b52c8297c5c42751c7"
     },
     "src/features/recurring/service.ts": {
       "role": "index",
-      "sha256": "b10a3951b862e846b0baf4b8649b3dd9ab639e1047866fd9451e08cc723bae31",
-      "size": 15329,
-      "normalized_sha256": "b10a3951b862e846b0baf4b8649b3dd9ab639e1047866fd9451e08cc723bae31"
+      "sha256": "4e051d743152cafa4f6c227f990dfc401453f647de3912c675b291371ea2abe6",
+      "size": 20175,
+      "normalized_sha256": "4e051d743152cafa4f6c227f990dfc401453f647de3912c675b291371ea2abe6"
     },
     "src/features/recurring/types.ts": {
       "role": "index",
-      "sha256": "e15579f83480b1bea3c37f870656f8ac2d41d588a4b495844f76ab9c5fb3a767",
-      "size": 4288,
-      "normalized_sha256": "e15579f83480b1bea3c37f870656f8ac2d41d588a4b495844f76ab9c5fb3a767"
+      "sha256": "94d510b0d2d7eeb01f18e9b2e389a7b57a5f9fff13b2dbeef2b71b1331411781",
+      "size": 5579,
+      "normalized_sha256": "94d510b0d2d7eeb01f18e9b2e389a7b57a5f9fff13b2dbeef2b71b1331411781"
+    },
+    "src/features/recurring/use-recurring-posting.ts": {
+      "role": "index",
+      "sha256": "cd669a5a3fd648e1f0262f8ac1ef3649f4d1012eec5dbd235a4fce55e55de135",
+      "size": 4122,
+      "normalized_sha256": "cd669a5a3fd648e1f0262f8ac1ef3649f4d1012eec5dbd235a4fce55e55de135"
     },
     "src/features/reimbursement/repository.ts": {
       "role": "index",
