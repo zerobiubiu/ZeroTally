@@ -16,4 +16,15 @@ module.exports = defineConfig([
       'coverage/**',
     ],
   },
+  {
+    // 防膨胀护栏：服务层与页面组件再次变大时先给软告警，不阻断 CI
+    files: [
+      'src/features/**/service*.ts',
+      'src/features/**/service/**/*.ts',
+      'src/features/**/components/*.tsx',
+    ],
+    rules: {
+      'max-lines': ['warn', { max: 550, skipBlankLines: true, skipComments: true }],
+    },
+  },
 ]);

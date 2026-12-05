@@ -1,8 +1,8 @@
 /**
  * 账户模板类型、分类锁定、账户信息扩展字段与三开关层级的权威规则。
  */
-import { isValidIsoDate } from '../../shared/date/date';
-import { formatCentsToYuan, MAX_AMOUNT_CENTS } from '../../shared/money/money';
+import { isValidIsoDate } from '../../../shared/date/date';
+import { formatCentsToYuan, MAX_AMOUNT_CENTS } from '../../../shared/money/money';
 import {
   ACCOUNT_CATEGORY_METAS,
   ACCOUNT_GROUP_METAS,
@@ -19,7 +19,7 @@ import {
   type NetWorthSummary,
   type StatementDayRule,
   type UpdateAccountInput,
-} from './types';
+} from '../types';
 
 export const MAX_ACCOUNT_NAME_LENGTH = 24;
 export const MAX_ACCOUNT_NOTE_LENGTH = 80;
