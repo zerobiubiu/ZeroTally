@@ -24,7 +24,7 @@ export const ROW_ACTION_META: Record<RowActionKey, { label: string; icon: string
  * - 修改：除 adjustment 外的全部类型（refund / repayment 由交互 Hook 分流到退款编辑弹窗 / 还款页）；
  * - 复制：仅 expense / income / transfer（排除 refund / repayment / adjustment）；
  * - 删除：全类型恒有；
- * - 退款：仅 expense（不受已退金额约束，与详情浮窗一致）。
+ * - 退款：仅 expense（不受已退金额约束，与详情浮窗一致；已退满时文案改为追加退款）。
  */
 export function availableRowActionKeys(type: TransactionType): RowActionKey[] {
   return ROW_ACTION_ORDER.filter((key) => {
@@ -56,21 +56,24 @@ export interface RowAction {
 }
 
 /** 按类型过滤 + 按回调提供情况过滤，输出固定全序的动作列表（末项贴行右缘、左滑最先露出） */
-export function buildRowActions<T extends { type: TransactionType }>(
-  item: T,
-  handlers: RowActionHandlers<T>
-): RowAction[] {
+export function buildRowActions<
+  T extends { type: TransactionType; amountCents?: number; refundedCents?: number },
+>(item: T, handlers: RowActionHandlers<T>): RowAction[] {
   const handlerByKey: Record<RowActionKey, ((item: T) => void) | undefined> = {
     edit: handlers.onEdit,
     copy: handlers.onCopy,
     delete: handlers.onDelete,
     refund: handlers.onRefund,
   };
+  // 已退满仍允许退款（运费/补偿），文案改为「追加退款」，避免被读成不可用
+  const refundExhausted =
+    (item.refundedCents ?? 0) > 0 && (item.refundedCents ?? 0) >= (item.amountCents ?? 0);
   return availableRowActionKeys(item.type)
     .filter((key) => Boolean(handlerByKey[key]))
     .map((key) => ({
       key,
-      label: ROW_ACTION_META[key].label,
+      label:
+        key === 'refund' && refundExhausted ? '追加退款' : ROW_ACTION_META[key].label,
       icon: ROW_ACTION_META[key].icon,
       onPress: () => handlerByKey[key]?.(item),
     }));

@@ -1,5 +1,10 @@
 import { isValidIsoDate } from '../../shared/date/date';
-import { MAX_AMOUNT_CENTS } from '../../shared/money/money';
+import {
+  CURRENCY_SYMBOL,
+  MAX_AMOUNT_CENTS,
+  formatCentsPlain,
+  formatCentsToYuan,
+} from '../../shared/money/money';
 import { isTransferOnlyTemplate } from '../accounts/rules';
 import type { Account, AccountTemplateType } from '../accounts/types';
 import type { Category } from '../categories/types';
@@ -18,6 +23,31 @@ import type {
 } from './types';
 
 export const MAX_TRANSACTION_NOTE_LENGTH = 120;
+
+/**
+ * 明细行左下时间槽：created_at 与 occurred_on 的本地日期一致时显示 HH:mm；
+ * 跨日补记或时间非法时显示「补记」。
+ */
+export function formatLocalTimeOrBackdate(occurredOn: string, createdAt: string): string {
+  const date = new Date(createdAt);
+  if (Number.isNaN(date.getTime())) {
+    return '补记';
+  }
+  const localDate = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(
+    date.getDate()
+  ).padStart(2, '0')}`;
+  if (localDate !== occurredOn) {
+    return '补记';
+  }
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+/** 退款副文案的紧凑金额：整数元省略 .00，非整数保留两位小数。 */
+export function formatCompactYuan(cents: number): string {
+  return cents % 100 === 0
+    ? `${CURRENCY_SYMBOL}${formatCentsPlain(cents, true).replace(/\.00$/, '')}`
+    : formatCentsToYuan(cents);
+}
 
 /** 调账子类型中文展示标签 */
 export function formatAdjustmentKindLabel(kind: AdjustmentKind | null | undefined): string {

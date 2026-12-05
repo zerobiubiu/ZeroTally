@@ -104,6 +104,18 @@ describe('明细行类型感知动作固定全序', () => {
       'refund:tx_expense',
     ]);
   });
+
+  it('已退满的支出把退款动作改名为「追加退款」，未退满仍是「退款」', () => {
+    const handlers = { onRefund: () => {} };
+    const refundLabel = (refundedCents: number) =>
+      buildRowActions({ ...makeItem('expense'), refundedCents }, handlers).find(
+        (action) => action.key === 'refund'
+      )?.label;
+    expect(refundLabel(0)).toBe('退款');
+    expect(refundLabel(400)).toBe('退款');
+    expect(refundLabel(1000)).toBe('追加退款');
+    expect(refundLabel(1200)).toBe('追加退款');
+  });
 });
 
 describe('长按竖向浮层手指锚点布局（左上 > 右上 > 左下 > 右下）与滑选命中几何', () => {

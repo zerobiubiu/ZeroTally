@@ -392,6 +392,15 @@ export function RefundSheet({
                       {isEdit ? '留空保持原金额' : '留空默认全额退'}
                     </Text>
                   )
+                ) : !isEdit ? (
+                  <Text
+                    style={{
+                      color: theme.colors.textMuted,
+                      fontSize: theme.fontSize.xs,
+                    }}
+                  >
+                    已退满，可追加运费/补偿
+                  </Text>
                 ) : null}
               </View>
 

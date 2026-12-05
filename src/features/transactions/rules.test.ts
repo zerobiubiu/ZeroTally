@@ -6,6 +6,8 @@ import {
   computeMonthlySummary,
   EMPTY_CATEGORY_ACCOUNT_MEMORY,
   formatAdjustmentKindLabel,
+  formatCompactYuan,
+  formatLocalTimeOrBackdate,
   groupTransactionsByDay,
   invertBalanceDeltas,
   isAccountSelectableForTxType,
@@ -496,5 +498,38 @@ describe('还款手续费纯规则（独立支出流水，经 feeOfId 关联）'
     expect(sections[0]?.expenseCents).toBe(0);
     expect(sections[0]?.incomeCents).toBe(0);
     expect(sections[0]?.items).toHaveLength(1);
+  });
+
+  it('左下时间槽：同日显示 HH:mm，跨日补记与非法时间回退为「补记」', () => {
+    const sameDay = new Date(2026, 11, 5, 13, 41, 7).toISOString();
+    expect(formatLocalTimeOrBackdate('2026-12-05', sameDay)).toBe('13:41');
+
+    const nextDay = new Date(2026, 11, 6, 0, 5, 0).toISOString();
+    expect(formatLocalTimeOrBackdate('2026-12-05', nextDay)).toBe('补记');
+
+    expect(formatLocalTimeOrBackdate('2026-12-05', 'not-a-date')).toBe('补记');
+    expect(formatLocalTimeOrBackdate('2026-12-05', '')).toBe('补记');
+  });
+
+  it('左下时间槽：UTC 跨零点按本地日期判断，不按 UTC 日期', () => {
+    const instant = new Date('2026-12-05T23:30:00.000Z');
+    const localDate = `${instant.getFullYear()}-${String(instant.getMonth() + 1).padStart(
+      2,
+      '0'
+    )}-${String(instant.getDate()).padStart(2, '0')}`;
+    const localTime = `${String(instant.getHours()).padStart(2, '0')}:${String(
+      instant.getMinutes()
+    ).padStart(2, '0')}`;
+    expect(formatLocalTimeOrBackdate(localDate, instant.toISOString())).toBe(localTime);
+    expect(formatLocalTimeOrBackdate('2026-12-05', instant.toISOString())).toBe(
+      localDate === '2026-12-05' ? localTime : '补记'
+    );
+  });
+
+  it('退款紧凑金额：整数元省略 .00，非整数保留两位小数', () => {
+    expect(formatCompactYuan(3000)).toBe('¥30');
+    expect(formatCompactYuan(3050)).toBe('¥30.50');
+    expect(formatCompactYuan(123456)).toBe('¥1,234.56');
+    expect(formatCompactYuan(5)).toBe('¥0.05');
   });
 });

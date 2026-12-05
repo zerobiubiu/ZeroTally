@@ -1,21 +1,26 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 信息层级：主（分类名/转账方向 + 右对齐带符号金额 16px/600）、次（账户、备注与已退/实付状态 12px）、弱（左滑带出的类型感知操作按钮：修改 / 复制 / 删除 / 退款，固定全序按类型过滤）
- * - 语义双重编码：颜色 + 正负号前缀（-¥ / +¥ / 转账）+ 退款显式文字标签
+ * - 固定 60dp 两行 2×2：上行分类标题 15/600 + 右端金额 15/600；下行左端时间槽 12 + 右端动账账户 12，跨行浏览零高度跳动
+ * - 左下槽位：退款状态无条件接管（已退/实付、已全额退款、多退），退款流水回指「原支出 X月X日」，其余显示本地记录时间 HH:mm、跨日补记为「补记」
+ * - 语义双重编码：颜色 + 正负号前缀（-¥ / +¥）+ 退款显式文字标签；备注不进入行内，仅保留在详情浮窗与无障碍标签
  * - iOS 原生左滑手势复现：静息态操作区完全收在右侧屏外；左滑时所有操作按钮与记录行联动自右向左平推展开，按 iOS 抽屉比例匀速分摊可视宽度，越界带阻尼橡皮筋拉伸并按松手速度弹性回弹；纵向滑动交还 ScrollView
  * - 长按竖向菜单：按住 300ms 在手指按点绽放竖向操作菜单（按 左上>右上>左下>右下 定位），支持不松手滑选及松手停留点选；minDistance 恒 99999 防微抖抢单击（0027 教训）
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, usePanGesture } from 'react-native-gesture-handler';
-import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
+import { formatTransactionAmount } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
 import { useSecurity } from '../../security/security-context';
 import { buildRowActions, rowActionColors, type RowAction } from '../row-actions-rules';
-import { formatAdjustmentKindLabel } from '../rules';
+import {
+  formatAdjustmentKindLabel,
+  formatCompactYuan,
+  formatLocalTimeOrBackdate,
+} from '../rules';
 import type { TransactionListItem } from '../types';
 import type { TransactionPressMenuControls } from './useTransactionListInteractions';
 
@@ -69,7 +74,7 @@ export function TransactionRow({
   const isAdjustment = item.type === 'adjustment';
   const hasRefund = item.type === 'expense' && item.refundedCents > 0;
   const isFullyRefunded = hasRefund && item.refundedCents >= item.amountCents;
-  const isExactFullRefund = hasRefund && item.refundedCents === item.amountCents;
+  const isOverRefunded = hasRefund && item.refundedCents > item.amountCents;
   const rowActions = useMemo(
     () => buildRowActions(item, { onEdit, onCopy, onDelete, onRefund }),
     [item, onEdit, onCopy, onDelete, onRefund]
@@ -218,53 +223,50 @@ export function TransactionRow({
     : (item.categoryName ?? '未分类');
 
   const title = isTransfer
-    ? `${item.accountName} → ${item.toAccountName ?? '未知账户'}`
+    ? '账户转账'
     : isRepayment
       ? `还款 · ${item.accountName}`
       : isRefund
         ? `退款 · ${item.categoryName ?? '支出'}`
         : isAdjustment
           ? formatAdjustmentKindLabel(item.adjustmentKind)
-          : categoryTitle;
+          : item.feeOfId
+            ? '还款手续费'
+            : categoryTitle;
 
-  const subtitleParts: string[] = [];
-  if (isTransfer) {
-    if (perspectiveAccountId) {
-      subtitleParts.push(item.accountId === perspectiveAccountId ? '转出' : '转入');
-    } else {
-      subtitleParts.push('账户转账');
-    }
-    if (item.counterparty) {
-      subtitleParts.push(`对方 ${item.counterparty}`);
-    }
-  } else if (isRepayment) {
-    if (item.toAccountName) {
-      if (perspectiveAccountId && item.toAccountId === perspectiveAccountId) {
-        subtitleParts.push('转出还款');
+  // 左下槽位：退款状态无条件接管；退款流水回指父支出日期；其余显示本地记录时间或「补记」
+  let leftSlot = '';
+  let leftSlotTone: 'time' | 'partial' | 'muted' | 'accent' = 'time';
+  if (hasRefund) {
+    const refunded = maskSensitiveAmount(formatCompactYuan(item.refundedCents), amountsHidden);
+    const net = maskSensitiveAmount(
+      formatCompactYuan(Math.max(0, item.amountCents - item.refundedCents)),
+      amountsHidden
+    );
+    if (isFullyRefunded) {
+      if (isOverRefunded) {
+        leftSlot = `已退${refunded} · 多退${maskSensitiveAmount(
+          formatCompactYuan(item.refundedCents - item.amountCents),
+          amountsHidden
+        )}`;
+        leftSlotTone = 'accent';
       } else {
-        subtitleParts.push(`${item.toAccountName} 转入`);
+        leftSlot = '已全额退款';
+        leftSlotTone = 'muted';
       }
     } else {
-      subtitleParts.push('无账户支出还款');
+      leftSlot = `已退${refunded} · 实付${net}`;
+      leftSlotTone = 'partial';
     }
-  } else if (isAdjustment) {
-    subtitleParts.push(item.accountName);
-    if (item.balanceBeforeCents !== null && item.balanceAfterCents !== null) {
-      const beforeText = maskSensitiveAmount(
-        formatCentsToYuan(item.balanceBeforeCents),
-        amountsHidden
-      );
-      const afterText = maskSensitiveAmount(
-        formatCentsToYuan(item.balanceAfterCents),
-        amountsHidden
-      );
-      subtitleParts.push(`${beforeText} → ${afterText}`);
-    }
+  } else if (isRefund) {
+    const parentIso = item.refundOfOccurredOn ?? '';
+    const month = Number(parentIso.slice(5, 7));
+    const day = parentIso.slice(8, 10);
+    leftSlot = month > 0 && day ? `原支出 ${month}月${day}日` : '原支出';
+    leftSlotTone = 'muted';
   } else {
-    subtitleParts.push(item.accountName);
-  }
-  if (item.note) {
-    subtitleParts.push(item.note);
+    leftSlot = formatLocalTimeOrBackdate(item.occurredOn, item.createdAt);
+    leftSlotTone = 'time';
   }
 
   let amountColor = theme.colors.expense;
@@ -284,7 +286,7 @@ export function TransactionRow({
     badgeIconColor = theme.colors.warningTextOnSubtle;
     iconName = 'return-down-back-outline';
   } else if (isRepayment) {
-    amountColor = theme.colors.transfer;
+    amountColor = theme.colors.text;
     badgeBg = theme.colors.actionSubtle;
     badgeIconColor = theme.colors.actionTextOnSubtle;
     iconName = 'cash-outline';
@@ -294,7 +296,7 @@ export function TransactionRow({
         isOutgoingFromAsset ? 'expense' : 'income',
         item.amountCents
       );
-      amountColor = isOutgoingFromAsset ? theme.colors.transfer : theme.colors.income;
+      amountColor = theme.colors.text;
     }
   } else if (isAdjustment) {
     amountColor =
@@ -308,7 +310,7 @@ export function TransactionRow({
           ? 'flag-outline'
           : 'options-outline';
   } else if (isTransfer) {
-    amountColor = theme.colors.transfer;
+    amountColor = theme.colors.text;
     badgeBg = theme.colors.transferSubtle;
     badgeIconColor = theme.colors.transferTextOnSubtle;
     iconName = 'swap-horizontal-outline';
@@ -316,6 +318,24 @@ export function TransactionRow({
       const isOutgoing = item.accountId === perspectiveAccountId;
       amountText = formatTransactionAmount(isOutgoing ? 'expense' : 'income', item.amountCents);
     }
+  }
+
+  if (isFullyRefunded) {
+    // 全额/超额退款：分类徽章降为中性灰底，整行读作「已结清」
+    badgeBg = theme.colors.chipInactive;
+    badgeIconColor = theme.colors.textMuted;
+  }
+
+  // 右栏账户行：转账两端完整账户名（超宽由 middle 省略保留尾号），还款显示资金来源，其余为账户本身
+  let accountLine: string;
+  if (isTransfer) {
+    accountLine = `${item.accountName} → ${item.toAccountName ?? '未知账户'}`;
+  } else if (isRepayment) {
+    accountLine = item.toAccountName
+      ? `${item.toAccountName} → ${item.accountName}`
+      : item.accountName;
+  } else {
+    accountLine = item.accountName;
   }
 
   const handleRowPress = () => {
@@ -330,21 +350,35 @@ export function TransactionRow({
   };
 
   const displayAmountText = maskSensitiveAmount(amountText, amountsHidden);
-  const displayRefundText = isExactFullRefund
-    ? '已全额退款'
-    : `已退 ${maskSensitiveAmount(formatCentsToYuan(item.refundedCents), amountsHidden)}`;
+  const accessibilityLabel = [
+    title,
+    leftSlot,
+    displayAmountText,
+    accountLine,
+    item.note ? `备注 ${item.note}` : null,
+  ]
+    .filter(Boolean)
+    .join('，');
+
+  const leftSlotColor =
+    leftSlotTone === 'accent'
+      ? theme.colors.action
+      : leftSlotTone === 'partial'
+        ? theme.colors.text
+        : theme.colors.textSecondary;
+  const leftSlotWeight =
+    leftSlotTone === 'time' ? theme.fontWeight.regular : '500';
 
   const rowBody = (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${title}，${displayAmountText}${hasRefund ? `，${displayRefundText}` : ''}${item.note ? `，备注 ${item.note}` : ''}`}
+      accessibilityLabel={accessibilityLabel}
       onPress={handleRowPress}
       style={({ pressed }) => [
         styles.row,
         {
           backgroundColor: theme.colors.surfaceRaised,
-          paddingHorizontal: theme.spacing.lg,
-          paddingVertical: theme.spacing.md,
+          paddingHorizontal: 14,
           borderBottomColor: theme.colors.border,
           borderBottomWidth: showDivider ? theme.borderWidth.hairline : 0,
         },
@@ -360,60 +394,75 @@ export function TransactionRow({
           },
         ]}
       >
-        <AppIcon name={iconName} size={20} color={badgeIconColor} />
+        <AppIcon name={iconName} size={19} color={badgeIconColor} />
       </View>
 
-      <View style={styles.content}>
-        <Text
-          numberOfLines={1}
-          style={{
-            color: theme.colors.text,
-            fontSize: theme.fontSize.base,
-            fontWeight: theme.fontWeight.semibold,
-          }}
-        >
-          {title}
-        </Text>
-        <Text
-          numberOfLines={1}
-          style={{
-            color: theme.colors.textMuted,
-            fontSize: theme.fontSize.xs,
-            marginTop: theme.spacing.xs,
-          }}
-        >
-          {subtitleParts.join(' · ')}
-        </Text>
-      </View>
-
-      <View style={styles.amountCol}>
-        <Text
-          style={[
-            styles.amount,
-            {
-              color: isFullyRefunded ? theme.colors.textMuted : amountColor,
-              fontSize: theme.fontSize.base,
-              fontWeight: theme.fontWeight.semibold,
-              textDecorationLine: isFullyRefunded ? 'line-through' : 'none',
-            },
-          ]}
-        >
-          {displayAmountText}
-        </Text>
-        {hasRefund ? (
+      <View style={styles.txBody}>
+        <View style={styles.lineTop}>
           <Text
+            numberOfLines={1}
+            ellipsizeMode="tail"
             style={[
-              styles.tabular,
+              styles.titleText,
               {
-                color: theme.colors.warningTextOnSubtle,
-                fontSize: theme.fontSize.xs,
-                marginTop: 2,
+                color: isFullyRefunded ? theme.colors.textSecondary : theme.colors.text,
+                fontSize: 15,
+                lineHeight: 20,
+                fontWeight: theme.fontWeight.semibold,
               },
             ]}
           >
-            {displayRefundText}
+            {title}
           </Text>
-        ) : null}
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.amountText,
+              {
+                color: isFullyRefunded ? theme.colors.textMuted : amountColor,
+                fontSize: 15,
+                lineHeight: 20,
+                fontWeight: isFullyRefunded ? '500' : theme.fontWeight.semibold,
+                textDecorationLine: isFullyRefunded ? 'line-through' : 'none',
+              },
+            ]}
+          >
+            {displayAmountText}
+          </Text>
+        </View>
+
+        <View style={styles.lineBottom}>
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.leftSlot,
+              {
+                color: leftSlotColor,
+                fontSize: theme.fontSize.xs,
+                lineHeight: 16,
+                fontWeight: leftSlotWeight,
+                flexShrink: leftSlotTone === 'time' ? 1 : 0,
+              },
+            ]}
+          >
+            {leftSlot}
+          </Text>
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="middle"
+            style={[
+              styles.accountText,
+              {
+                color: theme.colors.textSecondary,
+                fontSize: theme.fontSize.xs,
+                lineHeight: 16,
+                fontWeight: theme.fontWeight.regular,
+              },
+            ]}
+          >
+            {accountLine}
+          </Text>
+        </View>
       </View>
     </Pressable>
   );
@@ -547,29 +596,50 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   row: {
-    minHeight: 62,
+    height: 60,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 11,
   },
   iconBadge: {
-    width: 40,
-    height: 40,
+    width: 38,
+    height: 38,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    flexShrink: 0,
   },
-  content: {
+  txBody: {
     flex: 1,
-    marginRight: 12,
+    minWidth: 0,
+    justifyContent: 'center',
+    gap: 3,
   },
-  amountCol: {
-    alignItems: 'flex-end',
+  lineTop: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  amount: {
+  lineBottom: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  titleText: {
+    flexShrink: 1,
+  },
+  amountText: {
+    flexShrink: 0,
     textAlign: 'right',
     fontVariant: ['tabular-nums'],
   },
-  tabular: {
+  leftSlot: {
     fontVariant: ['tabular-nums'],
+  },
+  accountText: {
+    flexShrink: 1,
+    minWidth: 48,
+    textAlign: 'right',
   },
 });

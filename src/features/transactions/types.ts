@@ -61,6 +61,8 @@ export interface TransactionListItem extends Transaction {
   toAccountName: string | null;
   /** 该笔支出累计已退款金额（分）；非支出或未退款为 0 */
   refundedCents: number;
+  /** 退款流水所回指的原支出日期（YYYY-MM-DD）；仅 refund 且原支出存在时非空 */
+  refundOfOccurredOn?: string | null;
 }
 
 export interface CreateTransactionInput {

@@ -8,6 +8,7 @@ module.exports = defineConfig([
       'node_modules/**',
       '.expo/**',
       '.c/**',
+      '.temp/**',
       '.test-artifacts/**',
       'dist/**',
       'android/**',

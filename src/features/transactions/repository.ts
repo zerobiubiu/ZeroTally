@@ -43,6 +43,7 @@ interface TransactionJoinRow extends TransactionRow {
   account_name: string;
   to_account_name: string | null;
   refunded_cents: number;
+  refund_of_occurred_on: string | null;
 }
 
 interface SumRow {
@@ -107,6 +108,7 @@ function mapTransactionJoinRow(row: TransactionJoinRow): TransactionListItem {
     accountName: row.account_name,
     toAccountName: row.to_account_name,
     refundedCents: row.refunded_cents ?? 0,
+    refundOfOccurredOn: row.refund_of_occurred_on ?? null,
   };
 }
 
@@ -139,6 +141,7 @@ SELECT
   p.color AS category_parent_color,
   a1.name AS account_name,
   a2.name AS to_account_name,
+  ro.occurred_on AS refund_of_occurred_on,
   COALESCE(
     (SELECT SUM(r.amount_cents) FROM transactions r WHERE r.refund_of_id = t.id),
     0
@@ -148,6 +151,7 @@ LEFT JOIN categories c ON c.id = t.category_id
 LEFT JOIN categories p ON p.id = c.parent_id
 INNER JOIN accounts a1 ON a1.id = t.account_id
 LEFT JOIN accounts a2 ON a2.id = t.to_account_id
+LEFT JOIN transactions ro ON ro.id = t.refund_of_id
 `;
 
 export async function findTransactionById(
