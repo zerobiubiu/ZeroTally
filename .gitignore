@@ -33,8 +33,7 @@ coverage/
 .markindex/
 .test-artifacts/
 
-# AOCI 本地二进制与本机路径宿主 MCP 配置（不纳入 Git 与 Managed Scope）
-/.aoci-bin/
+# 本机路径宿主 MCP 配置（不纳入 Git）
 /.agents/mcp_config.json
 /.omp/mcp.json
 
