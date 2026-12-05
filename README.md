@@ -30,7 +30,7 @@
 
 # ZeroTally
 
-ZeroTally `v2.4.0` 是面向 Android 的本地离线个人记账与资产管理应用，基于 React Native（Expo SDK 58 + TypeScript + Expo Router + `expo-sqlite`）开发，采用 MIT 协议开源。
+ZeroTally `v2.14.0` 是面向 Android 的本地离线个人记账与资产管理应用，基于 React Native（Expo SDK 58 + TypeScript + Expo Router + `expo-sqlite`）开发，采用 MIT 协议开源。
 
 应用围绕五项工程与交互约束构建：
 
@@ -47,13 +47,13 @@ ZeroTally `v2.4.0` 是面向 Android 的本地离线个人记账与资产管理�
 ### 核心功能与浅色模式
 
 <p align="center">
-  <img src="docs/assets/preview-screens.png" alt="ZeroTally v2.0.0 核心界面预览：共享顶栏与懒加载明细、二级分类与计算键盘记账、多周期账务分析下钻、无描边资产与负债管理" width="100%" />
+  <img src="docs/assets/preview-screens.png" alt="ZeroTally v2.14.0 核心界面预览：共享顶栏与懒加载明细、固定 60dp 两行明细行与退款状态、账户 22px 品牌 logo 直选条、二级分类与计算键盘记账、700+ 线框分类图标与自定义分类色、多周期账务分析下钻、资产与负债管理" width="100%" />
 </p>
 
-### 深色模式、设置抽屉与 Schema v5 备份预览
+### 深色模式、设置抽屉与 Schema v8 备份预览
 
 <p align="center">
-  <img src="docs/assets/preview-dark-export.png" alt="ZeroTally v2.0.0 深色模式、侧边设置抽屉、Schema v5 校验 JSON 备份、双通道云备份隐私安全与原生 4x2 桌面小组件预览" width="100%" />
+  <img src="docs/assets/preview-dark-export.png" alt="ZeroTally v2.14.0 深色模式、侧边设置抽屉、Schema v8 校验 JSON 备份、双通道云备份隐私安全、原生 4x2 桌面小组件、房贷还款计划与首页待入账快捷条预览" width="100%" />
 </p>
 
 > 界面示意图基于项目语义设计令牌（[src/theme/tokens.ts](src/theme/tokens.ts)）与布局结构绘制。全部 50 组浅色与深色前背景配对均通过自动化 WCAG 2.1 AA 4.5:1 对比度门禁校验，设计规范见 [src/theme/DESIGN.md](src/theme/DESIGN.md)。
@@ -66,13 +66,13 @@ ZeroTally `v2.4.0` 是面向 Android 的本地离线个人记账与资产管理�
 
 | 模块 | 能力范围 | 关键业务口径与实现位置 |
 | --- | --- | --- |
-| 支出、收入与关联退款 | 二级分类网格（18 个一级预设 + 64 个二级预设）、内置整数分加减计算键盘、四层分类账户记忆、单行手指处竖向长按菜单（按住滑选或松手定格点选）与左滑「修改/复制/删除/退款」类型感知菜单（支持全额、部分、多次与超额退款）、单日小计点按切换「收支 / 结余」 | 金额全程整数「分」存储；周期总览退款抵扣净支出，单日小计归入当日收入；删原支出同事务连带删退款并回滚余额（[src/features/transactions/](src/features/transactions/)） |
+| 支出、收入与关联退款 | 二级分类网格（18 个一级预设 + 64 个二级预设）、内置整数分加减计算键盘与账户 22px 品牌 logo 直选条、四层分类账户记忆、单行手指处竖向长按菜单（按住滑选或松手定格点选）与左滑「修改/复制/删除/退款」类型感知菜单（支持全额、部分、多次与超额退款）、单日小计点按切换「收支 / 结余」；明细行固定 60dp 两行 2×2（左下时间 / 补记 / 退款状态，右下动账账户） | 金额全程整数「分」存储；周期总览退款抵扣净支出，单日小计归入当日收入；删原支出同事务连带删退款并回滚余额（[src/features/transactions/](src/features/transactions/)） |
 | 转账与负债还款 | 任意两账户转账并排聚焦双卡、实时余额预览与一键互换；独立负债还款页支持「资产转入还款」与「无账户直接还款」 | 转账与还款均原子联动关联账户余额，且不计入月度收支统计（[app/record.tsx](app/record.tsx)、[app/repayment.tsx](app/repayment.tsx)） |
 | 多维搜索与懒加载分页 | 设置侧栏直达搜索页，支持关键词（备注/对方/分类/账户）、交易类型、分类（含二级）、账户、日期区间与金额区间组合筛选；明细首页与账户详情均采用 90% 触底懒加载（40 条/页） | 搜索条件全量参数化绑定并对 `LIKE` 通配符转义；分页查询解除单账户千笔截断上限，周期汇总在 SQL 层直接聚合（[app/search.tsx](app/search.tsx)、[src/features/transactions/pagination-rules.ts](src/features/transactions/pagination-rules.ts)） |
 | 资产与负债账户 | 六模板类型（信用/资金/投资理财/储值/欠款/借出，创建后锁定）四分组展示、信用置顶、组内长按拖拽排序；无描边分组式新增/编辑表单（账户信息全模板可填、名称智能默认、卡号 4 位分组、内嵌 10 组全彩/线框 1:1 图标面板、`计入总资产`/`计入净资产`/`记账时可选` 三开关层级）；账户详情大卡右上角「账户信息 ›」直达独立账户信息二级页（单行/整组一键复制）；信用卡账期卡支持左右滑动切期，点开进入「账期详情」二级页（含消费/退款/还款明细、「去还这一期」及逐卡「出账日当天消费」归属切换），支持分账期还款与手续费、欠款/借出利息与对方子账、固定存款与到期提醒；账户详情支持单账户统计看板、上滑吸顶小卡（信用有欠款柔和「还款」+ 主色「记一笔」、无欠款与普通资产主色「记一笔」，大卡保留「平账」且底部恒留「记一笔」）、平账（默认仅调余额，可选勾选「生成平账记录」经记一笔同款二级分类页选择并记忆分类）、归档与三重验证级联删除；净资产卡直达资产变化趋势页 | 负债欠款存为负净值；总资产按 `includeInTotalAssets` 统计非负余额，净资产与总负债按 `includeInNetWorth` 汇总（净资产 ⊆ 总资产），归档账户一律排除（[src/features/accounts/](src/features/accounts/)、[app/account-info.tsx](app/account-info.tsx)、[app/credit-cycle-detail.tsx](app/credit-cycle-detail.tsx)、[app/asset-trend.tsx](app/asset-trend.tsx)、[app/account-dashboard.tsx](app/account-dashboard.tsx)） |
 | 快捷记账与批量记账 | 底栏上滑快捷半屏窗（自定义模板 + 常用推荐常驻子区：推荐点按即记账、「常驻」一键固化，3 秒圆环倒计时原地撤销、单卡长按上下调金额/左右切账户、全屏编辑）；长按 `+` 唤出 5 项扇形极速记账（模板优先、推荐补位）；批量记账页支持类型分类融合弹选、复制行/继承行、内置计算键盘与实时合计 | 批量记账先全量校验，再经 `createTransactionsBatch` 在单事务内全成功或全回滚提交（[src/features/quick-record/](src/features/quick-record/)、[app/batch-record.tsx](app/batch-record.tsx)） |
 | 多周期财务分析 | 按月 / 按年 / 全部维度分析：按月视图主打「本月单日分析」全月柱图（含日均虚线、逐日点选明细与当日下钻），按年/全部展示可下钻月度/年度柱图，全周期提供环比/同比增幅、消费节奏洞察、可展开二级分类排行、大额单笔 Top 5 与账户分布 | 点击单日明细入口、分类、二级分类或账户均可直达 `/search` 查看对应原始流水；点击 Top 5 直接唤出交易详情浮窗（[app/analytics.tsx](app/analytics.tsx)、[src/features/analytics/](src/features/analytics/)） |
-| 分类管理与多主题 UI | 分层式新增/编辑（主表单 + 独立图标页、模板快捷项）、13 组 700+ 项线框分类图标、10 组全彩/线框 1:1 账户矢量图标（共 333 项双模式 SVG，含 28 项通用与 221 家统一分组境内银行）、同级长按拖拽排序、停用沉底、删除时原子迁移历史账目、分类树独立 JSON 增量合并/覆盖导入导出；系统/浅色/深色主题持久化与全局崩溃恢复边界 | 停用分类仅在新增记账隐藏，不删除历史账务；根级 `AppErrorBoundary` 防止渲染异常白屏闪退并支持脱敏摘要复制（[app/categories.tsx](app/categories.tsx)、[src/shared/ui/](src/shared/ui/)） |
+| 分类管理与多主题 UI | 分层式新增/编辑（主表单 + 独立图标页、模板快捷项）、13 组 700+ 项线框分类图标、8 组推荐色 + 任意 #RRGGBB 自定义分类色、10 组全彩/线框 1:1 账户矢量图标（共 333 项双模式 SVG，含 28 项通用与 221 家统一分组境内银行）、同级长按拖拽排序、停用沉底、删除时原子迁移历史账目、分类树独立 JSON 增量合并/覆盖导入导出；系统/浅色/深色主题持久化与全局崩溃恢复边界 | 停用分类仅在新增记账隐藏，不删除历史账务；根级 `AppErrorBoundary` 防止渲染异常白屏闪退并支持脱敏摘要复制（[app/categories.tsx](app/categories.tsx)、[src/shared/ui/](src/shared/ui/)） |
 
 ### 隐私安全、备份与可选进阶模块
 
@@ -92,11 +92,11 @@ ZeroTally `v2.4.0` 是面向 Android 的本地离线个人记账与资产管理�
 
 前往 [GitHub Releases](https://github.com/zerobiubiu/ZeroTally/releases/latest) 下载正式签名的 Android 安装包与校验文件：
 
-1. 下载最新 `ZeroTally-v2.0.0-android.apk`（默认包含 `arm64-v8a` 与 `x86_64` 双架构，开启 R8 压缩瘦身，体积约 `57.7 MB`）。
+1. 下载最新 `ZeroTally-v<version>-android.apk`（默认包含 `arm64-v8a` 与 `x86_64` 双架构，开启 R8 压缩瘦身，体积约 `63.2 MB`）。
 2. 可选：下载同目录下的 `.sha256` 文件核对安装包完整性：
 
 ```bash
-sha256sum -c ZeroTally-v2.0.0-android.apk.sha256
+sha256sum -c ZeroTally-v<version>-android.apk.sha256
 ```
 
 3. 在 Android 设备上打开 APK 完成安装（首次侧载需在系统设置中允许安装未知来源应用）。
@@ -199,7 +199,7 @@ sequenceDiagram
 ZeroTally/
 ├── app/                         # Expo Router 文件路由（主双 Tab 及 20+ 二级功能页）
 ├── src/
-│   ├── db/                      # SqlExecutor 抽象、Schema v9 迁移、幂等种子与 Expo/Node 适配器
+│   ├── db/                      # SqlExecutor 抽象、Schema v10 迁移、幂等种子与 Expo/Node 适配器
 │   ├── features/
 │   │   ├── transactions/        # 支出/收入/转账/退款/还款/调账/批量记账、分页懒加载与多维搜索
 │   │   ├── accounts/            # 资产与负债账户管理、净资产汇总、银行卡格式化与三重删除流
@@ -308,7 +308,7 @@ ZeroTally/
 仓库配置了两套最小权限 GitHub Actions 工作流：
 
 - **持续校验（[.github/workflows/ci.yml](.github/workflows/ci.yml)）**：推送至 `main` 或发起 Pull Request 时运行 `bun install --frozen-lockfile` 与 `bun run verify`。
-- **Release APK 自动发包（[.github/workflows/release-apk.yml](.github/workflows/release-apk.yml)）**：推送 `v*` 标签（如 `v2.0.0`）时，自动完成质量门禁、`expo prebuild`、严格正式签名门禁检查、R8 瘦身编译、`apksigner` 验签、生成 `.sha256` 校验文件，并按 [CHANGELOG.md](CHANGELOG.md) 对应版本节创建或更新 GitHub Release。
+- **Release APK 自动发包（[.github/workflows/release-apk.yml](.github/workflows/release-apk.yml)）**：推送 `v*` 标签（如 `v2.14.0`）时，自动完成质量门禁、`expo prebuild`、严格正式签名门禁检查、R8 瘦身编译、`apksigner` 验签、生成 `.sha256` 校验文件，并按 [CHANGELOG.md](CHANGELOG.md) 对应版本节创建或更新 GitHub Release。
 
 <details>
 <summary>正式发布签名门禁配置（Tag 发布必需的 4 项 Actions Secrets）</summary>
@@ -334,7 +334,7 @@ ZeroTally/
 | [docs/architecture/overview.md](docs/architecture/overview.md) | 系统架构、模块边界、核心规则权威归属与用例导航 |
 | [src/theme/DESIGN.md](src/theme/DESIGN.md) | 色彩令牌、排版尺度与 WCAG 无障碍对比度规范 |
 | [docs/troubleshooting/0001-windows-android-apk-build.md](docs/troubleshooting/0001-windows-android-apk-build.md) | Windows 本地构建 CMake / Ninja 路径限制排查记录 |
-| [CHANGELOG.md](CHANGELOG.md) | 全量版本演进日志（`v0.1.0` 至 `v2.4.0`） |
-| [AGENTS.md](AGENTS.md) | 仓库研发、版本与 AOCI 认知维护规范 |
+| [CHANGELOG.md](CHANGELOG.md) | 全量版本演进日志（`v0.1.0` 至今） |
+| [AGENTS.md](AGENTS.md) | 仓库研发与版本发布规范 |
 
 本项目基于 [MIT License](LICENSE) 开源，欢迎提 Issue、提交 Pull Request 或基于源码自行二次构建。
