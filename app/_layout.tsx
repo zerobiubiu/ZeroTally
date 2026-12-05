@@ -347,6 +347,12 @@ function RootNavigator(): React.JSX.Element {
           }}
         />
         <Stack.Screen
+          name="mortgage-schedule"
+          options={{
+            title: '还款计划',
+          }}
+        />
+        <Stack.Screen
           name="batch-record"
           options={{
             title: '快捷批量记账',

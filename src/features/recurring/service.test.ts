@@ -4,12 +4,15 @@ import { initializeSchema } from '../../db/schema';
 import { DEFAULT_WALLET_ACCOUNT_ID, seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
 import { createAccount, getAccountById } from '../accounts/service';
+import { findTransactionById } from '../transactions/repository';
 import {
   executeMortgagePrepayment,
+  getRecurringPostingWarnings,
   listRecurringPlans,
   postMortgageInstallment,
   postSalaryPlan,
   processAutoDueRecurringPlans,
+  undoLastRecurringPosting,
   upsertRecurringPlan,
 } from './service';
 
@@ -126,6 +129,88 @@ describe('recurring 周期账单、弹性月薪与房贷服务（真实 SQLite�
     expect(savedPlans[0]?.mortgage?.remainingPrincipalCents).toBe(
       prepay.simulation.newRemainingPrincipalCents
     );
+    // 提前还款改写了本金/期数，月供撤回快照必须失效，避免撤回抹掉提前还款效果
+    expect(prepay.plan.lastPosting).toBeUndefined();
+    await expect(undoLastRecurringPosting(db, mortgagePlan.id)).rejects.toThrow('没有可撤回');
+  });
+
+  it('房贷月供可撤回：删除流水、回滚余额并恢复剩余本金与期数', async () => {
+    const plan = await upsertRecurringPlan(db, {
+      name: '二套房贷',
+      kind: 'mortgage',
+      frequency: 'monthly',
+      dayOfCycle: 20,
+      amountCents: 0,
+      accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      categoryId: 'cat_exp_housing',
+      autoPost: false,
+      enabled: true,
+      lastPostedPeriod: null,
+      lastPostedDate: null,
+      note: '',
+      mortgage: {
+        method: 'equal_installment',
+        originalPrincipalCents: 100_000_000,
+        remainingPrincipalCents: 80_000_000,
+        annualRateBps: 360,
+        totalMonths: 360,
+        remainingMonths: 240,
+        lastPaymentDate: '2026-10-20',
+      },
+    });
+    const balanceBefore = (await getAccountById(db, DEFAULT_WALLET_ACCOUNT_ID))!.balanceCents;
+
+    const posted = await postMortgageInstallment(db, plan.id, '2026-11-20');
+    expect(posted.plan.lastPosting?.transactionId).toBe(posted.transaction.id);
+    expect(posted.plan.mortgage!.remainingMonths).toBe(239);
+
+    const undone = await undoLastRecurringPosting(db, plan.id);
+    expect(undone.plan.mortgage!.remainingMonths).toBe(240);
+    expect(undone.plan.mortgage!.remainingPrincipalCents).toBe(80_000_000);
+    expect(undone.plan.lastPostedPeriod).toBeNull();
+    expect(undone.plan.lastPosting).toBeUndefined();
+    expect(await findTransactionById(db, posted.transaction.id)).toBeNull();
+    expect((await getAccountById(db, DEFAULT_WALLET_ACCOUNT_ID))!.balanceCents).toBe(balanceBefore);
+
+    await expect(undoLastRecurringPosting(db, plan.id)).rejects.toThrow('没有可撤回');
+  });
+
+  it('入账前提醒识别本期已入账与本账户本月已有同类支出', async () => {
+    const baseInput = {
+      kind: 'mortgage' as const,
+      frequency: 'monthly' as const,
+      dayOfCycle: 20,
+      amountCents: 0,
+      accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      categoryId: 'cat_exp_housing',
+      autoPost: false,
+      enabled: true,
+      lastPostedPeriod: null,
+      lastPostedDate: null,
+      note: '',
+      mortgage: {
+        method: 'equal_installment' as const,
+        originalPrincipalCents: 100_000_000,
+        remainingPrincipalCents: 80_000_000,
+        annualRateBps: 360,
+        totalMonths: 360,
+        remainingMonths: 240,
+      },
+    };
+    const plan = await upsertRecurringPlan(db, { ...baseInput, name: '首套房贷' });
+
+    const beforePosting = await getRecurringPostingWarnings(db, plan, '2026-11-25');
+    expect(beforePosting.map((item) => item.code)).toEqual(['past_due']);
+
+    await postMortgageInstallment(db, plan.id, '2026-11-20');
+    const postedPlan = (await listRecurringPlans(db))[0]!;
+    const afterPosting = await getRecurringPostingWarnings(db, postedPlan, '2026-11-26');
+    expect(afterPosting.map((item) => item.code)).toContain('already_posted_period');
+
+    // 新建计划（本月已通过其他方式还过）未入账，应提示本月已有同类支出
+    const fresh = await upsertRecurringPlan(db, { ...baseInput, name: '新建房贷' });
+    const freshWarnings = await getRecurringPostingWarnings(db, fresh, '2026-11-26');
+    expect(freshWarnings.map((item) => item.code)).toContain('same_month_expense');
   });
 
   it('回归：周期计划按模板限制拦截非法账户（信用卡日历拒欠款，支出/房贷拒理财与虚拟户，月薪拒虚拟户）', async () => {

@@ -4,6 +4,7 @@ import type {
   CreditCardCycleDetails,
   RecurringFrequency,
   RecurringPlan,
+  RecurringPostingWarning,
   SalaryAdjustmentInput,
 } from './types';
 
@@ -81,6 +82,52 @@ export function isPlanDueForDate(plan: RecurringPlan, todayIso: string): boolean
   }
 
   return dayOfMonth >= Math.max(1, Math.min(28, plan.dayOfCycle));
+}
+
+/**
+ * 入账前提醒判定（纯函数，数据库查询结果由调用方传入）：
+ * - already_posted_period：同一周期已入账过（一个还款月内出现两次记录）；
+ * - past_due：已超过约定还款日（可能产生滞纳金，或本月已通过其他方式还款）；
+ * - same_month_expense：本月该账户已记录过同类支出（含创建计划前已还的情况）。
+ */
+export function evaluateRecurringPostingWarnings(params: {
+  plan: Pick<RecurringPlan, 'kind' | 'frequency' | 'dayOfCycle' | 'lastPostedPeriod'>;
+  todayIso: string;
+  sameMonthExpenseCount: number;
+}): RecurringPostingWarning[] {
+  const { plan, todayIso } = params;
+  if (plan.kind === 'credit_card' || !isValidIsoDate(todayIso)) {
+    return [];
+  }
+
+  const warnings: RecurringPostingWarning[] = [];
+  const currentPeriod = getPeriodKeyForDate(todayIso, plan.frequency);
+  const postedThisPeriod = plan.lastPostedPeriod === currentPeriod;
+
+  if (postedThisPeriod) {
+    warnings.push({
+      code: 'already_posted_period',
+      message: '本周期已入账过一笔，继续记录会出现同月两次记录。',
+    });
+  }
+
+  const dueDay = Math.max(1, Math.min(28, plan.dayOfCycle));
+  const todayDay = Number(todayIso.slice(8, 10));
+  if (plan.frequency !== 'weekly' && todayDay > dueDay) {
+    warnings.push({
+      code: 'past_due',
+      message: `已超过每月 ${dueDay} 日的还款日 ${todayDay - dueDay} 天：若已通过其他方式还款请勿重复入账，逾期也可能产生滞纳金。`,
+    });
+  }
+
+  if (!postedThisPeriod && params.sameMonthExpenseCount > 0) {
+    warnings.push({
+      code: 'same_month_expense',
+      message: `本月该账户已有 ${params.sameMonthExpenseCount} 笔同类支出，可能已通过其他方式还款（含创建计划前本月已还的情况），请确认后再入账。`,
+    });
+  }
+
+  return warnings;
 }
 
 /** 计算弹性月薪实发金额与带明细标注的备注文本（支持提前/延时日期及当月扣款/补贴） */

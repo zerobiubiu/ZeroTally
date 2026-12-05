@@ -104,6 +104,15 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     summary: '面板下方常驻展示近 30 天高频记账推荐：点行即刻入账并可撤销，点「常驻」把这笔固化成快捷模板。',
   },
   {
+    id: 'recurring-quick-post',
+    group: 'quick-record',
+    icon: 'repeat-outline',
+    title: '首页待入账周期账单',
+    gesture: '总览下点「记一笔」',
+    summary:
+      '主界面总览卡下方会列出已到日、尚未入账的固定支出与房贷，点「记一笔」即可入账并从 Toast 当场撤回；完整计划仍在设置 › 周期账单管理。',
+  },
+  {
     id: 'batch-record',
     group: 'quick-record',
     icon: 'copy-outline',
@@ -119,6 +128,15 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     gesture: '账期卡左右滑 / 点开详情',
     summary:
       '在信用账户详情页的账期卡左右滑动或点左右箭头即可切换历期账单，点击账期卡进入「账期详情」查看消费/退款/还款明细、切换「出账日当天消费」归属（计入下一期/计入本期）并发起「去还这一期」；大卡及吸顶小卡均快捷支持还款与记一笔，底部恒留「记一笔」。',
+  },
+  {
+    id: 'mortgage-schedule-undo',
+    group: 'ledger',
+    icon: 'calendar-outline',
+    title: '房贷还款计划与月供撤回',
+    gesture: '点「还款计划 ›」/ 撤回图标',
+    summary:
+      '房贷卡片可查看剩余全部期数的还款计划；记本期月供时若同月重复或已过还款日会先提醒，入账后可从卡片撤回图标或 Toast 撤回，流水、账户余额与剩余本金/期数一并恢复。',
   },
   {
     id: 'unified-ledger-adjustments',

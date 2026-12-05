@@ -4,6 +4,7 @@ import type {
   MortgagePrepaymentMode,
   MortgagePrepaymentSimulation,
   MortgageRepaymentMethod,
+  MortgageScheduleItem,
 } from './types';
 
 /**
@@ -77,6 +78,89 @@ export function computeNextMortgageInstallment(params: {
     interestCents,
     remainingPrincipalAfterCents: Math.max(0, P - principalCents),
   };
+}
+
+/**
+ * 计算「每月固定还款日」在给定基准日之后的下一个应还日期（严格晚于基准日）：
+ * - 基准日早于当月还款日 → 当月还款日；
+ * - 否则顺延至下月还款日（还款日按 1~28 收敛，避免月末缺日）。
+ */
+export function nextMonthlyDueDate(fromIso: string, dayOfCycle: number): string {
+  const safeDay = Math.max(1, Math.min(28, Math.trunc(dayOfCycle)));
+  const year = Number(fromIso.slice(0, 4));
+  const month = Number(fromIso.slice(5, 7));
+  const day = Number(fromIso.slice(8, 10));
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const thisMonth = `${year}-${pad(month)}-${pad(safeDay)}`;
+  if (day < safeDay) {
+    return thisMonth;
+  }
+  const next = new Date(Date.UTC(year, month, safeDay));
+  return `${next.getUTCFullYear()}-${pad(next.getUTCMonth() + 1)}-${pad(safeDay)}`;
+}
+
+/**
+ * 还款计划的计息基准日：
+ * - 有上次还款日：直接从该日起算（首期严格晚于它）；
+ * - 无上次还款日：取「上个月的还款日」为锚点，使本月尚未入账的一期（无论已到日或未到日）
+ *   成为首期，既不漏掉逾期月份，也不把上月已还的旧期算进来。
+ */
+export function resolveMortgageScheduleStartIso(params: {
+  lastPaymentDate?: string;
+  todayIso: string;
+  dayOfCycle: number;
+}): string {
+  if (params.lastPaymentDate) {
+    return params.lastPaymentDate;
+  }
+  const safeDay = Math.max(1, Math.min(28, Math.trunc(params.dayOfCycle)));
+  const year = Number(params.todayIso.slice(0, 4));
+  const month = Number(params.todayIso.slice(5, 7));
+  const previousMonth = new Date(Date.UTC(year, month - 2, safeDay));
+  const previousMonthText = String(previousMonth.getUTCMonth() + 1).padStart(2, '0');
+  return `${previousMonth.getUTCFullYear()}-${previousMonthText}-${String(safeDay).padStart(2, '0')}`;
+}
+
+/**
+ * 生成自当前状态起的完整房贷还款计划（逐期本息拆解与剩余本金）。
+ * 用于「还款计划」查看页与提前还款前的整体预估，最多输出 600 期。
+ */
+export function buildMortgageSchedule(params: {
+  method: MortgageRepaymentMethod;
+  remainingPrincipalCents: number;
+  annualRateBps: number;
+  remainingMonths: number;
+  dayOfCycle: number;
+  /** 计息基准日（通常为上次还款日或今天），首期严格晚于该日 */
+  startFromIso: string;
+}): MortgageScheduleItem[] {
+  const total = Math.max(0, Math.min(600, Math.trunc(params.remainingMonths)));
+  const items: MortgageScheduleItem[] = [];
+  let remainingPrincipalCents = Math.max(0, Math.trunc(params.remainingPrincipalCents));
+  let remainingMonths = total;
+  let dueOn = nextMonthlyDueDate(params.startFromIso, params.dayOfCycle);
+
+  for (let index = 1; index <= total; index += 1) {
+    const preview = computeNextMortgageInstallment({
+      method: params.method,
+      remainingPrincipalCents,
+      annualRateBps: params.annualRateBps,
+      remainingMonths,
+    });
+    items.push({
+      period: index,
+      dueOn,
+      paymentCents: preview.paymentCents,
+      principalCents: preview.principalCents,
+      interestCents: preview.interestCents,
+      remainingPrincipalCents: preview.remainingPrincipalAfterCents,
+    });
+    remainingPrincipalCents = preview.remainingPrincipalAfterCents;
+    remainingMonths -= 1;
+    dueOn = nextMonthlyDueDate(dueOn, params.dayOfCycle);
+  }
+
+  return items;
 }
 
 /**

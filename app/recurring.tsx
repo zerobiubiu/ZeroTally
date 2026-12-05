@@ -19,6 +19,7 @@ import { listCategories } from '../src/features/categories/service';
 import type { Category } from '../src/features/categories/types';
 import { MortgagePrepaySheet } from '../src/features/recurring/components/MortgagePrepaySheet';
 import { RecurringEditorSheet } from '../src/features/recurring/components/RecurringEditorSheet';
+import { RecurringPostingWarningDialog } from '../src/features/recurring/components/RecurringPostingWarningDialog';
 import { SalaryPostSheet } from '../src/features/recurring/components/SalaryPostSheet';
 import { computeNextMortgageInstallment } from '../src/features/recurring/mortgage-rules';
 import {
@@ -29,14 +30,13 @@ import {
   deleteRecurringPlan,
   executeMortgagePrepayment,
   listRecurringPlans,
-  postFixedExpensePlan,
-  postMortgageInstallment,
   postSalaryPlan,
   upsertRecurringPlan,
 } from '../src/features/recurring/service';
 import type { RecurringPlan, RecurringPlanKind } from '../src/features/recurring/types';
+import { useRecurringPosting } from '../src/features/recurring/use-recurring-posting';
 import { getTodayIsoDate, shiftIsoDate } from '../src/shared/date/date';
-import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
+import { hapticLight } from '../src/shared/haptics/haptics';
 import { formatCentsToYuan } from '../src/shared/money/money';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
@@ -74,10 +74,11 @@ export default function RecurringPlansScreen(): React.JSX.Element {
   const [salaryTarget, setSalaryTarget] = useState<RecurringPlan | null>(null);
   const [prepayTarget, setPrepayTarget] = useState<RecurringPlan | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RecurringPlan | null>(null);
-  const [postingPlanId, setPostingPlanId] = useState<string | null>(null);
+  const [undoTarget, setUndoTarget] = useState<RecurringPlan | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const todayIso = getTodayIsoDate();
+  const posting = useRecurringPosting({ db, todayIso, onChanged: notifyChange });
 
   useEffect(() => {
     let active = true;
@@ -114,46 +115,17 @@ export default function RecurringPlansScreen(): React.JSX.Element {
     return map;
   }, [accounts]);
 
+  const activeToastText = toastMsg ?? posting.toast?.text ?? null;
+  const activeToastUndoId = toastMsg ? null : (posting.toast?.undoPlanId ?? null);
+
   const showToast = (msg: string) => {
+    posting.setToast(null);
     setToastMsg(msg);
   };
 
-  const handleQuickPostFixed = async (plan: RecurringPlan) => {
-    if (postingPlanId) {
-      return;
-    }
-    setPostingPlanId(plan.id);
-    try {
-      await postFixedExpensePlan(db, plan.id, todayIso);
-      notifyChange();
-      hapticSuccess();
-      showToast(`已记账：${plan.name} ${formatCentsToYuan(plan.amountCents)}`);
-    } catch (err) {
-      hapticWarning();
-      showToast(err instanceof Error ? err.message : '入账失败');
-    } finally {
-      setPostingPlanId(null);
-    }
-  };
-
-  const handleQuickPostMortgage = async (plan: RecurringPlan) => {
-    if (postingPlanId) {
-      return;
-    }
-    setPostingPlanId(plan.id);
-    try {
-      const res = await postMortgageInstallment(db, plan.id, todayIso);
-      notifyChange();
-      hapticSuccess();
-      showToast(
-        `已记本期月供 ${formatCentsToYuan(res.transaction.amountCents)}，剩 ${res.plan.mortgage?.remainingMonths ?? 0} 期`
-      );
-    } catch (err) {
-      hapticWarning();
-      showToast(err instanceof Error ? err.message : '月供入账失败');
-    } finally {
-      setPostingPlanId(null);
-    }
+  const dismissToast = () => {
+    setToastMsg(null);
+    posting.setToast(null);
   };
 
   const handleConfirmDelete = async () => {
@@ -164,6 +136,15 @@ export default function RecurringPlansScreen(): React.JSX.Element {
     setDeleteTarget(null);
     notifyChange();
     hapticLight();
+  };
+
+  const handleConfirmUndo = async () => {
+    if (!undoTarget) {
+      return;
+    }
+    const targetId = undoTarget.id;
+    setUndoTarget(null);
+    await posting.undo(targetId);
   };
 
   return (
@@ -203,7 +184,7 @@ export default function RecurringPlansScreen(): React.JSX.Element {
           gap: 12,
         }}
       >
-        {toastMsg ? (
+        {activeToastText ? (
           <View
             style={[
               styles.toastBar,
@@ -218,9 +199,24 @@ export default function RecurringPlansScreen(): React.JSX.Element {
                 fontWeight: theme.fontWeight.semibold,
               }}
             >
-              {toastMsg}
+              {activeToastText}
             </Text>
-            <Pressable hitSlop={8} onPress={() => setToastMsg(null)}>
+            {activeToastUndoId ? (
+              <Pressable
+                hitSlop={8}
+                accessibilityRole="button"
+                onPress={() => {
+                  const undoId = activeToastUndoId;
+                  dismissToast();
+                  void posting.undo(undoId);
+                }}
+              >
+                <Text style={{ color: theme.colors.action, fontSize: 12, fontWeight: '600' }}>
+                  撤回
+                </Text>
+              </Pressable>
+            ) : null}
+            <Pressable hitSlop={8} onPress={dismissToast}>
               <AppIcon name="close" size={14} color={theme.colors.action} />
             </Pressable>
           </View>
@@ -351,16 +347,41 @@ export default function RecurringPlansScreen(): React.JSX.Element {
                 </View>
 
                 {plan.kind === 'mortgage' && plan.mortgage && mortgageNext ? (
-                  <Text
-                    style={[
-                      styles.tabular,
-                      { color: theme.colors.textSecondary, fontSize: 12, marginTop: 8 },
-                    ]}
-                  >
-                    剩本金 {formatCentsToYuan(plan.mortgage.remainingPrincipalCents)} · 下期本金{' '}
-                    {formatCentsToYuan(mortgageNext.principalCents)} + 利息{' '}
-                    {formatCentsToYuan(mortgageNext.interestCents)}
-                  </Text>
+                  <View style={styles.mortgageDetailRow}>
+                    <Text
+                      style={[
+                        styles.flex,
+                        styles.tabular,
+                        { color: theme.colors.textSecondary, fontSize: 12 },
+                      ]}
+                    >
+                      剩本金 {formatCentsToYuan(plan.mortgage.remainingPrincipalCents)} · 下期本金{' '}
+                      {formatCentsToYuan(mortgageNext.principalCents)} + 利息{' '}
+                      {formatCentsToYuan(mortgageNext.interestCents)}
+                      {plan.lastPostedDate ? ` · 上次入账 ${plan.lastPostedDate}` : ''}
+                    </Text>
+                    <Pressable
+                      accessibilityRole="button"
+                      hitSlop={8}
+                      onPress={() => {
+                        hapticLight();
+                        router.push({
+                          pathname: '/mortgage-schedule',
+                          params: { planId: plan.id },
+                        });
+                      }}
+                    >
+                      <Text
+                        style={{
+                          color: theme.colors.action,
+                          fontSize: 12,
+                          fontWeight: theme.fontWeight.semibold,
+                        }}
+                      >
+                        还款计划 ›
+                      </Text>
+                    </Pressable>
+                  </View>
                 ) : null}
 
                 <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
@@ -369,12 +390,12 @@ export default function RecurringPlansScreen(): React.JSX.Element {
                   {plan.kind === 'fixed_expense' ? (
                     <Pressable
                       accessibilityRole="button"
-                      disabled={postingPlanId !== null}
-                      onPress={() => void handleQuickPostFixed(plan)}
+                      disabled={posting.postingPlanId !== null}
+                      onPress={() => void posting.requestPost(plan)}
                       style={({ pressed }) => [
                         styles.primaryPill,
                         { backgroundColor: theme.colors.actionSurface, borderRadius: 8 },
-                        postingPlanId !== null && { opacity: theme.opacity.disabled },
+                        posting.postingPlanId !== null && { opacity: theme.opacity.disabled },
                         pressed && { opacity: theme.opacity.pressed },
                       ]}
                     >
@@ -385,7 +406,7 @@ export default function RecurringPlansScreen(): React.JSX.Element {
                           fontWeight: theme.fontWeight.semibold,
                         }}
                       >
-                        {postingPlanId === plan.id
+                        {posting.postingPlanId === plan.id
                           ? '入账中…'
                           : postedThisPeriod
                             ? '再记一笔'
@@ -423,12 +444,12 @@ export default function RecurringPlansScreen(): React.JSX.Element {
                     <>
                       <Pressable
                         accessibilityRole="button"
-                        disabled={postingPlanId !== null}
-                        onPress={() => void handleQuickPostMortgage(plan)}
+                        disabled={posting.postingPlanId !== null}
+                        onPress={() => void posting.requestPost(plan)}
                         style={({ pressed }) => [
                           styles.primaryPill,
                           { backgroundColor: theme.colors.actionSurface, borderRadius: 8 },
-                          postingPlanId !== null && { opacity: theme.opacity.disabled },
+                          posting.postingPlanId !== null && { opacity: theme.opacity.disabled },
                           pressed && { opacity: theme.opacity.pressed },
                         ]}
                       >
@@ -439,7 +460,7 @@ export default function RecurringPlansScreen(): React.JSX.Element {
                             fontWeight: theme.fontWeight.semibold,
                           }}
                         >
-                          {postingPlanId === plan.id ? '入账中…' : '记本期月供'}
+                          {posting.postingPlanId === plan.id ? '入账中…' : '记本期月供'}
                         </Text>
                       </Pressable>
                       <Pressable
@@ -497,6 +518,20 @@ export default function RecurringPlansScreen(): React.JSX.Element {
 
                   <View style={styles.flex} />
 
+                  {plan.lastPosting && postedThisPeriod ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="撤回本期入账"
+                      hitSlop={8}
+                      onPress={() => {
+                        hapticLight();
+                        setUndoTarget(plan);
+                      }}
+                      style={styles.iconAction}
+                    >
+                      <AppIcon name="arrow-undo-outline" size={18} color={theme.colors.warning} />
+                    </Pressable>
+                  ) : null}
                   <Pressable
                     accessibilityRole="button"
                     accessibilityLabel="编辑计划"
@@ -565,6 +600,23 @@ export default function RecurringPlansScreen(): React.JSX.Element {
         }}
       />
 
+      <RecurringPostingWarningDialog
+        pending={posting.pending}
+        onCancel={posting.cancelPending}
+        onConfirm={() => void posting.confirmPending()}
+      />
+
+      <ConfirmDialog
+        visible={undoTarget !== null}
+        title="撤回本期入账"
+        message={`将删除「${undoTarget?.name ?? ''}」最近一次入账流水，并恢复账户余额与房贷剩余本金/期数。`}
+        icon="arrow-undo-outline"
+        tone="warning"
+        confirmLabel="确认撤回"
+        onCancel={() => setUndoTarget(null)}
+        onConfirm={() => void handleConfirmUndo()}
+      />
+
       <ConfirmDialog
         visible={deleteTarget !== null}
         title="删除周期计划"
@@ -619,6 +671,12 @@ const styles = StyleSheet.create({
   divider: {
     height: 1,
     marginVertical: 10,
+  },
+  mortgageDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 8,
   },
   actionsRow: {
     flexDirection: 'row',

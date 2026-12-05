@@ -103,6 +103,7 @@
 | [changes/0082-category-custom-color-and-picker-color.md](changes/0082-category-custom-color-and-picker-color.md) | 变更记录 | 已执行 | 分类颜色支持自定义 #RRGGBB（8 色改为推荐），并让记一笔等分类选择器复用分类色（v2.10.0） |
 | [changes/0083-record-keypad-account-logos.md](changes/0083-record-keypad-account-logos.md) | 变更记录 | 已执行 | 记一笔账户条增加 22px 紧凑 logo（全彩品牌直显 / 线框用账户色），高度保持 46（v2.11.0） |
 | [changes/0084-default-category-presets-v2.md](changes/0084-default-category-presets-v2.md) | 变更记录 | 已执行 | 默认分类预设切换为用户整理版：支出 14 + 收入 5 一级、80 二级，共 99 项（v2.12.0） |
+| [changes/0085-recurring-mortgage-schedule-undo-and-quick-post.md](changes/0085-recurring-mortgage-schedule-undo-and-quick-post.md) | 变更记录 | 已执行 | 房贷完整还款计划、月供撤回（流水+本金/期数还原）、入账前提醒与主界面待入账快捷条（v2.13.0） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 | [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 

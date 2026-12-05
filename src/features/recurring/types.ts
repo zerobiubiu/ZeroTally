@@ -4,6 +4,28 @@
 
 export type RecurringPlanKind = 'fixed_expense' | 'salary' | 'mortgage' | 'credit_card';
 
+export type RecurringPostingWarningCode = 'already_posted_period' | 'past_due' | 'same_month_expense';
+
+/** 周期计划入账前的提醒项（非硬性阻断，需用户二次确认） */
+export interface RecurringPostingWarning {
+  code: RecurringPostingWarningCode;
+  message: string;
+}
+
+/** 最近一次入账的可撤回快照：记录流水 ID 与入账前的计划状态，支持一键撤回 */
+export interface RecurringPostingSnapshot {
+  transactionId: string;
+  kind: 'fixed_expense' | 'salary' | 'mortgage';
+  periodKey: string;
+  postedOn: string;
+  amountCents: number;
+  previousLastPostedPeriod: string | null;
+  previousLastPostedDate: string | null;
+  previousAmountCents: number;
+  /** 房贷入账前的本息状态（撤回时原样恢复） */
+  mortgageBefore?: MortgageDetails;
+}
+
 export type RecurringFrequency = 'monthly' | 'quarterly' | 'yearly' | 'weekly';
 
 export type MortgageRepaymentMethod = 'equal_installment' | 'equal_principal';
@@ -59,8 +81,23 @@ export interface RecurringPlan {
   note: string;
   mortgage?: MortgageDetails;
   creditCard?: CreditCardCycleDetails;
+  /** 最近一次入账快照，用于撤回误操作；无则不可撤回 */
+  lastPosting?: RecurringPostingSnapshot;
   createdAt: string;
   updatedAt: string;
+}
+
+/** 房贷还款计划中的单期明细 */
+export interface MortgageScheduleItem {
+  /** 自当前起的第几期（1 起） */
+  period: number;
+  /** 应还日期（YYYY-MM-DD） */
+  dueOn: string;
+  paymentCents: number;
+  principalCents: number;
+  interestCents: number;
+  /** 还完本期后的剩余本金（分） */
+  remainingPrincipalCents: number;
 }
 
 export interface MortgageInstallmentPreview {

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildMortgageSchedule,
   computeNextMortgageInstallment,
+  computeTotalRemainingInterestCents,
+  nextMonthlyDueDate,
+  resolveMortgageScheduleStartIso,
   simulateMortgagePrepayment,
 } from './mortgage-rules';
 import type { MortgageDetails } from './types';
@@ -88,5 +92,88 @@ describe('recurring 房贷还款与提前还款精确计算引擎', () => {
     expect(payoff.paidOff).toBe(true);
     expect(payoff.newRemainingPrincipalCents).toBe(0);
     expect(payoff.newFirstMonthPaymentCents).toBe(0);
+  });
+
+  it('完整还款计划按还款日逐期展开，总利息与剩余利息估算一致', () => {
+    expect(nextMonthlyDueDate('2026-11-19', 20)).toBe('2026-11-20');
+    expect(nextMonthlyDueDate('2026-11-20', 20)).toBe('2026-12-20');
+    expect(nextMonthlyDueDate('2026-01-31', 28)).toBe('2026-02-28');
+
+    const schedule = buildMortgageSchedule({
+      method: 'equal_installment',
+      remainingPrincipalCents: 80_000_000,
+      annualRateBps: 360,
+      remainingMonths: 240,
+      dayOfCycle: 20,
+      startFromIso: '2026-10-20',
+    });
+    expect(schedule).toHaveLength(240);
+    expect(schedule[0]!.dueOn).toBe('2026-11-20');
+    expect(schedule[1]!.dueOn).toBe('2026-12-20');
+    expect(schedule[239]!.remainingPrincipalCents).toBe(0);
+
+    const totalInterest = schedule.reduce((sum, item) => sum + item.interestCents, 0);
+    expect(totalInterest).toBe(
+      computeTotalRemainingInterestCents({
+        method: 'equal_installment',
+        remainingPrincipalCents: 80_000_000,
+        annualRateBps: 360,
+        remainingMonths: 240,
+      })
+    );
+    const totalPrincipal = schedule.reduce((sum, item) => sum + item.principalCents, 0);
+    expect(totalPrincipal).toBe(80_000_000);
+  });
+
+  it('无上次还款日时，计划表包含本月已到日但未入账的逾期一期', () => {
+    expect(resolveMortgageScheduleStartIso({ todayIso: '2026-12-05', dayOfCycle: 1 })).toBe(
+      '2026-11-01'
+    );
+    expect(
+      resolveMortgageScheduleStartIso({
+        lastPaymentDate: '2026-12-01',
+        todayIso: '2026-12-05',
+        dayOfCycle: 1,
+      })
+    ).toBe('2026-12-01');
+
+    const overdue = buildMortgageSchedule({
+      method: 'equal_installment',
+      remainingPrincipalCents: 80_000_000,
+      annualRateBps: 360,
+      remainingMonths: 240,
+      dayOfCycle: 1,
+      startFromIso: resolveMortgageScheduleStartIso({ todayIso: '2026-12-05', dayOfCycle: 1 }),
+    });
+    expect(overdue[0]!.dueOn).toBe('2026-12-01');
+
+    const alreadyPaid = buildMortgageSchedule({
+      method: 'equal_installment',
+      remainingPrincipalCents: 80_000_000,
+      annualRateBps: 360,
+      remainingMonths: 240,
+      dayOfCycle: 1,
+      startFromIso: resolveMortgageScheduleStartIso({
+        lastPaymentDate: '2026-12-01',
+        todayIso: '2026-12-05',
+        dayOfCycle: 1,
+      }),
+    });
+    expect(alreadyPaid[0]!.dueOn).toBe('2027-01-01');
+
+    // 还款日 20：锚点应为上月 20 日，首期是本月 20 日，而不是上月已还的旧期
+    expect(resolveMortgageScheduleStartIso({ todayIso: '2026-12-05', dayOfCycle: 20 })).toBe(
+      '2026-11-20'
+    );
+    const dueLaterThisMonth = buildMortgageSchedule({
+      method: 'equal_installment',
+      remainingPrincipalCents: 80_000_000,
+      annualRateBps: 360,
+      remainingMonths: 240,
+      dayOfCycle: 20,
+      startFromIso: resolveMortgageScheduleStartIso({ todayIso: '2026-12-05', dayOfCycle: 20 }),
+    });
+    expect(dueLaterThisMonth[0]!.dueOn).toBe('2026-12-20');
+    expect(dueLaterThisMonth).toHaveLength(240);
   });
 });

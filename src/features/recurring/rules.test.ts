@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeCreditCardCycleStatus,
   diffIsoDays,
+  evaluateRecurringPostingWarnings,
   getPeriodKeyForDate,
   isPlanDueForDate,
   resolveSalaryPosting,
@@ -83,5 +84,34 @@ describe('recurring 周期规则、弹性月薪与信用卡还款日', () => {
     expect(status.dueSoon).toBe(true);
     expect(status.daysUntilStatement).toBe(13); // 11-22 -> 12-05
     expect(diffIsoDays('2026-11-10', '2026-11-25')).toBe(15);
+  });
+
+  it('入账前提醒覆盖同月重复、超过还款日与本月已有同类支出', () => {
+    const mortgage = makePlan({
+      kind: 'mortgage',
+      dayOfCycle: 20,
+      lastPostedPeriod: null,
+    });
+
+    const overdue = evaluateRecurringPostingWarnings({
+      plan: mortgage,
+      todayIso: '2026-11-25',
+      sameMonthExpenseCount: 1,
+    });
+    expect(overdue.map((item) => item.code)).toEqual(['past_due', 'same_month_expense']);
+
+    const repeated = evaluateRecurringPostingWarnings({
+      plan: { ...mortgage, lastPostedPeriod: '2026-11' },
+      todayIso: '2026-11-20',
+      sameMonthExpenseCount: 2,
+    });
+    expect(repeated.map((item) => item.code)).toEqual(['already_posted_period']);
+
+    const creditCard = evaluateRecurringPostingWarnings({
+      plan: { ...mortgage, kind: 'credit_card' },
+      todayIso: '2026-11-25',
+      sameMonthExpenseCount: 3,
+    });
+    expect(creditCard).toEqual([]);
   });
 });

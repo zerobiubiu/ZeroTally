@@ -14,6 +14,7 @@ import { getBudgetConfig } from '../../src/features/budgets/repository';
 import { computeBudgetProgress, DEFAULT_BUDGET_CONFIG } from '../../src/features/budgets/rules';
 import type { BudgetConfig } from '../../src/features/budgets/types';
 import { useMainDrawer } from '../../src/features/navigation/drawer-context';
+import { RecurringQuickStrip } from '../../src/features/recurring/components/RecurringQuickStrip';
 import { MonthlySummaryHeader } from '../../src/features/transactions/components/MonthlySummaryHeader';
 import { PeriodPickerSheet } from '../../src/features/transactions/components/PeriodPickerSheet';
 import { TransactionRow } from '../../src/features/transactions/components/TransactionRow';
@@ -339,6 +340,8 @@ export default function LedgerScreen(): React.JSX.Element {
           budgetProgress={monthlyBudgetProgress}
           onPressBudget={() => router.push('/budgets')}
         />
+
+        <RecurringQuickStrip />
 
         {sections.length === 0 ? (
           <View style={{ marginTop: theme.spacing.xl }}>

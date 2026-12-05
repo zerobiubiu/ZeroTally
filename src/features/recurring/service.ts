@@ -1,18 +1,20 @@
 import type { SqlExecutor } from '../../db/types';
-import { getTodayIsoDate } from '../../shared/date/date';
+import { getMonthDateRange, getTodayIsoDate } from '../../shared/date/date';
 import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import { formatCentsToYuan } from '../../shared/money/money';
 import { findAccountById } from '../accounts/repository';
 import { getAppSetting, setAppSetting } from '../settings/repository';
 import { checkAccountTransactionRestriction } from '../transactions/rules';
-import { createTransaction } from '../transactions/service';
+import { findTransactionById } from '../transactions/repository';
+import { createTransaction, deleteTransaction } from '../transactions/service';
 import type { CreateTransactionInput, Transaction } from '../transactions/types';
 import {
   computeNextMortgageInstallment,
   simulateMortgagePrepayment,
 } from './mortgage-rules';
 import {
+  evaluateRecurringPostingWarnings,
   getPeriodKeyForDate,
   isPlanDueForDate,
   parseRecurringPlans,
@@ -22,6 +24,8 @@ import {
 import type {
   MortgagePrepaymentMode,
   RecurringPlan,
+  RecurringPostingSnapshot,
+  RecurringPostingWarning,
   SalaryAdjustmentInput,
 } from './types';
 
@@ -43,6 +47,35 @@ export async function saveRecurringPlans(
 }
 
 /**
+ * 入账前提醒：同一还款月重复记录、已超过还款日、本月该账户已有同类支出。
+ * 仅支出类计划（固定支出 / 房贷）需要查询本月流水，返回值交由用户二次确认。
+ */
+export async function getRecurringPostingWarnings(
+  db: SqlExecutor,
+  plan: RecurringPlan,
+  todayIso: string = getTodayIsoDate()
+): Promise<RecurringPostingWarning[]> {
+  if (plan.kind !== 'fixed_expense' && plan.kind !== 'mortgage') {
+    return evaluateRecurringPostingWarnings({ plan, todayIso, sameMonthExpenseCount: 0 });
+  }
+
+  const { start, end } = getMonthDateRange(todayIso.slice(0, 7));
+  const params: (string | number)[] = [plan.accountId, start, end];
+  let sql = `SELECT COUNT(*) AS count FROM transactions
+     WHERE type = 'expense' AND account_id = ? AND occurred_on >= ? AND occurred_on <= ?`;
+  if (plan.categoryId) {
+    sql += ' AND category_id = ?';
+    params.push(plan.categoryId);
+  }
+  const row = await db.getFirst<{ count: number }>(sql, params);
+  return evaluateRecurringPostingWarnings({
+    plan,
+    todayIso,
+    sameMonthExpenseCount: Number(row?.count ?? 0),
+  });
+}
+
+/**
  * 周期入账统一编排：入账流水与「本期已入」标记在同一事务内提交，
  * 中断时整体回滚，重启后不会重复入账；全过程聚合为一条日志。
  */
@@ -54,6 +87,8 @@ async function postPlanAtomically(
     message: string;
     input: Record<string, unknown>;
     missingMessage: string;
+    /** 默认记录可撤回快照；提前还款等非月供操作传 false */
+    captureUndo?: boolean;
     build: (plan: RecurringPlan) => {
       transaction: CreateTransactionInput;
       next: RecurringPlan;
@@ -77,13 +112,32 @@ async function postPlanAtomically(
         before = plan;
         const { transaction: input, next } = options.build(plan);
         const transaction = await createTransaction(tx, input, { mergeInto: step });
-        after = next;
+        let saved = next;
+        if (
+          options.captureUndo !== false &&
+          (plan.kind === 'fixed_expense' || plan.kind === 'salary' || plan.kind === 'mortgage')
+        ) {
+          const snapshot: RecurringPostingSnapshot = {
+            transactionId: transaction.id,
+            kind: plan.kind,
+            periodKey:
+              next.lastPostedPeriod ?? getPeriodKeyForDate(transaction.occurredOn, plan.frequency),
+            postedOn: transaction.occurredOn,
+            amountCents: transaction.amountCents,
+            previousLastPostedPeriod: plan.lastPostedPeriod,
+            previousLastPostedDate: plan.lastPostedDate,
+            previousAmountCents: plan.amountCents,
+            ...(plan.mortgage ? { mortgageBefore: plan.mortgage } : {}),
+          };
+          saved = { ...next, lastPosting: snapshot };
+        }
+        after = saved;
         await saveRecurringPlans(
           tx,
-          plans.map((item) => (item.id === planId ? next : item)),
+          plans.map((item) => (item.id === planId ? saved : item)),
           { mergeInto: step }
         );
-        return { plan: next, transaction };
+        return { plan: saved, transaction };
       }),
   });
 }
@@ -153,6 +207,8 @@ export async function upsertRecurringPlan(
             name: trimmedName,
             updatedAt: now,
           };
+          // 编辑可能改动房贷本金/期数或金额，旧撤回快照不再可信
+          delete updated.lastPosting;
           const next = [...existing];
           next[idx] = updated;
           after = updated;
@@ -338,6 +394,68 @@ export async function postMortgageInstallment(
 }
 
 /**
+ * 撤回最近一次周期入账：
+ * 同一事务内删除对应流水（自动回滚账户余额与关联退款）并恢复计划的
+ * 上次入账标记、金额与房贷本息状态，避免误记一笔月供后无法还原。
+ */
+export async function undoLastRecurringPosting(
+  db: SqlExecutor,
+  planId: string
+): Promise<{ plan: RecurringPlan; transactionId: string; transactionRemoved: boolean }> {
+  let before: RecurringPlan | null = null;
+  let after: RecurringPlan | null = null;
+  return traceWriteOperation({
+    module: 'recurring',
+    event: 'posting_reverted',
+    message: '撤回周期账单入账',
+    level: 'warn',
+    context: () => ({ input: { planId }, before, after }),
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const plans = await listRecurringPlans(tx);
+        const plan = plans.find((item) => item.id === planId);
+        if (!plan) {
+          throw new Error('周期计划不存在');
+        }
+        const snapshot = plan.lastPosting;
+        if (!snapshot) {
+          throw new Error('没有可撤回的入账记录');
+        }
+        before = plan;
+        const existing = await findTransactionById(tx, snapshot.transactionId);
+        step('读取待撤回入账快照', {
+          transactionId: snapshot.transactionId,
+          transactionExists: existing !== null,
+        });
+        if (existing) {
+          await deleteTransaction(tx, snapshot.transactionId);
+        }
+
+        const restored: RecurringPlan = {
+          ...plan,
+          amountCents: snapshot.previousAmountCents,
+          lastPostedPeriod: snapshot.previousLastPostedPeriod,
+          lastPostedDate: snapshot.previousLastPostedDate,
+          ...(snapshot.mortgageBefore ? { mortgage: snapshot.mortgageBefore } : {}),
+          updatedAt: new Date().toISOString(),
+        };
+        delete restored.lastPosting;
+        after = restored;
+        await saveRecurringPlans(
+          tx,
+          plans.map((item) => (item.id === planId ? restored : item)),
+          { event: 'posting_reverted', mergeInto: step }
+        );
+        return {
+          plan: restored,
+          transactionId: snapshot.transactionId,
+          transactionRemoved: existing !== null,
+        };
+      }),
+  });
+}
+
+/**
  * 执行房贷提前还款：
  * 1. 按试算结果写入一笔真实支出（提前还本 + 当期按日结清利息）；
  * 2. 自动更新房贷剩余本金、剩余期数与上次计息日，立即生效次月新月供。
@@ -363,6 +481,7 @@ export async function executeMortgagePrepayment(
     message: '房贷提前还款',
     input: { ...params },
     missingMessage: '房贷计划不存在',
+    captureUndo: false,
     build: (plan) => {
       if (plan.kind !== 'mortgage' || !plan.mortgage) {
         throw new Error('该计划不属于房贷还款');
@@ -392,6 +511,8 @@ export async function executeMortgagePrepayment(
           ...plan,
           amountCents: sim.newFirstMonthPaymentCents,
           lastPostedDate: params.occurredOn,
+          // 提前还款已改写本金/期数，旧的月供撤回快照失效，必须清除
+          lastPosting: undefined,
           mortgage: {
             ...plan.mortgage,
             remainingPrincipalCents: sim.newRemainingPrincipalCents,
