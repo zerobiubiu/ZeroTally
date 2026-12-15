@@ -13,8 +13,8 @@ import {
 import { processAutoDueRecurringPlans } from '../src/features/recurring/service';
 import { subscribeReminderNotificationTap } from '../src/features/reminders/native-reminder';
 import { AppLockOverlay } from '../src/features/security/components/AppLockOverlay';
-import { SecurityProvider } from '../src/features/security/security-context';
-import { getThemePreferenceSetting } from '../src/features/settings/repository';
+import { SecurityProvider, useSecurity } from '../src/features/security/security-context';
+import { getThemePreferenceSetting } from '../src/features/settings';
 import { flushDiagnosticLogsSync, logError } from '../src/shared/diagnostics/logger';
 import { AppErrorBoundary } from '../src/shared/ui/AppErrorBoundary';
 import { ThemeProvider, useTheme } from '../src/theme/theme-context';
@@ -55,19 +55,35 @@ function RootNavigator(): React.JSX.Element {
   const router = useRouter();
   const { theme, setPreference } = useTheme();
   const { db, isReady, error, revision, autoBackupRevision, notifyChange } = useDatabaseContext();
+  const { ready: securityReady, isLocked } = useSecurity();
+  const isLockedRef = useRef(isLocked);
+  const pendingReminderRouteRef = useRef<'/record' | '/assets' | null>(null);
   const lastObservedAutoBackupRevisionRef = useRef(0);
   const autoRecurringCheckedRef = useRef(false);
   const autoBackupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    isLockedRef.current = isLocked;
+    if (!isLocked && securityReady && pendingReminderRouteRef.current) {
+      const target = pendingReminderRouteRef.current;
+      pendingReminderRouteRef.current = null;
+      router.push(target);
+    }
+  }, [isLocked, router, securityReady]);
+
+  useEffect(() => {
     installGlobalDiagnosticErrorHandler();
   }, []);
 
-  // 点击本地通知直达对应页（每日提醒 → 记一笔，到期提醒 → 资产）（零权限弹窗、零性能开销）
+  // 点击本地通知直达对应页（锁定态暂存，待解锁后再跳，杜绝穿透应用锁）
   useEffect(() => {
     return subscribeReminderNotificationTap((route) => {
       if (route === '/record' || route === '/assets') {
-        router.push(route);
+        if (isLockedRef.current) {
+          pendingReminderRouteRef.current = route;
+        } else {
+          router.push(route);
+        }
       }
     });
   }, [router]);
@@ -201,7 +217,7 @@ function RootNavigator(): React.JSX.Element {
     );
   }
 
-  if (!isReady) {
+  if (!isReady || !securityReady) {
     return (
       <View style={[styles.center, { backgroundColor: theme.colors.surface }]}>
         <ActivityIndicator size="large" color={theme.colors.action} />

@@ -7,7 +7,7 @@ import {
   normalizeWebDavDirectory,
   normalizeWebDavServerUrl,
   parseWebDavPropfindXml,
-  utf8ToBytes,
+  utf8ByteLength,
 } from './rules';
 import type { CloudSnapshotItem } from './types';
 
@@ -52,6 +52,69 @@ function validateWebDavParams(params: WebDavConnectionParams): {
   };
 }
 
+/** 安全校验 3xx 重定向：禁止跨源或 HTTPS → HTTP 协议降级，防止 Basic Auth 凭据外泄 */
+function assertSafeWebDavRedirect(requestUrl: string, res: Response): void {
+  if (res.status < 300 || res.status >= 400) {
+    return;
+  }
+  const location = res.headers?.get?.('location');
+  if (!location) {
+    return;
+  }
+  try {
+    const req = new URL(requestUrl);
+    const target = new URL(location, req);
+    if (req.protocol === 'https:' && target.protocol !== 'https:') {
+      throw new Error('WebDAV 服务器返回协议降级重定向（HTTPS -> HTTP），已出于安全中止请求');
+    }
+    if (target.origin !== req.origin) {
+      throw new Error('WebDAV 服务器返回跨源重定向，已出于安全中止请求');
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('出于安全中止')) {
+      throw err;
+    }
+    throw new Error('WebDAV 服务器返回无效重定向地址，已中止请求');
+  }
+}
+
+/** 流式读取响应文本并强制 50 MiB 上限，无 Content-Length 时防止整包加载触发 OOM */
+export async function readResponseTextWithLimit(res: Response, maxBytes: number): Promise<string> {
+  const body = (res as { body?: { getReader?: () => ReadableStreamDefaultReader<Uint8Array> } }).body;
+  if (body && typeof body.getReader === 'function' && typeof TextDecoder !== 'undefined') {
+    const reader = body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let totalBytes = 0;
+    const chunks: string[] = [];
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => {});
+            throw new Error('云端备份文件体积超出安全上限（50 MB），已中止下载');
+          }
+          chunks.push(decoder.decode(value, { stream: true }));
+        }
+      }
+      chunks.push(decoder.decode());
+      return chunks.join('');
+    } finally {
+      reader.releaseLock();
+    }
+  }
+
+  const text = await res.text();
+  if (utf8ByteLength(text) > maxBytes) {
+    throw new Error('云端备份文件体积超出安全上限（50 MB），已中止解析');
+  }
+  return text;
+}
+
 async function fetchWithTimeout(
   fetchFn: typeof fetch,
   url: string,
@@ -61,11 +124,17 @@ async function fetchWithTimeout(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetchFn(url, {
+    const res = await fetchFn(url, {
       ...init,
+      redirect: 'manual',
       signal: controller.signal,
     });
+    assertSafeWebDavRedirect(url, res);
+    return res;
   } catch (err) {
+    if (err instanceof Error && err.message.includes('出于安全中止')) {
+      throw err;
+    }
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error('WebDAV 连接超时，请检查网络或服务器地址');
     }
@@ -303,11 +372,7 @@ export async function downloadWebDavSnapshot(
     }
   }
 
-  const text = await res.text();
-  if (utf8ToBytes(text).length > MAX_CLOUD_BACKUP_BYTES) {
-    throw new Error('云端备份文件体积超出安全上限（50 MB），已中止解析');
-  }
-  return text;
+  return readResponseTextWithLimit(res, MAX_CLOUD_BACKUP_BYTES);
 }
 
 /**

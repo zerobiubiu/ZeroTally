@@ -13,13 +13,20 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# Action 引用说明：
+# - 第三方 Action（oven-sh/setup-bun）沿用仓库已核实的固定 Commit SHA；
+# - GitHub 官方 actions/*@v4 当前保留官方大版本标签（离线环境下不编造假 SHA，联网环境可通过 gh api / pinact 进一步锁定 SHA）。
 jobs:
   verify:
     name: Verify (Version, TypeScript, ESLint, Vitest)
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4

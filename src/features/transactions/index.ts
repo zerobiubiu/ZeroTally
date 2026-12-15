@@ -8,3 +8,4 @@
 export * from './types';
 export * from './service';
 export * from './rules';
+export type { TransactionPressMenuControls, TransactionPressMenuState } from './row-actions-rules';

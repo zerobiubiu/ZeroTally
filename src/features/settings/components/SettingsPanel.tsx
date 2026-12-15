@@ -3,13 +3,13 @@
  * - 极简分组侧栏布局：顶栏右侧「i」图标直达关于 -> 外观切换（系统/浅色/深色）置顶 -> 紧凑无描边功能卡片组 -> 底部居中版本号
  * - 统一复用 SurfaceCard 与 compact SettingLinkRow，保持全部功能顺序与单手触达效率不变
  */
-import Constants from 'expo-constants';
 import { useRouter } from 'expo-router';
 import React, { useRef } from 'react';
 import { Platform, Pressable, StatusBar as RNStatusBar, StyleSheet, Text, View } from 'react-native';
 import { ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../../db/database-context';
+import { getAppVersion } from '../../../shared/version/app-version';
 import { hapticLight, hapticSuccess } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { SettingLinkRow } from '../../../shared/ui/SettingRow';
@@ -52,7 +52,7 @@ export function SettingsPanel({
   const router = useRouter();
   const { db, notifyChange } = useDatabase();
 
-  const appVersion = Constants.expoConfig?.version ?? '2.4.0';
+  const appVersion = getAppVersion();
   const versionTapCountRef = useRef(0);
   const versionLastTapMsRef = useRef(0);
 

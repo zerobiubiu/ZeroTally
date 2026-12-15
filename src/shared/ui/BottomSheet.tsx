@@ -2,53 +2,32 @@
  * 约束简报（Workflow B / C）：
  * - 全应用统一底部卡片弹窗基座：收口进出场动画、遮罩淡入淡出、顶部抓手、标准标题栏（title / subtitle / 关闭按钮）、软键盘避让、底部贴底 footer 与手势物理，调用方只需填充自定义内容
  * - 能力分级：
- *   1. expandable = true（如账目详情、记录/编辑退款）：支持全区跟手上滑展开至近全屏、点按抓手切换半屏⇄全屏、任意态跟手下滑回半屏或关闭，软键盘弹出自动舒展避免遮挡；
- *   2. expandable = false（如日期选择、周期选择、账户选择、操作菜单）：仅支持跟手下滑收起，严格屏蔽上滑手势与上拉越界（maxOverdragUp = 0）。
- * - 滚动协同：开启 scrollable 后内置 ScrollView + useSimultaneousGestures 协同，顶部栏随时可拖，主体区在半屏态全区响应上下滑、在展开/单段态滚至顶部时无缝衔接下滑收起，彻底消除死区。
+ *   1. expandable = true：支持全区跟手上滑展开至近全屏、点按抓手切换半屏⇄全屏、任意态跟手下滑回半屏或关闭，软键盘弹出自动舒展避免遮挡；
+ *   2. expandable = false：仅支持跟手下滑收起，严格屏蔽上滑手势与上拉越界（maxOverdragUp = 0）。
+ * - 滚动协同：开启 scrollable 后内置 ScrollView + useSimultaneousGestures 协同，彻底消除拖拽死区。
  */
-import React, {
-  useCallback,
-  useEffect,
-  useImperativeHandle,
-  useRef,
-  useState,
-} from 'react';
+import React, { useImperativeHandle } from 'react';
 import {
   Animated,
-  Easing,
-  Keyboard,
   KeyboardAvoidingView,
   Modal,
-  Platform,
   Pressable,
   ScrollView,
-  StatusBar as RNStatusBar,
   StyleSheet,
   Text,
-  useWindowDimensions,
   View,
   type ScrollViewProps,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import {
-  GestureDetector,
-  GestureHandlerRootView,
-  useNativeGesture,
-  usePanGesture,
-  useSimultaneousGestures,
-} from 'react-native-gesture-handler';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import { useTheme } from '../../theme/theme-context';
-import { hapticLight, hapticSelection } from '../haptics/haptics';
+import { hapticLight } from '../haptics/haptics';
 import { AppIcon } from './AppIcon';
 import {
-  clampBottomSheetDragOffset,
-  resolveBodyPanActivationMode,
-  resolveBodyPanUpdateDecision,
-  resolveBottomSheetSnapTarget,
-  type BodyPanDragMode,
-} from './bottom-sheet-rules';
+  BOTTOM_SHEET_MAX_OVERDRAG_UP,
+  useBottomSheetController,
+} from './use-bottom-sheet-controller';
 
 export interface BottomSheetHandle {
   /** 执行平滑收起动画后再触发 onClose（可选追加动画后回调，如跳转编辑或打开下层弹窗） */
@@ -94,11 +73,7 @@ export interface BottomSheetProps {
   collapsedRatio?: number;
   /** 非两段模式下最大高度样式（如 '85%' / '72%'） */
   maxHeight?: ViewStyle['maxHeight'];
-  /**
-   * 内置垂直滚动区并自动与上下滑手势协同：
-   * - 展开态/单段态在列表滑至顶部时无缝衔接向下拉收起；
-   * - 两段模式半屏态下全区直接支持上滑展开与下滑收起。
-   */
+  /** 内置垂直滚动区并自动与上下滑手势协同 */
   scrollable?: boolean;
   /** scrollable=true 时主体 ScrollView 的内容区样式 */
   contentContainerStyle?: StyleProp<ViewStyle>;
@@ -106,24 +81,15 @@ export interface BottomSheetProps {
   keyboardShouldPersistTaps?: ScrollViewProps['keyboardShouldPersistTaps'];
   /** scrollable=true 且非两段模式时滚动区最大高度（如 360） */
   scrollMaxHeight?: number;
-  /**
-   * 调用方自行管理内部 FlatList / 分页滚动体时开启：
-   * 基座不再外包垂直 ScrollView（避免嵌套滚动导致虚拟化失效），同时通过 reportScrollOffset
-   * 与主体竖向手势协同，支持半屏上滑展开、展开态顶边下拉关闭，并礼让横向滑页。
-   */
+  /** 调用方自行管理内部 FlatList / 分页滚动体时开启 */
   customScrollBody?: boolean;
-  /**
-   * 仅当未使用 scrollable 且调用方自行渲染冲突竖向滚动区时才需开启；
-   * 正常请直接开启 scrollable 由本基座统一协调手势。
-   */
+  /** 仅当未使用 scrollable 且调用方自行渲染冲突竖向滚动区时才需开启 */
   dragHandleOnly?: boolean;
-  /** 是否内置 KeyboardAvoidingView（含输入框的表单弹窗开启；与 expandable 搭配时弹出键盘自动展开防遮挡） */
+  /** 是否内置 KeyboardAvoidingView */
   avoidKeyboard?: boolean;
   /** 面板是否自带底部安全区内边距（若使用了自带安全区的 footer 可设为 false） */
   includeBottomInset?: boolean;
 }
-
-const MAX_OVERDRAG_UP = 16;
 
 export function BottomSheet({
   ref,
@@ -150,435 +116,36 @@ export function BottomSheet({
   includeBottomInset = true,
 }: BottomSheetProps): React.JSX.Element | null {
   const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
-  const { height: windowHeight } = useWindowDimensions();
-
-  const topInset =
-    Platform.OS === 'android'
-      ? Math.max(insets.top, RNStatusBar.currentHeight ?? 0)
-      : insets.top;
-
-  // 两段模式几何参数：布局高度固定为 expandedHeight，半屏态靠 translateY = collapsedOffset 达成纯 GPU 动画
-  const expandedHeight = Math.max(440, Math.round(windowHeight - topInset - 18));
-  const collapsedHeight = Math.min(
-    expandedHeight - 80,
-    Math.max(360, Math.round(windowHeight * collapsedRatio))
-  );
-  const collapsedOffset = expandable ? Math.max(0, expandedHeight - collapsedHeight) : 0;
-
-  const [mounted, setMounted] = useState(visible);
-  const [expanded, setExpanded] = useState(false);
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [keyboardHeight, setKeyboardHeight] = useState(0);
-  if (visible && !mounted) {
-    setMounted(true);
-    if (expanded) {
-      setExpanded(false);
-    }
-  }
-
-  // 单段模式：0 = 展开就位，sheetHeight = 完全滑出屏底
-  // 两段模式：0 = 全屏展开态，collapsedOffset = 半屏就位，expandedHeight = 完全滑出屏底
-  const defaultSingleHeight = Math.round(windowHeight * 0.5);
-  const initialDismissOffset = expandable ? expandedHeight : Math.round(windowHeight * 0.65);
-  const [translateY] = useState(() => new Animated.Value(initialDismissOffset));
-  const [backdropAnim] = useState(() => new Animated.Value(0));
-
-  const visibleRef = useRef(visible);
-  const closingRef = useRef(false);
-  const expandedRef = useRef(false);
-  const keyboardVisibleRef = useRef(false);
-  const sheetHeightRef = useRef(expandable ? expandedHeight : defaultSingleHeight);
-  const expandedHeightRef = useRef(expandedHeight);
-  const collapsedOffsetRef = useRef(collapsedOffset);
-  const dragStartOffsetRef = useRef(collapsedOffset);
-  const headerDraggingRef = useRef(false);
-  const bodyDragModeRef = useRef<BodyPanDragMode>('none');
-  const scrollOffsetYRef = useRef(0);
-  const onCloseRef = useRef(onClose);
-
-  // 键盘弹出时同步夹紧面板高度防顶出屏。
-  // 注意：Android 15+（targetSdk 35+）强制边到边，Modal 窗口不随软键盘收缩（adjustResize 失效），
-  // 因此这里直接用「窗口高度 - 键盘高度」计算，且不得依据容器实测高度反推系统是否收缩——
-  // v2.3.1 曾按 rootHeight 动态切换 KeyboardAvoidingView behavior，rootHeight 被 KAV 自身
-  // padding 污染后形成「加 padding → 容器变矮 → 判定系统已收缩 → 撤 padding」的死循环（输入闪烁）。
-  const keyboardSafeHeight =
-    avoidKeyboard && keyboardVisible && keyboardHeight > 0
-      ? Math.max(200, Math.round(windowHeight - keyboardHeight - topInset - 18))
-      : expandedHeight;
-  const renderedSheetHeight = Math.min(expandedHeight, keyboardSafeHeight);
-
-  useEffect(() => {
-    visibleRef.current = visible;
-    onCloseRef.current = onClose;
-    expandedHeightRef.current = renderedSheetHeight;
-    collapsedOffsetRef.current = collapsedOffset;
-    if (expandable) {
-      sheetHeightRef.current = renderedSheetHeight;
-    }
-  }, [visible, onClose, collapsedOffset, expandable, renderedSheetHeight]);
-
-  // 每次由关闭转为显示时，重置到默认态并播放平滑上滑进场动画
-  // 不依赖 expandedHeight / collapsedOffset，避免软键盘或窗口高度微变重置展开态与重播进场动画
-  useEffect(() => {
-    if (!mounted) {
-      return;
-    }
-
-    if (visible) {
-      closingRef.current = false;
-      expandedRef.current = false;
-      headerDraggingRef.current = false;
-      bodyDragModeRef.current = 'none';
-      scrollOffsetYRef.current = 0;
-
-      const startFrom = expandable
-        ? expandedHeightRef.current
-        : Math.max(320, sheetHeightRef.current);
-      const restY = expandable ? collapsedOffsetRef.current : 0;
-
-      translateY.setValue(startFrom);
-      backdropAnim.setValue(0);
-
-      Animated.parallel([
-        Animated.timing(backdropAnim, {
-          toValue: 1,
-          duration: 210,
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: restY,
-          duration: 260,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start();
-    } else if (!closingRef.current) {
-      // 父级直接将 visible 置为 false 时，平滑收起后卸载 Modal
-      closingRef.current = true;
-      const dismissTo = expandable
-        ? expandedHeightRef.current
-        : Math.max(320, sheetHeightRef.current);
-
-      Animated.parallel([
-        Animated.timing(backdropAnim, {
-          toValue: 0,
-          duration: 160,
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: dismissTo,
-          duration: 190,
-          easing: Easing.in(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start(() => {
-        closingRef.current = false;
-        if (!visibleRef.current) {
-          keyboardVisibleRef.current = false;
-          setKeyboardVisible(false);
-          setKeyboardHeight(0);
-          setMounted(false);
-        }
-      });
-    }
-  }, [mounted, visible, expandable, translateY, backdropAnim]);
-
-  const animateToSnap = useCallback(
-    (targetExpanded: boolean, withHaptic = false) => {
-      const targetY = targetExpanded ? 0 : collapsedOffsetRef.current;
-      const changed = expandedRef.current !== targetExpanded;
-      expandedRef.current = targetExpanded;
-      setExpanded(targetExpanded);
-      if (withHaptic && changed) {
-        hapticSelection();
-      }
-      Animated.parallel([
-        Animated.spring(translateY, {
-          toValue: targetY,
-          useNativeDriver: true,
-          stiffness: 320,
-          damping: 32,
-          mass: 0.9,
-        }),
-        Animated.timing(backdropAnim, {
-          toValue: 1,
-          duration: 160,
-          useNativeDriver: true,
-        }),
-      ]).start();
-    },
-    [backdropAnim, translateY]
-  );
-
-  // 表单弹窗弹出软键盘时同步采集键盘高度（两段式自动舒展至展开态；单段式同步夹紧最大高度防顶出屏）
-  useEffect(() => {
-    if (!mounted || !avoidKeyboard) {
-      return;
-    }
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, (e) => {
-      keyboardVisibleRef.current = true;
-      setKeyboardVisible(true);
-      setKeyboardHeight(e.endCoordinates?.height ?? 0);
-      if (expandable && !expandedRef.current && !closingRef.current) {
-        animateToSnap(true, false);
-      }
-    });
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      keyboardVisibleRef.current = false;
-      setKeyboardVisible(false);
-      setKeyboardHeight(0);
-    });
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, [animateToSnap, avoidKeyboard, expandable, mounted]);
-
-  const dismiss = useCallback(
-    (afterClose?: () => void) => {
-      if (closingRef.current) {
-        return;
-      }
-      Keyboard.dismiss();
-      closingRef.current = true;
-      const dismissTo = expandable
-        ? expandedHeight
-        : Math.max(320, sheetHeightRef.current);
-
-      Animated.parallel([
-        Animated.timing(backdropAnim, {
-          toValue: 0,
-          duration: 160,
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: dismissTo,
-          duration: 190,
-          easing: Easing.in(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start(() => {
-        closingRef.current = false;
-        expandedRef.current = false;
-        keyboardVisibleRef.current = false;
-        headerDraggingRef.current = false;
-        bodyDragModeRef.current = 'none';
-        setKeyboardVisible(false);
-        setKeyboardHeight(0);
-        setExpanded(false);
-        setMounted(false);
-        onCloseRef.current();
-        afterClose?.();
-      });
-    },
-    [backdropAnim, expandable, expandedHeight, translateY]
-  );
-
-  const toggleExpanded = useCallback(() => {
-    if (!expandable) {
-      return;
-    }
-    animateToSnap(!expandedRef.current, true);
-  }, [animateToSnap, expandable]);
-
-  const reportScrollOffset = useCallback((offsetY: number) => {
-    scrollOffsetYRef.current = Math.max(0, offsetY);
-  }, []);
+  const controller = useBottomSheetController({
+    visible,
+    onClose,
+    expandable,
+    collapsedRatio,
+    scrollable,
+    customScrollBody,
+    dragHandleOnly,
+    avoidKeyboard,
+  });
 
   useImperativeHandle(
     ref,
     () => ({
-      dismiss,
-      toggleExpanded,
-      reportScrollOffset,
+      dismiss: controller.dismiss,
+      toggleExpanded: controller.toggleExpanded,
+      reportScrollOffset: controller.reportScrollOffset,
     }),
-    [dismiss, reportScrollOffset, toggleExpanded]
+    [controller.dismiss, controller.reportScrollOffset, controller.toggleExpanded],
   );
 
-  const applyDragUpdate = useCallback(
-    (translationY: number) => {
-      const dismissLimit = expandable
-        ? expandedHeight
-        : Math.max(300, sheetHeightRef.current);
-      const nextY = clampBottomSheetDragOffset({
-        startOffset: dragStartOffsetRef.current,
-        translationY,
-        maxDismissOffset: dismissLimit,
-        maxOverdragUp: expandable ? MAX_OVERDRAG_UP : 0,
-      });
-      translateY.setValue(nextY);
-
-      // 向下拖越过静息位时同步线性淡出背景遮罩
-      const restY = expandable ? collapsedOffsetRef.current : 0;
-      const fadeSpan = Math.max(120, dismissLimit - restY);
-      const dismissProgress = Math.max(0, Math.min(1, (nextY - restY) / fadeSpan));
-      backdropAnim.setValue(1 - dismissProgress);
-    },
-    [backdropAnim, expandable, expandedHeight, translateY]
-  );
-
-  const finishDrag = useCallback(
-    (translationY: number, velocityY: number) => {
-      const target = resolveBottomSheetSnapTarget({
-        expandable,
-        startedExpanded: expandedRef.current,
-        sheetHeight: expandable ? expandedHeight : sheetHeightRef.current,
-        collapsedOffset: collapsedOffsetRef.current,
-        translationY,
-        velocityY,
-      });
-
-      if (target === 'dismiss') {
-        hapticLight();
-        dismiss();
-      } else if (target === 'expanded') {
-        animateToSnap(true, true);
-      } else {
-        animateToSnap(false, expandable && expandedRef.current);
-      }
-    },
-    [animateToSnap, dismiss, expandable, expandedHeight]
-  );
-
-  // 顶部栏/全卡手势：expandable=true 支持上下双向；expandable=false 严格仅响应向下收起，不做上滑
-  const headerPanGesture = usePanGesture({
-    enabled: visible,
-    disableReanimated: true,
-    runOnJS: true,
-    activeOffsetY: expandable ? [-10, 10] : 10,
-    failOffsetY: expandable ? undefined : -10,
-    failOffsetX: dragHandleOnly ? [-14, 14] : scrollable ? [-24, 24] : [-14, 14],
-    onActivate: () => {
-      if (closingRef.current) {
-        return;
-      }
-      Keyboard.dismiss();
-      headerDraggingRef.current = true;
-      dragStartOffsetRef.current =
-        expandable && !expandedRef.current ? collapsedOffsetRef.current : 0;
-    },
-    onUpdate: (event) => {
-      if (!headerDraggingRef.current || closingRef.current) {
-        return;
-      }
-      applyDragUpdate(event.translationY);
-    },
-    onDeactivate: (event) => {
-      if (!headerDraggingRef.current || closingRef.current) {
-        return;
-      }
-      headerDraggingRef.current = false;
-      finishDrag(event.translationY, event.velocityY);
-    },
-    onFinalize: () => {
-      if (headerDraggingRef.current && !closingRef.current) {
-        headerDraggingRef.current = false;
-        animateToSnap(expandable && expandedRef.current, false);
-      }
-    },
-  });
-
-  // 内置滚动区协同手势（scrollable=true）：
-  // - 两段半屏态：双向响应（activeOffsetY: [-12, 12]），全区上滑展开、下滑关闭；
-  // - 展开态或单段滚动态：仅响应向下（activeOffsetY: 12, failOffsetY: -12），列表位于顶部时无缝接管下拉收起/回半屏，上滑直接让给 ScrollView。
-  const bodyAllowSwipeUp = expandable && !expanded;
-  const nativeScrollGesture = useNativeGesture({
-    disableReanimated: true,
-  });
-
-  const bodyPanGesture = usePanGesture({
-    enabled: visible && (scrollable || customScrollBody),
-    disableReanimated: true,
-    runOnJS: true,
-    activeOffsetY: bodyAllowSwipeUp
-      ? customScrollBody
-        ? [-16, 16]
-        : [-12, 12]
-      : customScrollBody
-        ? 16
-        : 12,
-    failOffsetY: bodyAllowSwipeUp ? undefined : -12,
-    failOffsetX: customScrollBody ? [-10, 10] : [-16, 16],
-    onActivate: () => {
-      if (closingRef.current) {
-        bodyDragModeRef.current = 'none';
-        return;
-      }
-      const mode = resolveBodyPanActivationMode({
-        expandable,
-        expanded: expandedRef.current,
-        keyboardVisible: keyboardVisibleRef.current,
-        scrollOffsetY: scrollOffsetYRef.current,
-      });
-      bodyDragModeRef.current = mode;
-      if (mode === 'none') {
-        return;
-      }
-      dragStartOffsetRef.current =
-        expandable && !expandedRef.current ? collapsedOffsetRef.current : 0;
-      if (mode === 'dragging') {
-        Keyboard.dismiss();
-      }
-    },
-    onUpdate: (event) => {
-      if (closingRef.current) {
-        return;
-      }
-      const decision = resolveBodyPanUpdateDecision(
-        bodyDragModeRef.current,
-        event.translationY,
-        scrollOffsetYRef.current
-      );
-      bodyDragModeRef.current = decision.nextMode;
-      if (decision.justConfirmedDrag) {
-        Keyboard.dismiss();
-      }
-      if (!decision.shouldApplyDrag) {
-        return;
-      }
-      applyDragUpdate(event.translationY);
-    },
-    onDeactivate: (event) => {
-      const prevMode = bodyDragModeRef.current;
-      bodyDragModeRef.current = 'none';
-      if (closingRef.current) {
-        return;
-      }
-      if (prevMode === 'dragging') {
-        finishDrag(event.translationY, event.velocityY);
-        return;
-      }
-      // 极快下甩若在激活后直接松手（零帧 onUpdate），仍按顶部下滑正常结算
-      if (
-        prevMode === 'pending-down' &&
-        scrollOffsetYRef.current <= 2 &&
-        (event.translationY > 0 || event.velocityY > 400)
-      ) {
-        finishDrag(event.translationY, event.velocityY);
-      }
-    },
-    onFinalize: () => {
-      const prevMode = bodyDragModeRef.current;
-      bodyDragModeRef.current = 'none';
-      if (prevMode === 'dragging' && !closingRef.current) {
-        animateToSnap(expandable && expandedRef.current, false);
-      }
-    },
-  });
-
-  const bodyScrollGesture = useSimultaneousGestures(bodyPanGesture, nativeScrollGesture);
-
-  if (!mounted) {
+  if (!controller.mounted) {
     return null;
   }
 
-  const collapsedScrollExtraPadding = expandable && !expanded ? collapsedOffset : 0;
+  const collapsedScrollExtraPadding =
+    expandable && !controller.expanded ? controller.collapsedOffset : 0;
   const layoutState: BottomSheetLayoutState = {
-    expanded,
-    keyboardVisible,
+    expanded: controller.expanded,
+    keyboardVisible: controller.keyboardVisible,
     collapsedScrollExtraPadding,
   };
 
@@ -623,7 +190,7 @@ export function BottomSheet({
           accessibilityLabel="关闭"
           onPress={() => {
             hapticLight();
-            dismiss();
+            controller.dismiss();
           }}
           hitSlop={10}
           style={({ pressed }) => [
@@ -641,12 +208,16 @@ export function BottomSheet({
   const renderedChildren = typeof children === 'function' ? children(layoutState) : children;
   const renderedFooter = footer;
 
-  // 两段模式下，footer 反向抵消 [0, collapsedOffset] 区间内的位移，确保半屏/全屏切换时始终贴屏底，下拉关闭时同步滑出
   const footerCounterTranslateY =
-    expandable && collapsedOffset > 0
-      ? translateY.interpolate({
-          inputRange: [-MAX_OVERDRAG_UP, 0, collapsedOffset, expandedHeight],
-          outputRange: [0, 0, -collapsedOffset, -collapsedOffset],
+    expandable && controller.collapsedOffset > 0
+      ? controller.translateY.interpolate({
+          inputRange: [
+            -BOTTOM_SHEET_MAX_OVERDRAG_UP,
+            0,
+            controller.collapsedOffset,
+            controller.expandedHeight,
+          ],
+          outputRange: [0, 0, -controller.collapsedOffset, -controller.collapsedOffset],
           extrapolate: 'clamp',
         })
       : null;
@@ -655,10 +226,14 @@ export function BottomSheet({
     <Pressable
       accessibilityRole={expandable ? 'button' : undefined}
       accessibilityLabel={
-        expandable ? (expanded ? '收起至半屏，或向下滑动关闭' : '展开至全屏，或向下滑动关闭') : undefined
+        expandable
+          ? controller.expanded
+            ? '收起至半屏，或向下滑动关闭'
+            : '展开至全屏，或向下滑动关闭'
+          : undefined
       }
       disabled={!expandable}
-      onPress={expandable ? toggleExpanded : undefined}
+      onPress={expandable ? controller.toggleExpanded : undefined}
       style={styles.handleWrap}
     >
       <View
@@ -682,27 +257,26 @@ export function BottomSheet({
 
   const useSeparateHeaderAndBodyGestures = scrollable || customScrollBody || dragHandleOnly;
 
-  // 单段弹窗键盘弹出时同样限制总高与滚动体高度，防止表单/筛选窗顶部顶出屏幕
   const singleSheetMaxHeight: ViewStyle['maxHeight'] | undefined =
-    !expandable && avoidKeyboard && keyboardVisible && keyboardHeight > 0
+    !expandable && avoidKeyboard && controller.keyboardVisible && controller.keyboardHeight > 0
       ? typeof maxHeight === 'number'
-        ? Math.min(maxHeight, keyboardSafeHeight)
-        : keyboardSafeHeight
+        ? Math.min(maxHeight, controller.keyboardSafeHeight)
+        : controller.keyboardSafeHeight
       : maxHeight;
 
   const effectiveScrollMaxHeight =
-    !expandable && avoidKeyboard && keyboardVisible && keyboardHeight > 0
+    !expandable && avoidKeyboard && controller.keyboardVisible && controller.keyboardHeight > 0
       ? Math.max(
           120,
           Math.min(
-            scrollMaxHeight ?? keyboardSafeHeight,
-            keyboardSafeHeight - (renderedFooter ? 156 : 96)
-          )
+            scrollMaxHeight ?? controller.keyboardSafeHeight,
+            controller.keyboardSafeHeight - (renderedFooter ? 156 : 96),
+          ),
         )
       : scrollMaxHeight;
 
   const bodyNode = scrollable ? (
-    <GestureDetector gesture={bodyScrollGesture}>
+    <GestureDetector gesture={controller.bodyScrollGesture}>
       <ScrollView
         style={[
           expandable ? styles.expandableBody : styles.autoBody,
@@ -710,13 +284,13 @@ export function BottomSheet({
             ? { maxHeight: effectiveScrollMaxHeight }
             : null,
         ]}
-        scrollEnabled={!expandable || expanded || keyboardVisible}
+        scrollEnabled={!expandable || controller.expanded || controller.keyboardVisible}
         bounces={false}
         overScrollMode="never"
         scrollEventThrottle={16}
         keyboardShouldPersistTaps={keyboardShouldPersistTaps}
         onScroll={(e) => {
-          scrollOffsetYRef.current = e.nativeEvent.contentOffset.y;
+          controller.reportScrollOffset(e.nativeEvent.contentOffset.y);
         }}
         contentContainerStyle={[
           contentContainerStyle,
@@ -729,7 +303,7 @@ export function BottomSheet({
       </ScrollView>
     </GestureDetector>
   ) : customScrollBody ? (
-    <GestureDetector gesture={bodyScrollGesture}>
+    <GestureDetector gesture={controller.bodyScrollGesture}>
       <View style={expandable ? styles.expandableBody : styles.autoBody}>{renderedChildren}</View>
     </GestureDetector>
   ) : (
@@ -738,14 +312,7 @@ export function BottomSheet({
 
   const sheetInner = (
     <Animated.View
-      onLayout={(e) => {
-        if (!expandable) {
-          const h = e.nativeEvent.layout.height;
-          if (h > 0 && Math.abs(h - sheetHeightRef.current) > 2) {
-            sheetHeightRef.current = h;
-          }
-        }
-      }}
+      onLayout={(e) => controller.reportSheetLayoutHeight(e.nativeEvent.layout.height)}
       style={[
         styles.sheet,
         theme.elevation.floating,
@@ -756,17 +323,18 @@ export function BottomSheet({
           borderTopLeftRadius: theme.radius.lg,
           borderTopRightRadius: theme.radius.lg,
           paddingBottom:
-            includeBottomInset && !renderedFooter ? Math.max(insets.bottom, theme.spacing.lg) : 0,
-          transform: [{ translateY }],
+            includeBottomInset && !renderedFooter
+              ? Math.max(controller.insets.bottom, theme.spacing.lg)
+              : 0,
+          transform: [{ translateY: controller.translateY }],
         },
         expandable
-          ? { height: renderedSheetHeight }
+          ? { height: controller.renderedSheetHeight }
           : singleSheetMaxHeight !== undefined
             ? { maxHeight: singleSheetMaxHeight }
             : null,
       ]}
     >
-      {/* 仅两段式支持上拉时铺设越界垫底，防止上拉微阻尼时屏底露缝 */}
       {expandable ? (
         <View
           pointerEvents="none"
@@ -778,7 +346,7 @@ export function BottomSheet({
       ) : null}
 
       {useSeparateHeaderAndBodyGestures ? (
-        <GestureDetector gesture={headerPanGesture}>{topChrome}</GestureDetector>
+        <GestureDetector gesture={controller.headerPanGesture}>{topChrome}</GestureDetector>
       ) : (
         topChrome
       )}
@@ -808,7 +376,7 @@ export function BottomSheet({
   const wrappedSheet = useSeparateHeaderAndBodyGestures ? (
     sheetInner
   ) : (
-    <GestureDetector gesture={headerPanGesture}>{sheetInner}</GestureDetector>
+    <GestureDetector gesture={controller.headerPanGesture}>{sheetInner}</GestureDetector>
   );
 
   const content = (
@@ -816,13 +384,13 @@ export function BottomSheet({
       <Animated.View
         style={[
           StyleSheet.absoluteFill,
-          { backgroundColor: theme.colors.scrim, opacity: backdropAnim },
+          { backgroundColor: theme.colors.scrim, opacity: controller.backdropAnim },
         ]}
       >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={backdropLabel}
-          onPress={() => dismiss()}
+          onPress={() => controller.dismiss()}
           style={StyleSheet.absoluteFill}
         />
       </Animated.View>
@@ -841,11 +409,10 @@ export function BottomSheet({
         if (onHardwareBack?.()) {
           return;
         }
-        dismiss();
+        controller.dismiss();
       }}
     >
       <GestureHandlerRootView style={styles.flex}>
-        {/* 恒定 padding：KAV 自身在窗口已收缩时补 0，动态切换 behavior 反而制造振荡 */}
         {avoidKeyboard ? (
           <KeyboardAvoidingView style={styles.flex} behavior="padding">
             {content}
@@ -873,8 +440,8 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: -MAX_OVERDRAG_UP - 8,
-    height: MAX_OVERDRAG_UP + 10,
+    bottom: -BOTTOM_SHEET_MAX_OVERDRAG_UP - 8,
+    height: BOTTOM_SHEET_MAX_OVERDRAG_UP + 10,
   },
   handleWrap: {
     alignItems: 'center',

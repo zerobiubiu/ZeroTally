@@ -15,6 +15,8 @@ import {
   MAX_RADIAL_QUICK_ITEMS,
   RADIAL_MENU_RADIUS,
 } from '../radial-menu-rules';
+import { maskSensitiveAmount } from '../../security/rules';
+import { useSecurity } from '../../security/security-context';
 import type { QuickRecordButtonItem } from '../types';
 
 const BUBBLE_SIZE = 56;
@@ -35,6 +37,7 @@ export function QuickRadialOverlay({
   originBottom,
 }: QuickRadialOverlayProps): React.JSX.Element | null {
   const { theme } = useTheme();
+  const { amountsHidden } = useSecurity();
   const displayItems = useMemo(() => items.slice(0, MAX_RADIAL_QUICK_ITEMS), [items]);
   const slotPositions = useMemo(
     () => computeRadialSlotPositions(displayItems.length, RADIAL_MENU_RADIUS),
@@ -166,8 +169,10 @@ export function QuickRadialOverlay({
                   },
                 ]}
               >
-                {activeItem.type === 'expense' ? '-' : '+'}
-                {formatCentsToYuan(activeItem.amountCents)}
+                {maskSensitiveAmount(
+                  `${activeItem.type === 'expense' ? '-' : '+'}${formatCentsToYuan(activeItem.amountCents)}`,
+                  amountsHidden
+                )}
               </Text>
               <Text
                 numberOfLines={1}

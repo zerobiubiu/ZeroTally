@@ -5,6 +5,8 @@
 import { useCallback, useRef, useState } from 'react';
 import type { SqlExecutor } from '../../db/types';
 import { hapticSuccess, hapticWarning } from '../../shared/haptics/haptics';
+import { maskSensitiveAmount } from '../security/rules';
+import { useSecurity } from '../security/security-context';
 import { formatCentsToYuan } from '../../shared/money/money';
 import {
   getRecurringPostingWarnings,
@@ -35,6 +37,7 @@ export function useRecurringPosting(params: {
   undo: (planId: string) => Promise<void>;
 } {
   const { db, todayIso, onChanged } = params;
+  const { amountsHidden } = useSecurity();
   const [pending, setPending] = useState<{
     plan: RecurringPlan;
     warnings: RecurringPostingWarning[];
@@ -59,7 +62,7 @@ export function useRecurringPosting(params: {
         onChanged();
         hapticSuccess();
         setToast({
-          text: `已记账：${plan.name} ${formatCentsToYuan(result.transaction.amountCents)}`,
+          text: `已记账：${plan.name} ${maskSensitiveAmount(formatCentsToYuan(result.transaction.amountCents), amountsHidden)}`,
           undoPlanId: plan.id,
         });
       } catch (err) {
@@ -70,7 +73,7 @@ export function useRecurringPosting(params: {
         setPostingPlanId(null);
       }
     },
-    [db, onChanged, todayIso]
+    [amountsHidden, db, onChanged, todayIso]
   );
 
   const requestPost = useCallback(

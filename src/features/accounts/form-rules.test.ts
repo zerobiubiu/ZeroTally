@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatCardNumberInput, truncateSignedDecimalsInput } from './form-rules';
+import { formatCardNumberInput, truncateSignedDecimalsInput } from './rules/form-rules';
 
 describe('accounts 表单输入格式化规则', () => {
   it('纯数字卡号输入或粘贴时自动按每 4 位空格分组且末尾不留悬空空格', () => {

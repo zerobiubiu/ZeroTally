@@ -26,6 +26,8 @@ import {
   type AmountScrubStepCents,
   type QuickScrubAxis,
 } from '../scrub-rules';
+import { maskSensitiveAmount } from '../../security/rules';
+import { useSecurity } from '../../security/security-context';
 import type { QuickRecordButtonItem } from '../types';
 
 export const QUICK_UNDO_DURATION_MS = 3000;
@@ -82,6 +84,7 @@ export function QuickRecordTile({
   onScrubEnd,
 }: QuickRecordTileProps): React.JSX.Element {
   const { theme } = useTheme();
+  const { amountsHidden } = useSecurity();
   const isScrubbingThis = scrubPreview?.item.id === item.id;
   const isUndoMode = undoState !== null;
 
@@ -277,9 +280,16 @@ export function QuickRecordTile({
   const shownAccountName =
     isScrubbingThis && scrubPreview ? scrubPreview.accountName : item.accountName;
   const amountColor = item.type === 'expense' ? theme.colors.expense : theme.colors.income;
-  const signedAmount = `${item.type === 'expense' ? '-' : '+'}${formatCentsToYuan(shownAmountCents)}`;
+  const rawSignedAmount = `${item.type === 'expense' ? '-' : '+'}${formatCentsToYuan(shownAmountCents)}`;
+  const signedAmount =
+    isScrubbingThis && scrubPreview?.axis === 'amount'
+      ? rawSignedAmount
+      : maskSensitiveAmount(rawSignedAmount, amountsHidden);
   const signedUndoAmount = undoState
-    ? `${undoState.type === 'expense' ? '-' : '+'}${formatCentsToYuan(undoState.amountCents)}`
+    ? maskSensitiveAmount(
+        `${undoState.type === 'expense' ? '-' : '+'}${formatCentsToYuan(undoState.amountCents)}`,
+        amountsHidden
+      )
     : '';
 
   // 始终复用同一 GestureDetector 外壳（撤销态时 enabled=false），避免点击切换撤销卡时销毁重建原生手势节点

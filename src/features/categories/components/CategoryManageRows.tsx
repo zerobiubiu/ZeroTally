@@ -6,7 +6,7 @@
  * - 拖拽排序升级：长按 260ms 激活拖拽浮起态（独立圆角 + 品牌描边 + 悬浮投影），上抛 finger translationY 与 absoluteY 驱动外层边缘追随滚动
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, Text, View } from 'react-native';
 import {
   GestureDetector,
   useCompetingGestures,
@@ -21,24 +21,24 @@ import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import type { Category } from '../types';
+import {
+  categoryManageRowStyles as styles,
+  SWIPE_BTN_WIDTH,
+  SWIPE_MAX_OVERDRAG,
+} from './CategoryManageRowStyles';
+import {
+  CategoryRootSwipeActions,
+  type SwipeActionDef,
+} from './CategoryRootSwipeActions';
 
-export const ROOT_ROW_HEIGHT = 64;
-export const ROOT_CARD_GAP = 0;
-export const ROOT_DRAG_STRIDE = ROOT_ROW_HEIGHT;
-export const CHILD_ROW_HEIGHT = 50;
-export const CHILD_PANEL_EXTRA_HEIGHT = 12;
-
-const SWIPE_BTN_WIDTH = 66;
-const SWIPE_MAX_OVERDRAG = 32;
-
-interface SwipeActionDef {
-  key: 'edit' | 'toggleArchive' | 'delete';
-  label: string;
-  icon: string;
-  bg: string;
-  fg: string;
-  onPress: () => void;
-}
+export {
+  CHILD_PANEL_EXTRA_HEIGHT,
+  CHILD_ROW_HEIGHT,
+  ROOT_CARD_GAP,
+  ROOT_DRAG_STRIDE,
+  ROOT_ROW_HEIGHT,
+} from './CategoryManageRowStyles';
+export { CategoryChildRow, type CategoryChildRowProps } from './CategoryChildRow';
 
 export interface CategoryRootCardProps {
   category: Category;
@@ -230,6 +230,12 @@ export function CategoryRootRow({
       setTimeout(() => {
         didGestureRef.current = false;
       }, 60);
+    },
+    onFinalize: (event) => {
+      if (event.canceled && didGestureRef.current) {
+        snapSwipeTo(swipeOffsetRef.current, true);
+        didGestureRef.current = false;
+      }
     },
   });
 
@@ -478,79 +484,18 @@ export function CategoryRootRow({
           </Animated.View>
 
           {/* 左滑菜单：编辑 / 停用(或启用) / 删除 */}
-          <View
-            pointerEvents="box-none"
-            style={[
-              styles.actionsViewport,
-              { width: totalActionsWidth + SWIPE_MAX_OVERDRAG },
-            ]}
-          >
-            {actions.map((action, actIdx) => {
-              const travelRatio = (actions.length - actIdx) / actions.length;
-              const buttonTranslateX = swipeX.interpolate({
-                inputRange: [-totalActionsWidth - SWIPE_MAX_OVERDRAG, -totalActionsWidth, 0],
-                outputRange: [
-                  -travelRatio * SWIPE_MAX_OVERDRAG,
-                  0,
-                  travelRatio * totalActionsWidth,
-                ],
-                extrapolateRight: 'clamp',
-              });
-
-              return (
-                <Animated.View
-                  key={action.key}
-                  pointerEvents={isSwipeOpen ? 'auto' : 'none'}
-                  style={[
-                    styles.actionSlot,
-                    {
-                      left: SWIPE_MAX_OVERDRAG + actIdx * SWIPE_BTN_WIDTH,
-                      zIndex: actIdx + 1,
-                      transform: [{ translateX: buttonTranslateX }],
-                    },
-                  ]}
-                >
-                  <View
-                    pointerEvents="none"
-                    style={[
-                      styles.actionFillExtend,
-                      {
-                        backgroundColor: action.bg,
-                        width: SWIPE_BTN_WIDTH + SWIPE_MAX_OVERDRAG,
-                      },
-                    ]}
-                  />
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={`${action.label} ${category.name}`}
-                    onPress={() => {
-                      hapticLight();
-                      snapSwipeTo(0, true);
-                      action.onPress();
-                    }}
-                    style={({ pressed }) => [
-                      styles.actionBtn,
-                      pressed && { opacity: theme.opacity.pressed },
-                    ]}
-                  >
-                    <Animated.View style={[styles.actionInner, { opacity: labelOpacity }]}>
-                      <AppIcon name={action.icon} size={17} color={action.fg} />
-                      <Text
-                        style={{
-                          color: action.fg,
-                          fontSize: 11,
-                          fontWeight: theme.fontWeight.semibold,
-                          marginTop: 2,
-                        }}
-                      >
-                        {action.label}
-                      </Text>
-                    </Animated.View>
-                  </Pressable>
-                </Animated.View>
-              );
-            })}
-          </View>
+          <CategoryRootSwipeActions
+            categoryName={category.name}
+            actions={actions}
+            totalActionsWidth={totalActionsWidth}
+            swipeX={swipeX}
+            labelOpacity={labelOpacity}
+            isSwipeOpen={isSwipeOpen}
+            onActionPress={(action) => {
+              snapSwipeTo(0, true);
+              action.onPress();
+            }}
+          />
         </View>
       </GestureDetector>
 
@@ -584,416 +529,3 @@ export function CategoryRootRow({
     </Animated.View>
   );
 }
-
-export interface CategoryChildRowProps {
-  category: Category;
-  parentArchived: boolean;
-  showDivider: boolean;
-  index: number;
-  activeSiblingCount: number;
-  isDraggingThis: boolean;
-  activeDragTranslateY?: Animated.Value;
-  shiftOffsetY: number;
-  onEdit: (cat: Category) => void;
-  onToggleArchive: (cat: Category) => void;
-  onDelete: (cat: Category) => void;
-  onDragStart: (parentId: string, childId: string, index: number, absoluteY: number) => void;
-  onDragMove: (translationY: number, absoluteY: number) => void;
-  onDragEnd: () => void;
-}
-
-export function CategoryChildRow({
-  category,
-  parentArchived,
-  showDivider,
-  index,
-  activeSiblingCount,
-  isDraggingThis,
-  activeDragTranslateY,
-  shiftOffsetY,
-  onEdit,
-  onToggleArchive,
-  onDelete,
-  onDragStart,
-  onDragMove,
-  onDragEnd,
-}: CategoryChildRowProps): React.JSX.Element {
-  const { theme } = useTheme();
-  const isArchived = parentArchived || category.isArchived;
-  const canDragSort = !isArchived && activeSiblingCount > 1 && Boolean(category.parentId);
-
-  const [localDragY] = useState(() => new Animated.Value(0));
-  const [shiftY] = useState(() => new Animated.Value(0));
-  const [dragScale] = useState(() => new Animated.Value(1));
-  const draggingLocalRef = useRef(false);
-  const indexRef = useRef(index);
-
-  useEffect(() => {
-    indexRef.current = index;
-  }, [index]);
-
-  useEffect(() => {
-    if (!isDraggingThis) {
-      localDragY.setValue(0);
-      Animated.spring(dragScale, {
-        toValue: 1,
-        useNativeDriver: true,
-        stiffness: 320,
-        damping: 26,
-      }).start();
-    }
-  }, [dragScale, isDraggingThis, localDragY]);
-
-  useEffect(() => {
-    Animated.spring(shiftY, {
-      toValue: shiftOffsetY,
-      useNativeDriver: true,
-      stiffness: 360,
-      damping: 32,
-      mass: 0.8,
-    }).start();
-  }, [shiftOffsetY, shiftY]);
-
-  const dragPan = usePanGesture({
-    enabled: canDragSort,
-    disableReanimated: true,
-    runOnJS: true,
-    activateAfterLongPress: 260,
-    onActivate: (event) => {
-      if (!category.parentId) {
-        return;
-      }
-      draggingLocalRef.current = true;
-      hapticMedium();
-      Animated.spring(dragScale, {
-        toValue: 1.02,
-        useNativeDriver: true,
-        stiffness: 320,
-        damping: 26,
-      }).start();
-      onDragStart(category.parentId, category.id, indexRef.current, event.absoluteY);
-    },
-    onUpdate: (event) => {
-      if (!draggingLocalRef.current) {
-        return;
-      }
-      if (!activeDragTranslateY) {
-        localDragY.setValue(event.translationY);
-      }
-      onDragMove(event.translationY, event.absoluteY);
-    },
-    onDeactivate: () => {
-      if (!draggingLocalRef.current) {
-        return;
-      }
-      draggingLocalRef.current = false;
-      localDragY.setValue(0);
-      onDragEnd();
-    },
-    onFinalize: () => {
-      if (draggingLocalRef.current) {
-        draggingLocalRef.current = false;
-        localDragY.setValue(0);
-        onDragEnd();
-      }
-    },
-  });
-
-  const effectiveDragAnim = activeDragTranslateY ?? localDragY;
-
-  return (
-    <GestureDetector gesture={dragPan}>
-      <Animated.View
-        style={[
-          styles.childRowWrap,
-          isDraggingThis && theme.elevation.card,
-          {
-            backgroundColor: isDraggingThis ? theme.colors.surfaceRaised : 'transparent',
-            borderRadius: isDraggingThis ? theme.radius.md : 0,
-            borderColor: isDraggingThis ? theme.colors.action : 'transparent',
-            borderWidth: isDraggingThis ? 1 : 0,
-            zIndex: isDraggingThis ? 30 : 1,
-            transform: [
-              { translateY: isDraggingThis ? effectiveDragAnim : shiftY },
-              { scale: dragScale },
-            ],
-          },
-        ]}
-      >
-        <View style={[styles.childRow, { paddingHorizontal: theme.spacing.sm + 4 }]}>
-          <View style={[styles.rowLeft, isArchived && { opacity: 0.45 }]}>
-            <View
-              style={[
-                styles.childIconWrap,
-                {
-                  backgroundColor: isArchived ? theme.colors.surfaceRaised : `${category.color}1A`,
-                  borderRadius: theme.radius.full,
-                },
-              ]}
-            >
-              <AppIcon
-                name={toCategoryLineIcon(category.icon)}
-                size={15}
-                color={isArchived ? theme.colors.textMuted : category.color}
-              />
-            </View>
-            <Text
-              numberOfLines={1}
-              style={{
-                flexShrink: 1,
-                color: isArchived ? theme.colors.textMuted : theme.colors.text,
-                fontSize: theme.fontSize.sm,
-                fontWeight: theme.fontWeight.regular,
-              }}
-            >
-              {category.name}
-            </Text>
-            {category.isArchived ? (
-              <View
-                style={[
-                  styles.statusTag,
-                  {
-                    backgroundColor: theme.colors.surfaceRaised,
-                    borderRadius: theme.radius.full,
-                  },
-                ]}
-              >
-                <Text style={{ color: theme.colors.textMuted, fontSize: 10 }}>已停用</Text>
-              </View>
-            ) : null}
-          </View>
-
-          {/* 二级分类直接展示柔和圆角微胶囊：编辑 / 停用(启用) / 删除 */}
-          <View style={styles.childActions}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`编辑 ${category.name}`}
-              onPress={() => {
-                hapticLight();
-                onEdit(category);
-              }}
-              hitSlop={4}
-              style={({ pressed }) => [
-                styles.childPillBtn,
-                {
-                  backgroundColor: theme.colors.surfaceRaised,
-                  borderRadius: theme.radius.full,
-                },
-                pressed && { opacity: theme.opacity.pressed, transform: [{ scale: 0.96 }] },
-              ]}
-            >
-              <Text
-                style={{
-                  color: theme.colors.textSecondary,
-                  fontSize: 11,
-                  fontWeight: theme.fontWeight.semibold,
-                }}
-              >
-                编辑
-              </Text>
-            </Pressable>
-
-            {!parentArchived ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`${category.isArchived ? '启用' : '停用'} ${category.name}`}
-                onPress={() => {
-                  hapticLight();
-                  onToggleArchive(category);
-                }}
-                hitSlop={4}
-                style={({ pressed }) => [
-                  styles.childPillBtn,
-                  {
-                    backgroundColor: category.isArchived
-                      ? theme.colors.incomeSubtle
-                      : theme.colors.warningSubtle,
-                    borderRadius: theme.radius.full,
-                  },
-                  pressed && { opacity: theme.opacity.pressed, transform: [{ scale: 0.96 }] },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: category.isArchived
-                      ? theme.colors.incomeTextOnSubtle
-                      : theme.colors.warningTextOnSubtle,
-                    fontSize: 11,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  {category.isArchived ? '启用' : '停用'}
-                </Text>
-              </Pressable>
-            ) : null}
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`删除 ${category.name}`}
-              onPress={() => {
-                hapticLight();
-                onDelete(category);
-              }}
-              hitSlop={4}
-              style={({ pressed }) => [
-                styles.childPillBtn,
-                {
-                  backgroundColor: theme.colors.expenseSubtle,
-                  borderRadius: theme.radius.full,
-                },
-                pressed && { opacity: theme.opacity.pressed, transform: [{ scale: 0.96 }] },
-              ]}
-            >
-              <Text
-                style={{
-                  color: theme.colors.expenseTextOnSubtle,
-                  fontSize: 11,
-                  fontWeight: theme.fontWeight.semibold,
-                }}
-              >
-                删除
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-
-        {/* 柔和左缩进分割线（对齐文字左缘，避免顶通边缘生硬切割） */}
-        {showDivider && !isDraggingThis ? (
-          <View
-            style={[
-              styles.childDivider,
-              {
-                backgroundColor: theme.colors.border,
-                height: theme.borderWidth.hairline,
-              },
-            ]}
-          />
-        ) : null}
-      </Animated.View>
-    </GestureDetector>
-  );
-}
-
-const styles = StyleSheet.create({
-  rootItemShell: {
-    position: 'relative',
-  },
-  swipeViewport: {
-    position: 'relative',
-    overflow: 'hidden',
-  },
-  rootRow: {
-    height: ROOT_ROW_HEIGHT,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  rowLeft: {
-    flex: 1,
-    minWidth: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  rootIconWrap: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rootTextWrap: {
-    flex: 1,
-    minWidth: 0,
-  },
-  rootTitleLine: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  childCountPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 3,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-  },
-  statusTag: {
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-  },
-  addSubBtn: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionsViewport: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    overflow: 'hidden',
-  },
-  actionSlot: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    width: SWIPE_BTN_WIDTH,
-  },
-  actionFillExtend: {
-    position: 'absolute',
-    top: 0,
-    bottom: 0,
-    left: 0,
-  },
-  actionBtn: {
-    width: SWIPE_BTN_WIDTH,
-    height: '100%',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  actionInner: {
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  nestedChildrenPanel: {
-    overflow: 'visible',
-    paddingVertical: 2,
-  },
-  childRowWrap: {
-    position: 'relative',
-  },
-  childRow: {
-    height: CHILD_ROW_HEIGHT,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  childIconWrap: {
-    width: 30,
-    height: 30,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  childActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  childPillBtn: {
-    height: 26,
-    paddingHorizontal: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  childDivider: {
-    marginLeft: 52,
-    marginRight: 12,
-    opacity: 0.7,
-  },
-  tabular: {
-    fontVariant: ['tabular-nums'],
-  },
-});

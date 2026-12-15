@@ -6,6 +6,8 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { formatDaySectionTitle } from '../../../shared/date/date';
+import { maskSensitiveAmount } from '../../security/rules';
+import { useSecurity } from '../../security/security-context';
 import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
@@ -30,6 +32,7 @@ export function DeleteTransactionDialog({
   onConfirm,
 }: DeleteTransactionDialogProps): React.JSX.Element | null {
   const { theme } = useTheme();
+  const { amountsHidden } = useSecurity();
 
   if (!item) {
     return null;
@@ -107,7 +110,7 @@ export function DeleteTransactionDialog({
   } else if (isAdjustment) {
     if (item.balanceBeforeCents !== null && item.balanceAfterCents !== null) {
       subtitleParts.push(
-        `${formatCentsToYuan(item.balanceBeforeCents)} → ${formatCentsToYuan(item.balanceAfterCents)}`
+        `${maskSensitiveAmount(formatCentsToYuan(item.balanceBeforeCents), amountsHidden)} → ${maskSensitiveAmount(formatCentsToYuan(item.balanceAfterCents), amountsHidden)}`
       );
     }
   } else if (!isTransfer) {
@@ -208,7 +211,10 @@ export function DeleteTransactionDialog({
             },
           ]}
         >
-          {formatTransactionAmount(item.type, item.amountCents, item.adjustmentDeltaCents)}
+          {maskSensitiveAmount(
+            formatTransactionAmount(item.type, item.amountCents, item.adjustmentDeltaCents),
+            amountsHidden
+          )}
         </Text>
       </View>
 
@@ -240,7 +246,7 @@ export function DeleteTransactionDialog({
               flex: 1,
             }}
           >
-            已关联退款 {formatCentsToYuan(item.refundedCents)}，将一并删除并回滚全部相关账户余额
+            已关联退款 {maskSensitiveAmount(formatCentsToYuan(item.refundedCents), amountsHidden)}，将一并删除并回滚全部相关账户余额
           </Text>
         </View>
       ) : null}

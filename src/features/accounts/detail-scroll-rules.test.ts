@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   computeDetailCollapseRange,
   resolveFloatingActionVisibility,
-} from './detail-scroll-rules';
+} from './rules/detail-scroll-rules';
 
 describe('account detail scroll rules', () => {
   it('向上滑动浏览历史流水超过阈值后隐藏悬浮记一笔，向下滑动立即出现', () => {

@@ -5,7 +5,7 @@ import {
   dueDateForBillingCycle,
   enumerateBillingCycles,
   type BillingCycle,
-} from '../../accounts/billing-cycle-rules';
+} from '../../accounts/rules/billing-cycle-rules';
 import type { Account } from '../../accounts/types';
 import {
   findAccountCycleRepayments,
@@ -15,6 +15,7 @@ import {
   findEarliestExpenseDate,
   findRawTransactionsByAccountId,
   findRefundDetailsByOriginalId,
+  findRepaymentFeeRows,
   findTransactionDetailById,
   findTransactionsByAccountId,
   findTransactionsByDateRange,
@@ -25,6 +26,7 @@ import {
   sumRepaymentsByCycle,
   summarizeTransactionsByDateRange,
 } from '../repository';
+import { listAccounts } from '../../accounts/service';
 import {
   splitBalanceByCounterparty,
   type CounterpartyBalance,
@@ -37,8 +39,10 @@ import type {
   CategoryAccountMemory,
   LedgerPeriodMode,
   MonthlyLedger,
+  MonthlySummary,
   PeriodLedger,
   PeriodLedgerPage,
+  Transaction,
   TransactionListItem,
   TransactionSearchFilter,
   TransactionSearchPage,
@@ -184,7 +188,11 @@ export async function getCreditCycles(
       netCents: alloc.netCents,
       repaidCents: Math.max(0, owed - alloc.remainingCents),
       remainingCents: alloc.remainingCents,
-      dueDate: dueDateForBillingCycle(cycle.statementDate, account.repaymentDay),
+      dueDate: dueDateForBillingCycle(
+        cycle.statementDate,
+        account.repaymentDay,
+        account.statementDay
+      ),
     };
   });
 }
@@ -327,4 +335,55 @@ export async function searchTransactions(
   filter: TransactionSearchFilter
 ): Promise<TransactionSearchPage> {
   return searchTransactionsPage(db, filter);
+}
+
+/** 查询还款流水关联的手续费支出行（统一经服务层暴露，避免页面层直连 repository） */
+export async function listRepaymentFeeRows(
+  db: SqlExecutor,
+  repaymentId: string
+): Promise<Transaction[]> {
+  return findRepaymentFeeRows(db, repaymentId);
+}
+
+/** 按起止日期汇总收支（统一经服务层暴露，供预算管理等模块复用） */
+export async function getDateRangeSummary(
+  db: SqlExecutor,
+  startDate: string,
+  endDate: string
+): Promise<MonthlySummary> {
+  return summarizeTransactionsByDateRange(db, startDate, endDate);
+}
+
+export interface MergedCounterpartyBalance extends CounterpartyBalance {
+  /** 同名对方跨全部活跃欠款/借出账户的合并净额（分） */
+  mergedCents: number;
+}
+
+/**
+ * 查询欠款/借出账户的对方子账并聚合同名对方在全部活跃欠款/借出账户中的合并净额，
+ * 避免页面层自行编排跨账户循环查询与 Map 汇总。
+ */
+export async function getMergedCounterpartyBreakdown(
+  db: SqlExecutor,
+  account: Account
+): Promise<MergedCounterpartyBalance[]> {
+  const all = await listAccounts(db, { includeArchived: false });
+  const peers = all.filter((acc) => acc.templateType === 'debt' || acc.templateType === 'lent');
+  const breakdowns = await Promise.all(peers.map((acc) => getCounterpartyBreakdown(db, acc)));
+
+  const merged = new Map<string, number>();
+  let ownIndex = -1;
+  for (let i = 0; i < peers.length; i += 1) {
+    if (peers[i]!.id === account.id) {
+      ownIndex = i;
+    }
+    for (const item of breakdowns[i]!) {
+      merged.set(item.counterparty, (merged.get(item.counterparty) ?? 0) + item.balanceCents);
+    }
+  }
+  const own = ownIndex >= 0 ? breakdowns[ownIndex]! : await getCounterpartyBreakdown(db, account);
+  return own.map((item) => ({
+    ...item,
+    mergedCents: merged.get(item.counterparty) ?? item.balanceCents,
+  }));
 }

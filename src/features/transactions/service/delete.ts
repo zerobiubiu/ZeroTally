@@ -1,5 +1,5 @@
 import type { SqlExecutor } from '../../../db/types';
-import { traceWriteOperation } from '../../../shared/diagnostics/logger';
+import { traceWriteOperation, type TraceStep } from '../../../shared/diagnostics/logger';
 import {
   applyAccountBalanceDelta,
   deleteAccountRow,
@@ -9,6 +9,13 @@ import {
 import { assertSpendableAccountRemains } from '../../accounts/rules';
 import { accountLogSnapshot } from '../../accounts/service';
 import type { Account } from '../../accounts/types';
+import { parseRecurringPlans, RECURRING_PLANS_SETTING_KEY } from '../../recurring/rules';
+import {
+  listRawReimbursementRecords,
+  saveRawReimbursementRecords,
+} from '../../reimbursement/repository';
+import type { ReimbursementRecord } from '../../reimbursement/types';
+import { getAppSetting, setAppSetting } from '../../settings/repository';
 import {
   deleteTransactionRow,
   findAllTransactions,
@@ -28,6 +35,95 @@ import {
   transactionLogSnapshot,
   readBalanceSnapshots,
 } from './shared';
+
+/**
+ * 事务内联动清理或回退报销记录：
+ * - 被删流水命中原支出 `transactionId` 时移除对应报销记录；
+ * - 被删流水命中核销流水 `settlementTransactionId` 时将报销记录回退为待报销并清空核销字段。
+ */
+async function reconcileReimbursementsOnDeletedTransactions(
+  tx: SqlExecutor,
+  deletedIds: ReadonlySet<string>,
+  now: string,
+  mergeInto: TraceStep
+): Promise<void> {
+  if (deletedIds.size === 0) {
+    return;
+  }
+  const records = await listRawReimbursementRecords(tx);
+  if (records.length === 0) {
+    return;
+  }
+
+  let changed = false;
+  const nextRecords: ReimbursementRecord[] = [];
+  for (const record of records) {
+    if (deletedIds.has(record.transactionId)) {
+      changed = true;
+      continue;
+    }
+    if (record.settlementTransactionId !== null && deletedIds.has(record.settlementTransactionId)) {
+      changed = true;
+      nextRecords.push({
+        ...record,
+        status: 'pending',
+        settledCents: 0,
+        settlementMode: null,
+        settlementTransactionId: null,
+        settledOn: null,
+        settledAccountId: null,
+        updatedAt: now,
+      });
+      continue;
+    }
+    nextRecords.push(record);
+  }
+
+  if (changed) {
+    await saveRawReimbursementRecords(tx, nextRecords, {
+      event: 'reimbursement_reconciled_on_delete',
+      mergeInto,
+    });
+  }
+}
+
+/**
+ * 事务内停用绑定被删账户的周期账单计划（覆盖 accountId 与兼容扩展的 toAccountId 字段）。
+ */
+async function disableRecurringPlansForDeletedAccount(
+  tx: SqlExecutor,
+  accountId: string,
+  now: string,
+  mergeInto: TraceStep
+): Promise<void> {
+  const raw = await getAppSetting(tx, RECURRING_PLANS_SETTING_KEY);
+  if (raw === null) {
+    return;
+  }
+  const plans = parseRecurringPlans(raw);
+  if (plans.length === 0) {
+    return;
+  }
+
+  let changed = false;
+  const nextPlans = plans.map((plan) => {
+    const toAccountId = (plan as unknown as { toAccountId?: unknown }).toAccountId;
+    const referencesAccount = plan.accountId === accountId || toAccountId === accountId;
+    if (referencesAccount && plan.enabled) {
+      changed = true;
+      return { ...plan, enabled: false, updatedAt: now };
+    }
+    return plan;
+  });
+
+  if (changed) {
+    await setAppSetting(tx, RECURRING_PLANS_SETTING_KEY, JSON.stringify(nextPlans), now, {
+      module: 'recurring',
+      event: 'recurring_plans_disabled_on_account_delete',
+      mergeInto,
+    });
+  }
+}
 
 /**
  * 删除账目并在同一事务内回滚受影响账户余额。
@@ -84,6 +180,13 @@ export async function deleteTransaction(db: SqlExecutor, id: string): Promise<vo
         }
         afterBalances = await readBalanceSnapshots(tx, netDeltas);
         step('回滚余额增量', { netDeltas });
+
+        await reconcileReimbursementsOnDeletedTransactions(
+          tx,
+          new Set(removed.map((row) => row.id)),
+          now,
+          step
+        );
       }),
   });
 }
@@ -165,6 +268,13 @@ export async function deleteAccountWithTransactions(
           [id]
         );
         await tx.run('DELETE FROM quick_templates WHERE account_id = ?', [id]);
+        await reconcileReimbursementsOnDeletedTransactions(
+          tx,
+          new Set(removed.map((row) => row.id)),
+          now,
+          step
+        );
+        await disableRecurringPlansForDeletedAccount(tx, id, now, step);
         await deleteAccountRow(tx, id);
         step('删除快捷模板与账户行', { accountId: id });
         return { removedTransactionCount: removed.length };

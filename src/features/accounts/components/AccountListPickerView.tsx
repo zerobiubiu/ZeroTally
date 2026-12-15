@@ -12,6 +12,8 @@ import { isFullColorBrandIconName } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { describeAccountBalance } from '../rules';
 import type { Account } from '../types';
+import { maskSensitiveAmount } from '../../security/rules';
+import { useSecurity } from '../../security/security-context';
 
 export interface AccountListPickerViewProps {
   accounts: readonly Account[];
@@ -35,6 +37,7 @@ export function AccountListPickerView({
   maxBodyHeight = 360,
 }: AccountListPickerViewProps): React.JSX.Element {
   const { theme } = useTheme();
+  const { amountsHidden } = useSecurity();
 
   return (
     <View>
@@ -190,7 +193,7 @@ export function AccountListPickerView({
                       },
                     ]}
                   >
-                    {balance.caption} {balance.amountText}
+                    {balance.caption} {maskSensitiveAmount(balance.amountText, amountsHidden)}
                   </Text>
                 </View>
 

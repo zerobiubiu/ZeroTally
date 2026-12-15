@@ -15,25 +15,42 @@ const CLOUD_BACKUP_CONFIG_KEY = 'cloud_backup_config';
 export const SETTLE_CATEGORY_MEMORY_KEY = 'settle_category_memory_v1';
 
 /**
- * 允许随全量备份导出/恢复的非敏感配置键白名单：
- * 不包含 PIN 哈希（仅存 SecureStore）与任何云盘密码/Token（存 SecureStore）。
+ * 允许随全量备份导出/恢复的非敏感账本与偏好配置键白名单：
+ * - 不包含 PIN 哈希与云盘密码/Token（仅存 SecureStore）；
+ * - 不包含本机设备专属安全与云连接配置（cloud_backup_config、privacy_security_config_v1），
+ *   避免导入旧备份或外部备份静默关闭本机应用锁、清空或劫持本机云备份点。
  */
 export const EXPORTABLE_SETTING_KEYS: readonly string[] = [
   THEME_PREFERENCE_KEY,
   DIAGNOSTICS_CONFIG_KEY,
-  CLOUD_BACKUP_CONFIG_KEY,
   'budget_config_v1',
   'recurring_plans_v1',
   'reimbursement_config_v1',
   'reimbursement_records_v1',
   'daily_reminder_config_v1',
-  'privacy_security_config_v1',
   'onboarding_tips_seen_v1',
   'categories_seeded_version',
   SETTLE_CATEGORY_MEMORY_KEY,
+  'category_recent_icons_v1',
 ];
 
 const EXPORTABLE_SETTING_KEY_SET = new Set(EXPORTABLE_SETTING_KEYS);
+
+/** 必须为合法 JSON 对象或数组的可备份配置键 */
+const JSON_OBJECT_OR_ARRAY_SETTING_KEYS = new Set<string>([
+  DIAGNOSTICS_CONFIG_KEY,
+  'budget_config_v1',
+  'recurring_plans_v1',
+  'reimbursement_config_v1',
+  'reimbursement_records_v1',
+  'daily_reminder_config_v1',
+  'onboarding_tips_seen_v1',
+  SETTLE_CATEGORY_MEMORY_KEY,
+  'category_recent_icons_v1',
+]);
+
+/** 单条可导入配置值长度硬上限（8 MiB），兼顾长周期大量报销/周期配置完整往返并阻断畸形超大文本 */
+const MAX_IMPORTABLE_SETTING_VALUE_LENGTH = 8 * 1024 * 1024;
 
 /**
  * 引用账本实体 ID 的配置键：全量导入替换账户/分类/明细前必须清空，
@@ -48,7 +65,8 @@ export const LEDGER_REFERENCING_SETTING_KEYS: readonly string[] = [
 ];
 
 /**
- * 从任意输入中提取合法可备份配置项：仅保留白名单键与字符串值（不限长度，备份必须完整）。
+ * 从任意输入中提取合法可备份配置项：
+ * 仅保留白名单键、字符串值、长度上限内且 JSON 配置键可合法解析的条目。
  */
 export function filterExportableAppSettings(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -56,9 +74,24 @@ export function filterExportableAppSettings(raw: unknown): Record<string, string
   }
   const out: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if (EXPORTABLE_SETTING_KEY_SET.has(key) && typeof value === 'string') {
-      out[key] = value;
+    if (
+      !EXPORTABLE_SETTING_KEY_SET.has(key) ||
+      typeof value !== 'string' ||
+      value.length > MAX_IMPORTABLE_SETTING_VALUE_LENGTH
+    ) {
+      continue;
     }
+    if (JSON_OBJECT_OR_ARRAY_SETTING_KEYS.has(key)) {
+      try {
+        const parsed = JSON.parse(value);
+        if (!parsed || typeof parsed !== 'object') {
+          continue;
+        }
+      } catch {
+        continue;
+      }
+    }
+    out[key] = value;
   }
   return out;
 }

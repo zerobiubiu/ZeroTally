@@ -66,7 +66,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'shield-checkmark-outline',
     title: '隐私隐藏与隐藏诊断日志',
     gesture: '连点版本号 5 次',
-    summary: '可在隐私与安全开启金额隐藏、防截屏与启动锁；在设置底部或关于页连点版本号 5 次可直达诊断日志排查问题。',
+    summary: '可在隐私与安全开启金额隐藏、防截屏与启动锁（更改安全锁与 PIN 需先校验当前身份，应用锁与云备份配置仅存本机不随备份迁移）；在设置底部或关于页连点版本号 5 次可直达诊断日志排查问题。',
   },
   {
     id: 'pull-quick-sheet',
@@ -203,7 +203,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'return-up-back-outline',
     title: '单笔左滑与关联退款',
     gesture: '流水行左滑 / 点按',
-    summary: '流水向左滑出「修改 → 复制 → 删除 → 退款」菜单（按类型显示可用项）；点击条目弹出可上拉展开的详情浮窗。',
+    summary: '流水向左滑出「修改 → 复制 → 删除 → 退款/追加退款」菜单（按类型显示可用项）；明细行保持 60dp 两行固定高度，备注收纳在点击弹出的可上拉展开详情浮窗中。',
   },
   {
     id: 'calculator-keypad',

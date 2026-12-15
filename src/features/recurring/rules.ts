@@ -1,5 +1,6 @@
 import { isValidIsoDate } from '../../shared/date/date';
 import { formatCentsToYuan } from '../../shared/money/money';
+import { MAX_TRANSACTION_NOTE_LENGTH } from '../transactions/rules';
 import type {
   CreditCardCycleDetails,
   RecurringFrequency,
@@ -9,6 +10,7 @@ import type {
 } from './types';
 
 export const RECURRING_PLANS_SETTING_KEY = 'recurring_plans_v1';
+export const MAX_RECURRING_PLAN_NAME_LENGTH = 40;
 
 /** 安全反序列化周期计划列表 */
 export function parseRecurringPlans(raw: string | null): RecurringPlan[] {
@@ -33,6 +35,20 @@ export function parseRecurringPlans(raw: string | null): RecurringPlan[] {
   }
 }
 
+/** 计算标准 ISO-8601 周键（YYYY-Wxx，周一为每周起点，归属由本周周四所在年份决定） */
+function getIsoWeekKey(isoDate: string): string {
+  const year = Number(isoDate.slice(0, 4));
+  const month = Number(isoDate.slice(5, 7));
+  const day = Number(isoDate.slice(8, 10));
+  const d = new Date(Date.UTC(year, month - 1, day));
+  const weekday = d.getUTCDay() === 0 ? 7 : d.getUTCDay(); // 1..7（周一..周日）
+  d.setUTCDate(d.getUTCDate() + 4 - weekday);
+  const isoYear = d.getUTCFullYear();
+  const yearStart = new Date(Date.UTC(isoYear, 0, 1));
+  const week = Math.ceil(((d.getTime() - yearStart.getTime()) / 86_400_000 + 1) / 7);
+  return `${isoYear}-W${String(week).padStart(2, '0')}`;
+}
+
 /** 计算给定日期所在周期的唯一幂等键（用于防重入账） */
 export function getPeriodKeyForDate(
   isoDate: string,
@@ -48,13 +64,39 @@ export function getPeriodKeyForDate(
     return `${year}-Q${quarter}`;
   }
   if (frequency === 'weekly') {
-    const d = new Date(`${isoDate}T00:00:00Z`);
-    const startOfYear = new Date(Date.UTC(year, 0, 1));
-    const dayOfYear = Math.floor((d.getTime() - startOfYear.getTime()) / 86_400_000);
-    const week = Math.floor(dayOfYear / 7) + 1;
-    return `${year}-W${String(week).padStart(2, '0')}`;
+    return getIsoWeekKey(isoDate);
   }
   return isoDate.slice(0, 7);
+}
+
+/**
+ * 推导季度/年度计划的触发月份锚点：
+ * - yearly：1..12（缺省时取 createdAt 所在月份，否则回退 1）；
+ * - quarterly：季内第 1..3 月（缺省时取 createdAt 在季度内的第几月，否则回退 1）；
+ * - monthly / weekly：返回 null。
+ */
+export function resolvePlanMonthOfCycle(
+  plan: Pick<RecurringPlan, 'frequency' | 'monthOfCycle' | 'createdAt'>
+): number | null {
+  if (plan.frequency === 'yearly') {
+    if (typeof plan.monthOfCycle === 'number' && Number.isInteger(plan.monthOfCycle)) {
+      return Math.max(1, Math.min(12, plan.monthOfCycle));
+    }
+    const createdDate = typeof plan.createdAt === 'string' ? plan.createdAt.slice(0, 10) : '';
+    return isValidIsoDate(createdDate) ? Number(createdDate.slice(5, 7)) : 1;
+  }
+  if (plan.frequency === 'quarterly') {
+    if (typeof plan.monthOfCycle === 'number' && Number.isInteger(plan.monthOfCycle)) {
+      return Math.max(1, Math.min(3, plan.monthOfCycle));
+    }
+    const createdDate = typeof plan.createdAt === 'string' ? plan.createdAt.slice(0, 10) : '';
+    if (isValidIsoDate(createdDate)) {
+      const month = Number(createdDate.slice(5, 7));
+      return ((month - 1) % 3) + 1;
+    }
+    return 1;
+  }
+  return null;
 }
 
 /** 判定周期计划在今天是否已到达应执行节点且当前周期尚未入账 */
@@ -74,14 +116,34 @@ export function isPlanDueForDate(plan: RecurringPlan, todayIso: string): boolean
     return false;
   }
 
-  const dayOfMonth = Number(todayIso.slice(8, 10));
   if (plan.frequency === 'weekly') {
     const d = new Date(`${todayIso}T00:00:00Z`);
     const weekday = d.getUTCDay() === 0 ? 7 : d.getUTCDay(); // 1..7 (周一..周日)
     return weekday >= Math.max(1, Math.min(7, plan.dayOfCycle));
   }
 
-  return dayOfMonth >= Math.max(1, Math.min(28, plan.dayOfCycle));
+  const monthOfYear = Number(todayIso.slice(5, 7));
+  const dayOfMonth = Number(todayIso.slice(8, 10));
+  const targetDay = Math.max(1, Math.min(28, plan.dayOfCycle));
+
+  if (plan.frequency === 'yearly') {
+    const targetMonth = resolvePlanMonthOfCycle(plan) ?? 1;
+    if (monthOfYear !== targetMonth) {
+      return monthOfYear > targetMonth;
+    }
+    return dayOfMonth >= targetDay;
+  }
+
+  if (plan.frequency === 'quarterly') {
+    const targetMonthInQuarter = resolvePlanMonthOfCycle(plan) ?? 1;
+    const monthInQuarter = ((monthOfYear - 1) % 3) + 1;
+    if (monthInQuarter !== targetMonthInQuarter) {
+      return monthInQuarter > targetMonthInQuarter;
+    }
+    return dayOfMonth >= targetDay;
+  }
+
+  return dayOfMonth >= targetDay;
 }
 
 /**
@@ -176,7 +238,7 @@ export function resolveSalaryPosting(params: {
   return {
     netAmountCents,
     occurredOn: adjustment.occurredOn,
-    note: parts.join(' · ').slice(0, 120),
+    note: parts.join(' · ').slice(0, MAX_TRANSACTION_NOTE_LENGTH),
     timingTag,
   };
 }

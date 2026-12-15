@@ -11,6 +11,8 @@ import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSh
 import { useTheme } from '../../../theme/theme-context';
 import { describeAccountBalance } from '../../accounts/rules';
 import type { Account } from '../../accounts/types';
+import { maskSensitiveAmount } from '../../security/rules';
+import { useSecurity } from '../../security/security-context';
 
 interface AccountPickerSheetProps {
   visible: boolean;
@@ -35,6 +37,7 @@ export function AccountPickerSheet({
   onClose,
 }: AccountPickerSheetProps): React.JSX.Element | null {
   const { theme } = useTheme();
+  const { amountsHidden } = useSecurity();
   const sheetRef = useRef<BottomSheetHandle>(null);
 
   return (
@@ -59,7 +62,7 @@ export function AccountPickerSheet({
             <Pressable
               key={acc.id}
               accessibilityRole="button"
-              accessibilityLabel={`${acc.name}，${bal.caption} ${bal.amountText}`}
+              accessibilityLabel={`${acc.name}，${bal.caption} ${maskSensitiveAmount(bal.amountText, amountsHidden)}`}
               accessibilityState={{ selected }}
               onPress={() => {
                 onSelect(acc.id);
@@ -132,7 +135,7 @@ export function AccountPickerSheet({
                     },
                   ]}
                 >
-                  {bal.caption} {bal.amountText}
+                  {bal.caption} {maskSensitiveAmount(bal.amountText, amountsHidden)}
                 </Text>
               </View>
 

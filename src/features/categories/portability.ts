@@ -9,46 +9,35 @@
  */
 import { markCategoriesSeeded } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
-import { logInfo, traceWriteOperation } from '../../shared/diagnostics/logger';
+import { traceWriteOperation } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
-import { CHECKSUM_ALGORITHM, computeJsonChecksum } from '../../shared/integrity/checksum';
+import { computeJsonChecksum } from '../../shared/integrity/checksum';
+import {
+  buildCategoriesExportFilename,
+  buildCategoriesExportPayload,
+  CATEGORY_EXPORT_SCHEMA_VERSION,
+  generateCategoriesExport,
+  type CategoriesExportPayload,
+  type ExportedCategoryChildItem,
+  type ExportedCategoryRootItem,
+} from './portability-export';
 import { findCategories } from './repository';
-import { MAX_CATEGORY_NAME_LENGTH, buildCategoryTree } from './rules';
+import { MAX_CATEGORY_NAME_LENGTH } from './rules';
 import type { Category, CategoryType } from './types';
 
-export const CATEGORY_EXPORT_SCHEMA_VERSION = 1;
+export {
+  buildCategoriesExportFilename,
+  buildCategoriesExportPayload,
+  CATEGORY_EXPORT_SCHEMA_VERSION,
+  generateCategoriesExport,
+  type CategoriesExportPayload,
+  type ExportedCategoryChildItem,
+  type ExportedCategoryRootItem,
+};
+
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const ICON_NAME_RE =
   /^(?:(?:mci|feather|ant|fa5|fa6|fa|mi|fi|oct|sl|ent|evil|found|zoc|brand|brand-line):)?[a-z0-9][a-z0-9-]{0,63}$/;
-
-export interface ExportedCategoryChildItem {
-  id?: string;
-  name: string;
-  icon: string;
-  isArchived?: boolean;
-}
-
-export interface ExportedCategoryRootItem {
-  id?: string;
-  name: string;
-  icon: string;
-  color: string;
-  isArchived?: boolean;
-  children?: ExportedCategoryChildItem[];
-}
-
-export interface CategoriesExportPayload {
-  app: 'ZeroTally';
-  kind: 'categories';
-  schemaVersion: number;
-  exportedAt: string;
-  integrity: {
-    algorithm: typeof CHECKSUM_ALGORITHM;
-    checksum: string;
-  };
-  expense: ExportedCategoryRootItem[];
-  income: ExportedCategoryRootItem[];
-}
 
 export interface NormalizedImportCategoryChild {
   id?: string;
@@ -83,95 +72,6 @@ export interface CategoryImportResult {
   updatedCount: number;
   deletedCount: number;
   preservedArchivedCount: number;
-}
-
-export function buildCategoriesExportFilename(now: Date = new Date()): string {
-  const y = now.getFullYear();
-  const m = String(now.getMonth() + 1).padStart(2, '0');
-  const d = String(now.getDate()).padStart(2, '0');
-  return `ZeroTally-categories-${y}-${m}-${d}.json`;
-}
-
-export function buildCategoriesExportPayload(
-  categories: readonly Category[],
-  exportedAt: string = new Date().toISOString()
-): CategoriesExportPayload {
-  const buildSide = (type: CategoryType): ExportedCategoryRootItem[] => {
-    const filtered = categories.filter((c) => c.type === type);
-    const tree = buildCategoryTree(filtered);
-    // 启用的一级在前、停用的一级沉底；子分类同样启用在前、停用沉底
-    const sortedTree = [...tree].sort((a, b) => {
-      if (a.category.isArchived !== b.category.isArchived) {
-        return a.category.isArchived ? 1 : -1;
-      }
-      return a.category.sortOrder - b.category.sortOrder;
-    });
-
-    return sortedTree.map((node) => {
-      const sortedChildren = [...node.children].sort((a, b) => {
-        if (a.isArchived !== b.isArchived) {
-          return a.isArchived ? 1 : -1;
-        }
-        return a.sortOrder - b.sortOrder;
-      });
-      return {
-        id: node.category.id,
-        name: node.category.name,
-        icon: node.category.icon,
-        color: node.category.color,
-        isArchived: node.category.isArchived,
-        children: sortedChildren.map((child) => ({
-          id: child.id,
-          name: child.name,
-          icon: child.icon,
-          isArchived: child.isArchived,
-        })),
-      };
-    });
-  };
-
-  const expense = buildSide('expense');
-  const income = buildSide('income');
-  const checksum = computeJsonChecksum({ expense, income });
-
-  return {
-    app: 'ZeroTally',
-    kind: 'categories',
-    schemaVersion: CATEGORY_EXPORT_SCHEMA_VERSION,
-    exportedAt,
-    integrity: {
-      algorithm: CHECKSUM_ALGORITHM,
-      checksum,
-    },
-    expense,
-    income,
-  };
-}
-
-export async function generateCategoriesExport(
-  db: SqlExecutor,
-  now: Date = new Date()
-): Promise<{
-  filename: string;
-  mimeType: string;
-  content: string;
-  categoryCount: number;
-}> {
-  const categories = await findCategories(db, { includeArchived: true });
-  const payload = buildCategoriesExportPayload(categories, now.toISOString());
-  const filename = buildCategoriesExportFilename(now);
-  logInfo('categories', 'categories_exported', '生成分类 JSON 导出', {
-    filename,
-    categoryCount: categories.length,
-    expenseRootCount: payload.expense.length,
-    incomeRootCount: payload.income.length,
-  });
-  return {
-    filename,
-    mimeType: 'application/json',
-    content: `${JSON.stringify(payload, null, 2)}\n`,
-    categoryCount: categories.length,
-  };
 }
 
 function parseRootList(
@@ -588,6 +488,35 @@ async function importCategoriesInTransaction(
           deletedCount += 1;
         }
       }
+    }
+
+    // 事务末尾统一校正与校验树完整性（merge 与 replace 共用），失败自动回滚：
+    // 1. 一级停用时级联停用其下仍处于启用态的二级分类；
+    // 2. 支出与收入各至少保留 1 个启用一级分类；
+    // 3. 同级（同类型、同父级）启用分类名称严格唯一。
+    await tx.run(
+      `UPDATE categories
+       SET is_archived = 1
+       WHERE is_archived = 0
+         AND parent_id IN (SELECT id FROM categories WHERE parent_id IS NULL AND is_archived = 1)`
+    );
+    const finalCategories = await findCategories(tx, { includeArchived: true });
+    if (!finalCategories.some((c) => c.type === 'expense' && c.parentId === null && !c.isArchived)) {
+      throw new Error('导入后至少需要保留 1 个启用的支出一级分类');
+    }
+    if (!finalCategories.some((c) => c.type === 'income' && c.parentId === null && !c.isArchived)) {
+      throw new Error('导入后至少需要保留 1 个启用的收入一级分类');
+    }
+    const activeSiblingKeys = new Set<string>();
+    for (const cat of finalCategories) {
+      if (cat.isArchived) {
+        continue;
+      }
+      const key = `${cat.type}::${cat.parentId ?? '__root__'}::${cat.name}`;
+      if (activeSiblingKeys.has(key)) {
+        throw new Error(`导入后同级存在重名的启用分类「${cat.name}」`);
+      }
+      activeSiblingKeys.add(key);
     }
 
     // 导入分类后锁定预设种子完成标记，防止重启恢复被覆盖删除的默认分类

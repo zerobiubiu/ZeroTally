@@ -5,42 +5,32 @@
  * - 交互形态：基于统一 BottomSheet（内置软键盘避让 + 顶部抓手/标题栏随时跟手下拉关闭），日期选择器平级挂载避免 Android 嵌套 Modal
  */
 import React, { useEffect, useRef, useState } from 'react';
-import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../../db/database-context';
-import {
-  formatRelativeDateLabel,
-  getTodayIsoDate,
-  shiftIsoDate,
-} from '../../../shared/date/date';
-import { hapticLight, hapticSuccess, hapticWarning } from '../../../shared/haptics/haptics';
-import {
-  CURRENCY_SYMBOL,
-  formatCentsPlain,
-  formatCentsToYuan,
-  normalizePositiveAmountInput,
-  truncateExcessDecimalsInput,
-} from '../../../shared/money/money';
-import { AppIcon } from '../../../shared/ui/AppIcon';
+import { getTodayIsoDate, shiftIsoDate } from '../../../shared/date/date';
+import { hapticSuccess, hapticWarning } from '../../../shared/haptics/haptics';
+import { formatCentsPlain, normalizePositiveAmountInput } from '../../../shared/money/money';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import { Button } from '../../../shared/ui/Button';
 import { useTheme } from '../../../theme/theme-context';
 import { AccountListPickerView } from '../../accounts/components/AccountListPickerView';
-import { listAccounts } from '../../accounts/service';
-import type { Account } from '../../accounts/types';
 import {
   ACCOUNT_USAGE_WINDOW_DAYS,
   orderAccountsForRecording,
-} from '../../accounts/account-order-rules';
+} from '../../accounts/rules/account-order-rules';
+import { listAccounts } from '../../accounts/service';
+import type { Account } from '../../accounts/types';
 import { countAccountUsage } from '../../accounts/usage-query';
+import { isAccountSelectableForTxType } from '../rules';
 import {
   createRefundTransaction,
   getTransactionById,
   updateRefundTransaction,
 } from '../service';
 import type { TransactionListItem } from '../types';
-import { isAccountSelectableForTxType } from '../rules';
 import { DatePickerSheet } from './DatePickerSheet';
+import { RefundSheetForm } from './RefundSheetForm';
 
 export type RefundSheetTarget =
   | { mode: 'create'; expense: TransactionListItem }
@@ -157,9 +147,9 @@ export function RefundSheet({
   const todayIso = getTodayIsoDate();
   const yesterdayIso = shiftIsoDate(todayIso, -1);
   const isEdit = activeTarget.mode === 'edit';
-  const hasTypedAmount = amountInput.trim().length > 0;
   const amountPlaceholder =
     defaultAmountCents > 0 ? formatCentsPlain(defaultAmountCents, false) : '输入金额';
+  const selectedAccountName = orderedAccounts.find((a) => a.id === accountId)?.name ?? null;
 
   const originalTitle = originalExpense
     ? originalExpense.categoryParentName
@@ -307,376 +297,35 @@ export function RefundSheet({
             onBack={() => setStep('main')}
           />
         ) : (
-          <>
-            {/* 原支出概览 */}
-            {originalExpense ? (
-              <View
-                style={[
-                  styles.contextBanner,
-                  {
-                    backgroundColor: theme.colors.surface,
-                    borderRadius: theme.radius.md,
-                    padding: theme.spacing.md,
-                  },
-                ]}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color: theme.colors.text,
-                    fontSize: theme.fontSize.sm,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  {originalTitle}
-                </Text>
-                <Text
-                  style={[
-                    styles.tabular,
-                    {
-                      color: theme.colors.textMuted,
-                      fontSize: theme.fontSize.xs,
-                      marginTop: theme.spacing.xs,
-                    },
-                  ]}
-                >
-                  原支出 {formatCentsToYuan(originalExpense.amountCents)}
-                  {originalExpense.refundedCents > 0
-                    ? ` · 已退 ${formatCentsToYuan(originalExpense.refundedCents)}`
-                    : ''}
-                </Text>
-              </View>
-            ) : null}
-
-            {/* 退款金额（占位提示默认金额，留空直接提交即沿用） */}
-            <View style={{ marginTop: theme.spacing.lg }}>
-              <View style={styles.fieldHeader}>
-                <Text
-                  style={{
-                    color: theme.colors.textSecondary,
-                    fontSize: theme.fontSize.xs,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  退款金额
-                </Text>
-                {defaultAmountCents > 0 ? (
-                  hasTypedAmount ? (
-                    <Pressable
-                      accessibilityRole="button"
-                      onPress={() => {
-                        hapticLight();
-                        setAmountInput('');
-                        setError(null);
-                      }}
-                      hitSlop={8}
-                      style={({ pressed }) => [pressed && { opacity: theme.opacity.pressed }]}
-                    >
-                      <Text
-                        style={{
-                          color: theme.colors.action,
-                          fontSize: theme.fontSize.xs,
-                          fontWeight: theme.fontWeight.semibold,
-                        }}
-                      >
-                        {isEdit ? '恢复原金额' : '默认全额退'}
-                      </Text>
-                    </Pressable>
-                  ) : (
-                    <Text
-                      style={{
-                        color: theme.colors.textMuted,
-                        fontSize: theme.fontSize.xs,
-                      }}
-                    >
-                      {isEdit ? '留空保持原金额' : '留空默认全额退'}
-                    </Text>
-                  )
-                ) : !isEdit ? (
-                  <Text
-                    style={{
-                      color: theme.colors.textMuted,
-                      fontSize: theme.fontSize.xs,
-                    }}
-                  >
-                    已退满，可追加运费/补偿
-                  </Text>
-                ) : null}
-              </View>
-
-              <View
-                style={[
-                  styles.amountRow,
-                  {
-                    backgroundColor: theme.colors.surface,
-                    borderColor: error ? theme.colors.expense : theme.colors.border,
-                    borderRadius: theme.radius.md,
-                    marginTop: theme.spacing.sm,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: hasTypedAmount ? theme.colors.income : theme.colors.textMuted,
-                    fontSize: theme.fontSize.xl,
-                    fontWeight: theme.fontWeight.semibold,
-                    marginRight: theme.spacing.xs,
-                  }}
-                >
-                  {CURRENCY_SYMBOL}
-                </Text>
-                <TextInput
-                  accessibilityLabel="退款金额"
-                  accessibilityHint={
-                    defaultAmountCents > 0
-                      ? isEdit
-                        ? `不输入则保持原退款金额 ${formatCentsToYuan(defaultAmountCents)}`
-                        : `不输入则默认全额退 ${formatCentsToYuan(defaultAmountCents)}`
-                      : '请输入大于 0 的正数退款金额'
-                  }
-                  value={amountInput}
-                  onChangeText={(text) => {
-                    setAmountInput(truncateExcessDecimalsInput(text));
-                    if (error) {
-                      setError(null);
-                    }
-                  }}
-                  onBlur={handleAmountFinishEditing}
-                  onSubmitEditing={handleAmountFinishEditing}
-                  returnKeyType="done"
-                  keyboardType="decimal-pad"
-                  placeholder={amountPlaceholder}
-                  placeholderTextColor={theme.colors.textMuted}
-                  style={[
-                    styles.amountInput,
-                    styles.tabular,
-                    {
-                      color: theme.colors.income,
-                      fontSize: theme.fontSize.xxl,
-                      fontWeight: theme.fontWeight.semibold,
-                    },
-                  ]}
-                />
-                {hasTypedAmount ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="清空输入金额"
-                    hitSlop={8}
-                    onPress={() => {
-                      hapticLight();
-                      setAmountInput('');
-                      setError(null);
-                    }}
-                    style={({ pressed }) => [
-                      styles.clearAmountBtn,
-                      pressed && { opacity: theme.opacity.pressed },
-                    ]}
-                  >
-                    <AppIcon name="close-circle" size={18} color={theme.colors.textMuted} />
-                  </Pressable>
-                ) : null}
-              </View>
-            </View>
-
-            {/* 退回账户（点按进入二级账户垂直选择视图） */}
-            <View style={{ marginTop: theme.spacing.lg }}>
-              <Text
-                style={{
-                  color: theme.colors.textSecondary,
-                  fontSize: theme.fontSize.xs,
-                  fontWeight: theme.fontWeight.semibold,
-                  marginBottom: theme.spacing.sm,
-                }}
-              >
-                退回账户
-              </Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="选择退回账户"
-                onPress={() => {
-                  Keyboard.dismiss();
-                  hapticLight();
-                  setStep('account');
-                }}
-                style={({ pressed }) => [
-                  styles.accountPickerRow,
-                  {
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.border,
-                    borderRadius: theme.radius.md,
-                  },
-                  pressed && { opacity: theme.opacity.pressed },
-                ]}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    flex: 1,
-                    color: accountId ? theme.colors.text : theme.colors.placeholder,
-                    fontSize: theme.fontSize.sm,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  {orderedAccounts.find((a) => a.id === accountId)?.name ?? '请选择退回账户'}
-                </Text>
-                <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
-              </Pressable>
-            </View>
-
-            {/* 退款日期 */}
-            <View style={{ marginTop: theme.spacing.lg }}>
-              <Text
-                style={{
-                  color: theme.colors.textSecondary,
-                  fontSize: theme.fontSize.xs,
-                  fontWeight: theme.fontWeight.semibold,
-                  marginBottom: theme.spacing.sm,
-                }}
-              >
-                退款日期
-              </Text>
-              <View style={[styles.dateRow, { gap: theme.spacing.sm }]}>
-                {[
-                  { label: '昨天', value: yesterdayIso },
-                  { label: '今天', value: todayIso },
-                ].map((opt) => {
-                  const selected = occurredOn === opt.value;
-                  return (
-                    <Pressable
-                      key={opt.label}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      onPress={() => setOccurredOn(opt.value)}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: selected
-                            ? theme.colors.actionSubtle
-                            : theme.colors.surface,
-                          borderColor: selected ? theme.colors.action : theme.colors.border,
-                          borderRadius: theme.radius.full,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: selected
-                            ? theme.colors.actionTextOnSubtle
-                            : theme.colors.textSecondary,
-                          fontSize: theme.fontSize.sm,
-                          fontWeight: selected
-                            ? theme.fontWeight.semibold
-                            : theme.fontWeight.regular,
-                        }}
-                      >
-                        {opt.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="选择其他日期"
-                  onPress={() => setDateSheetOpen(true)}
-                  style={[
-                    styles.chip,
-                    styles.datePickerChip,
-                    {
-                      backgroundColor:
-                        occurredOn !== todayIso && occurredOn !== yesterdayIso
-                          ? theme.colors.actionSubtle
-                          : theme.colors.surface,
-                      borderColor:
-                        occurredOn !== todayIso && occurredOn !== yesterdayIso
-                          ? theme.colors.action
-                          : theme.colors.border,
-                      borderRadius: theme.radius.full,
-                    },
-                  ]}
-                >
-                  <AppIcon name="calendar-outline" size={14} color={theme.colors.action} />
-                  <Text
-                    style={{
-                      color: theme.colors.text,
-                      fontSize: theme.fontSize.sm,
-                      fontWeight: theme.fontWeight.semibold,
-                      marginLeft: theme.spacing.xs,
-                    }}
-                  >
-                    {occurredOn !== todayIso && occurredOn !== yesterdayIso
-                      ? formatRelativeDateLabel(occurredOn)
-                      : '选日期'}
-                  </Text>
-                </Pressable>
-              </View>
-            </View>
-
-            {/* 退款备注 */}
-            <View style={{ marginTop: theme.spacing.lg }}>
-              <Text
-                style={{
-                  color: theme.colors.textSecondary,
-                  fontSize: theme.fontSize.xs,
-                  fontWeight: theme.fontWeight.semibold,
-                  marginBottom: theme.spacing.sm,
-                }}
-              >
-                备注
-              </Text>
-              <TextInput
-                accessibilityLabel="退款备注"
-                value={note}
-                onChangeText={setNote}
-                placeholder="退差价、退货退款等"
-                placeholderTextColor={theme.colors.textMuted}
-                maxLength={120}
-                style={[
-                  styles.noteInput,
-                  {
-                    backgroundColor: theme.colors.surface,
-                    borderColor: theme.colors.border,
-                    color: theme.colors.text,
-                    borderRadius: theme.radius.md,
-                    fontSize: theme.fontSize.base,
-                  },
-                ]}
-              />
-            </View>
-
-            {error ? (
-              <View
-                style={[
-                  styles.errorBox,
-                  {
-                    backgroundColor: theme.colors.expenseSubtle,
-                    borderLeftColor: theme.colors.expense,
-                    borderRadius: theme.radius.sm,
-                    marginTop: theme.spacing.md,
-                    paddingHorizontal: theme.spacing.sm,
-                    paddingVertical: theme.spacing.sm,
-                  },
-                ]}
-              >
-                <AppIcon
-                  name="alert-circle-outline"
-                  size={16}
-                  color={theme.colors.expenseTextOnSubtle}
-                />
-                <Text
-                  style={{
-                    color: theme.colors.expenseTextOnSubtle,
-                    fontSize: theme.fontSize.xs,
-                    fontWeight: theme.fontWeight.semibold,
-                    marginLeft: theme.spacing.xs,
-                    flex: 1,
-                  }}
-                >
-                  {error}
-                </Text>
-              </View>
-            ) : null}
-          </>
+          <RefundSheetForm
+            isEdit={isEdit}
+            originalExpense={originalExpense}
+            originalTitle={originalTitle}
+            defaultAmountCents={defaultAmountCents}
+            amountInput={amountInput}
+            amountPlaceholder={amountPlaceholder}
+            selectedAccountName={selectedAccountName}
+            occurredOn={occurredOn}
+            todayIso={todayIso}
+            yesterdayIso={yesterdayIso}
+            note={note}
+            error={error}
+            onChangeAmountInput={(next) => {
+              setAmountInput(next);
+              if (error) {
+                setError(null);
+              }
+            }}
+            onClearAmountInput={() => {
+              setAmountInput('');
+              setError(null);
+            }}
+            onFinishAmountEditing={handleAmountFinishEditing}
+            onOpenAccountPicker={() => setStep('account')}
+            onSelectDate={setOccurredOn}
+            onOpenDatePicker={() => setDateSheetOpen(true)}
+            onChangeNote={setNote}
+          />
         )}
       </BottomSheet>
 
@@ -692,61 +341,4 @@ export function RefundSheet({
 
 const styles = StyleSheet.create({
   footerBar: {},
-  contextBanner: {},
-  fieldHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  amountRow: {
-    minHeight: 54,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  amountInput: {
-    flex: 1,
-    paddingVertical: 8,
-  },
-  clearAmountBtn: {
-    marginLeft: 6,
-    padding: 2,
-  },
-  accountPickerRow: {
-    minHeight: 44,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  chip: {
-    minHeight: 36,
-    paddingHorizontal: 14,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dateRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-  },
-  datePickerChip: {
-    flexDirection: 'row',
-  },
-  noteInput: {
-    minHeight: 48,
-    borderWidth: 1,
-    paddingHorizontal: 14,
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderLeftWidth: 3,
-  },
-  tabular: {
-    fontVariant: ['tabular-nums'],
-  },
 });

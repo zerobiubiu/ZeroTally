@@ -27,7 +27,15 @@ export interface BiometricCapability {
   label: string;
 }
 
+export interface PinAttemptState {
+  failedCount: number;
+  lockedUntilMs: number | null;
+}
+
 export interface PinVerifyResult {
   ok: boolean;
+  failedCount?: number;
+  lockedUntilMs?: number | null;
+  remainingSeconds?: number;
   message?: string;
 }

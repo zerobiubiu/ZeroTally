@@ -12,7 +12,7 @@ import {
   getDiagnosticEntries,
 } from '../shared/diagnostics/logger';
 import { shiftIsoDate, getTodayIsoDate } from '../shared/date/date';
-import { computeDailySimpleInterestCents } from './accounts/interest-rules';
+import { computeDailySimpleInterestCents } from './accounts/rules/interest-rules';
 import { createAccount, getAccountById, listAccounts, updateAccount } from './accounts/service';
 import type { Account, CreateAccountInput } from './accounts/types';
 import { archiveCategory, createCategory, updateCategory } from './categories/service';

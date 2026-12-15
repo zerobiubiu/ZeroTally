@@ -1,27 +1,17 @@
 /**
  * 约束简报（Workflow B）：
- * - 信用账期详情独立二级页：承载账期完整统计（消费总额/退款抵扣/消费净额/已抵扣还款/剩余待还/还款日）、出账日当天消费归属规则切换、「去还这一期」主动作按钮、本期消费与退款明细以及指定本期还款记录
- * - 手势与联动：顶部账期总览卡支持左右跟手滑动切换上下期（与账户详情页账期卡手势一致），切换「出账日当天消费」归属后立即落库并重算全部账期与明细
- * - 单源一致：明细行复用 TransactionRow 与 useTransactionListInteractions，修改/退款/删除均与总明细单源同步
+ * - 信用账期详情独立二级页：承载账期完整统计、出账日当天消费归属规则切换、「去还这一期」主动作按钮、本期消费与退款明细以及指定本期还款记录
+ * - 手势与联动：顶部账期总览卡支持左右跟手滑动切换上下期；单源复用 TransactionRow 与 useTransactionListInteractions
  */
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  ActivityIndicator,
-  Animated,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { ActivityIndicator, Animated, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
-import { formatBillingCycleLabel } from '../src/features/accounts/billing-cycle-rules';
+import { CreditCycleSummaryCard } from '../src/features/accounts/components/CreditCycleSummaryCard';
 import { getAccountById, updateAccountStatementDayRule } from '../src/features/accounts/service';
 import type { Account, StatementDayRule } from '../src/features/accounts/types';
-import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
 import { TransactionRow } from '../src/features/transactions/components/TransactionRow';
 import { useTransactionListInteractions } from '../src/features/transactions/components/useTransactionListInteractions';
@@ -29,9 +19,6 @@ import { groupTransactionsByDay } from '../src/features/transactions/rules';
 import { getCreditCycleDetail, type CreditCycleDetail } from '../src/features/transactions/service';
 import { formatDaySectionTitle, getTodayIsoDate } from '../src/shared/date/date';
 import { hapticLight, hapticSelection, hapticWarning } from '../src/shared/haptics/haptics';
-import { formatCentsToYuan } from '../src/shared/money/money';
-import { AppIcon } from '../src/shared/ui/AppIcon';
-import { Button } from '../src/shared/ui/Button';
 import { EmptyState } from '../src/shared/ui/EmptyState';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SectionHeader } from '../src/shared/ui/SectionHeader';
@@ -44,10 +31,6 @@ import { useTheme } from '../src/theme/theme-context';
 
 function firstParam(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
-}
-
-function formatMonthDay(isoDate: string): string {
-  return `${Number(isoDate.slice(5, 7))}月${Number(isoDate.slice(8, 10))}日`;
 }
 
 const RULE_OPTIONS: readonly SlidingSegmentOption<StatementDayRule>[] = [
@@ -71,7 +54,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
 
   const [account, setAccount] = useState<Account | null>(null);
   const [selectedStatementDate, setSelectedStatementDate] = useState<string | null>(
-    initialStatementDate
+    initialStatementDate,
   );
   const [detail, setDetail] = useState<CreditCycleDetail | null>(null);
   const [loading, setLoading] = useState(() => Boolean(accountId));
@@ -125,7 +108,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
         mass: 0.8,
       }).start();
     },
-    [cycleTranslateX]
+    [cycleTranslateX],
   );
 
   const springCycleBack = useCallback(() => {
@@ -145,7 +128,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
       activeCycle
         ? cycles.findIndex((c) => c.statementDate === activeCycle.statementDate)
         : -1,
-    [activeCycle, cycles]
+    [activeCycle, cycles],
   );
 
   const handleShiftCycle = useCallback(
@@ -162,7 +145,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
       setSelectedStatementDate(target.statementDate);
       animateCycleTransition(delta > 0 ? 'next' : 'prev');
     },
-    [activeIndex, animateCycleTransition, cycles, springCycleBack]
+    [activeIndex, animateCycleTransition, cycles, springCycleBack],
   );
 
   useEffect(() => {
@@ -199,6 +182,12 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
         springCycleBack();
       }
     },
+    onFinalize: () => {
+      if (draggingRef.current) {
+        draggingRef.current = false;
+        springCycleBack();
+      }
+    },
   });
 
   const handleSwitchRule = async (nextRule: StatementDayRule) => {
@@ -219,10 +208,8 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
 
   const spendingSections = useMemo(
     () => groupTransactionsByDay(detail?.spendingItems ?? []),
-    [detail?.spendingItems]
+    [detail?.spendingItems],
   );
-
-  const maskAmount = (cents: number) => maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
 
   if (loading) {
     return (
@@ -268,240 +255,29 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
         }}
         showsVerticalScrollIndicator={false}
       >
-        {/* 账期核心总览卡（支持左右滑切期与点按箭头切换，承载「去还这一期」主按钮） */}
         <GestureDetector gesture={cycleSwipeGesture}>
           <Animated.View style={{ transform: [{ translateX: cycleTranslateX }] }}>
-            <SurfaceCard padding="lg">
-              <View style={styles.cycleHeaderRow}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="上一期"
-                  hitSlop={10}
-                  disabled={!canGoPrev}
-                  onPress={() => handleShiftCycle(-1)}
-                  style={({ pressed }) => [
-                    styles.cycleNavBtn,
-                    !canGoPrev && { opacity: theme.opacity.disabled },
-                    pressed && { opacity: theme.opacity.pressed },
-                  ]}
-                >
-                  <AppIcon name="chevron-back" size={18} color={theme.colors.textSecondary} />
-                </Pressable>
-
-                <View style={styles.cycleTitleWrap}>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      color: theme.colors.text,
-                      fontSize: theme.fontSize.base,
-                      fontWeight: theme.fontWeight.semibold,
-                    }}
-                  >
-                    {`${formatBillingCycleLabel(activeCycle)} · ${activeCycle.issued ? '已出账' : '未出账（本期）'}`}
-                  </Text>
-                  <Text
-                    style={[
-                      styles.tabular,
-                      {
-                        color: theme.colors.textMuted,
-                        fontSize: theme.fontSize.xs,
-                        marginTop: 2,
-                      },
-                    ]}
-                  >
-                    {`${activeCycle.startDate} 至 ${activeCycle.endDate}${
-                      activeCycle.dueDate ? ` · 还款日 ${formatMonthDay(activeCycle.dueDate)}` : ''
-                    }`}
-                  </Text>
-                </View>
-
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="下一期"
-                  hitSlop={10}
-                  disabled={!canGoNext}
-                  onPress={() => handleShiftCycle(1)}
-                  style={({ pressed }) => [
-                    styles.cycleNavBtn,
-                    !canGoNext && { opacity: theme.opacity.disabled },
-                    pressed && { opacity: theme.opacity.pressed },
-                  ]}
-                >
-                  <AppIcon name="chevron-forward" size={18} color={theme.colors.textSecondary} />
-                </Pressable>
-              </View>
-
-              {/* 主 KPI：剩余待还与本期消费净额 */}
-              <View style={[styles.kpiRow, { marginTop: theme.spacing.lg }]}>
-                <View style={styles.flex}>
-                  <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                    剩余待还
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    style={[
-                      styles.tabular,
-                      {
-                        color:
-                          activeCycle.remainingCents > 0
-                            ? theme.colors.expense
-                            : theme.colors.income,
-                        fontSize: theme.fontSize.xxl,
-                        fontWeight: theme.fontWeight.semibold,
-                        marginTop: 4,
-                      },
-                    ]}
-                  >
-                    {maskAmount(activeCycle.remainingCents)}
-                  </Text>
-                </View>
-
-                <View style={styles.flex}>
-                  <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                    本期消费净额
-                  </Text>
-                  <Text
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    style={[
-                      styles.tabular,
-                      {
-                        color: theme.colors.text,
-                        fontSize: theme.fontSize.xxl,
-                        fontWeight: theme.fontWeight.semibold,
-                        marginTop: 4,
-                      },
-                    ]}
-                  >
-                    {maskAmount(activeCycle.netCents)}
-                  </Text>
-                </View>
-              </View>
-
-              {/* 三列拆解条：消费总额 / 退款抵扣 / 已抵扣还款 */}
-              <View
-                style={[
-                  styles.breakdownBar,
-                  {
-                    backgroundColor: theme.colors.surface,
-                    borderRadius: theme.radius.md,
-                    marginTop: theme.spacing.md,
-                    paddingVertical: theme.spacing.sm,
-                    paddingHorizontal: theme.spacing.md,
+            <CreditCycleSummaryCard
+              cycle={activeCycle}
+              amountsHidden={amountsHidden}
+              canGoPrev={canGoPrev}
+              canGoNext={canGoNext}
+              canRepay={canRepay}
+              onShiftCycle={handleShiftCycle}
+              onPressRepay={() => {
+                hapticLight();
+                router.push({
+                  pathname: '/repayment',
+                  params: {
+                    liabilityAccountId: account.id,
+                    statementDate: activeCycle.statementDate,
                   },
-                ]}
-              >
-                <View style={styles.breakdownCol}>
-                  <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>消费总额</Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.tabular,
-                      {
-                        color: theme.colors.text,
-                        fontSize: theme.fontSize.sm,
-                        fontWeight: theme.fontWeight.semibold,
-                        marginTop: 2,
-                      },
-                    ]}
-                  >
-                    {maskAmount(activeCycle.expenseCents)}
-                  </Text>
-                </View>
-
-                <View style={styles.breakdownCol}>
-                  <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>退款抵扣</Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.tabular,
-                      {
-                        color:
-                          activeCycle.refundCents > 0
-                            ? theme.colors.income
-                            : theme.colors.textSecondary,
-                        fontSize: theme.fontSize.sm,
-                        fontWeight: theme.fontWeight.semibold,
-                        marginTop: 2,
-                      },
-                    ]}
-                  >
-                    {maskAmount(activeCycle.refundCents)}
-                  </Text>
-                </View>
-
-                <View style={styles.breakdownCol}>
-                  <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>已抵扣还款</Text>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.tabular,
-                      {
-                        color:
-                          activeCycle.repaidCents > 0
-                            ? theme.colors.action
-                            : theme.colors.textSecondary,
-                        fontSize: theme.fontSize.sm,
-                        fontWeight: theme.fontWeight.semibold,
-                        marginTop: 2,
-                      },
-                    ]}
-                  >
-                    {maskAmount(activeCycle.repaidCents)}
-                  </Text>
-                </View>
-              </View>
-
-              {/* 去还这一期主动作按钮（从账户详情页迁移至此） */}
-              {canRepay ? (
-                <View style={{ marginTop: theme.spacing.lg }}>
-                  <Button
-                    label="去还这一期"
-                    onPress={() => {
-                      hapticLight();
-                      router.push({
-                        pathname: '/repayment',
-                        params: {
-                          liabilityAccountId: account.id,
-                          statementDate: activeCycle.statementDate,
-                        },
-                      });
-                    }}
-                  />
-                </View>
-              ) : activeCycle.netCents > 0 && activeCycle.remainingCents === 0 ? (
-                <View
-                  style={[
-                    styles.settledBadge,
-                    {
-                      backgroundColor: theme.colors.incomeSubtle,
-                      borderRadius: theme.radius.md,
-                      marginTop: theme.spacing.md,
-                    },
-                  ]}
-                >
-                  <AppIcon
-                    name="checkmark-circle"
-                    size={16}
-                    color={theme.colors.incomeTextOnSubtle}
-                  />
-                  <Text
-                    style={{
-                      color: theme.colors.incomeTextOnSubtle,
-                      fontSize: theme.fontSize.xs,
-                      fontWeight: theme.fontWeight.semibold,
-                    }}
-                  >
-                    本期已结清
-                  </Text>
-                </View>
-              ) : null}
-            </SurfaceCard>
+                });
+              }}
+            />
           </Animated.View>
         </GestureDetector>
 
-        {/* 出账日当天消费归属规则切换卡 */}
         <SurfaceCard padding="md">
           <View style={styles.ruleRow}>
             <View style={styles.flex}>
@@ -533,12 +309,8 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
           </View>
         </SurfaceCard>
 
-        {/* 本期消费与退款明细 */}
         <View>
-          <SectionHeader
-            title="本期消费明细"
-            right={`${detail.spendingItems.length} 笔`}
-          />
+          <SectionHeader title="本期消费明细" right={`${detail.spendingItems.length} 笔`} />
           {spendingSections.length === 0 ? (
             <EmptyState
               icon="receipt-outline"
@@ -585,13 +357,9 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
           )}
         </View>
 
-        {/* 指定归属本期的还款流水（如有） */}
         {detail.repaymentItems.length > 0 ? (
           <View>
-            <SectionHeader
-              title="指定本期还款"
-              right={`${detail.repaymentItems.length} 笔`}
-            />
+            <SectionHeader title="指定本期还款" right={`${detail.repaymentItems.length} 笔`} />
             <SurfaceCard>
               {detail.repaymentItems.map((item, idx) => (
                 <TransactionRow
@@ -614,7 +382,14 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
           </View>
         ) : null}
 
-        <Text style={{ color: theme.colors.textMuted, fontSize: 11, lineHeight: 16, paddingHorizontal: 4 }}>
+        <Text
+          style={{
+            color: theme.colors.textMuted,
+            fontSize: 11,
+            lineHeight: 16,
+            paddingHorizontal: 4,
+          }}
+        >
           指定还本期的还款优先抵扣本期，其余未指定账期的还款按最早账期顺序自动抵扣；左右滑动顶部账期卡可快速切换上下期。
         </Text>
       </ScrollView>
@@ -625,58 +400,8 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 24,
-  },
-  cycleHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  cycleNavBtn: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cycleTitleWrap: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  kpiRow: {
-    flexDirection: 'row',
-    gap: 16,
-  },
-  breakdownBar: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  breakdownCol: {
-    flex: 1,
-    minWidth: 0,
-  },
-  settledBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    paddingVertical: 8,
-  },
-  ruleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  ruleSegmented: {
-    width: 172,
-  },
-  tabular: {
-    fontVariant: ['tabular-nums'],
-  },
+  flex: { flex: 1 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 },
+  ruleRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  ruleSegmented: { width: 172 },
 });

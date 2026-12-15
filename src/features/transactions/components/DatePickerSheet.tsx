@@ -1,11 +1,6 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 信息层级：主（当前视图主体：月历 / 12 月网格 / 12 年网格，选中项 action 高亮）、次（顶部三层钻取标题栏与底部「前天 / 昨天 / 今天」快捷按钮）、弱（星期表头与拖拽指示条）
- * - 三层钻取与滑动规则：
- *   1. 日期视图：顶部显示「YYYY年M月」（可点进月份视图），左右滑动或点箭头切换月份，下方提供「前天 / 昨天 / 今天」（前天在左、今天在右）；
- *   2. 月份视图：顶部显示「YYYY年」（可点进年份视图），左右滑动切换年份，选月后回到日期视图；
- *   3. 年份视图：顶部显示「YYYY年 - YYYY年」（不可再点击），左右滑动切换 12 年区间，选年后回到月份视图；
- * - 移除了非当月的「本月」快捷按钮；Modal 内部独立包裹 GestureHandlerRootView 以确保 Android 端滑动手势生效
+ * - 三层钻取与滑动日期选择器：日历视图 / 12 月网格 / 12 年网格，底部提供「前天 / 昨天 / 今天」快捷按钮
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -24,8 +19,12 @@ import {
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import { useTheme } from '../../../theme/theme-context';
+import {
+  DatePickerDayGrid,
+  DatePickerMonthGrid,
+  DatePickerYearGrid,
+} from './DatePickerGrids';
 
-const WEEKDAY_HEADERS = ['一', '二', '三', '四', '五', '六', '日'] as const;
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] as const;
 const YEAR_PAGE_SPAN = 12;
 
@@ -105,7 +104,7 @@ export function DatePickerSheet({
         onClose();
       }
     },
-    [onClose, onSelect, resetBrowseState]
+    [onClose, onSelect, resetBrowseState],
   );
 
   const playStepTransition = useCallback(
@@ -117,7 +116,7 @@ export function DatePickerSheet({
         useNativeDriver: true,
       }).start();
     },
-    [slideX]
+    [slideX],
   );
 
   const stepPage = useCallback(
@@ -134,7 +133,7 @@ export function DatePickerSheet({
       }
       playStepTransition(direction);
     },
-    [playStepTransition]
+    [playStepTransition],
   );
 
   const swipeGesture = usePanGesture({
@@ -161,21 +160,29 @@ export function DatePickerSheet({
         }).start();
       }
     },
+    onFinalize: (event) => {
+      if (event.canceled) {
+        Animated.spring(slideX, {
+          toValue: 0,
+          useNativeDriver: true,
+          bounciness: 0,
+          speed: 24,
+        }).start();
+      }
+    },
   });
 
-  // 严格按「前天（左）· 昨天（中）· 今天（右）」排布
   const quickOptions = useMemo(
     () => [
       { label: '前天', value: shiftIsoDate(todayIso, -2) },
       { label: '昨天', value: shiftIsoDate(todayIso, -1) },
       { label: '今天', value: todayIso },
     ],
-    [todayIso]
+    [todayIso],
   );
 
   const calendarWeeks = useMemo(() => {
     const cells = getMonthCalendarCells(viewMonthKey);
-    // 补齐至固定 6 行，确保左右滑切不同周数的月份时弹窗高度完全稳定不跳动
     const padded = [...cells];
     while (padded.length < 42) {
       padded.push(null);
@@ -200,7 +207,6 @@ export function DatePickerSheet({
       setBrowsedYearRangeStart(getYearRangeStart(viewYear, YEAR_PAGE_SPAN));
       setViewMode('year');
     }
-    // year 视图下顶部年份范围不再响应点击
   };
 
   const prevAccessibilityLabel =
@@ -224,351 +230,169 @@ export function DatePickerSheet({
       backdropLabel="关闭日期选择"
     >
       <View style={{ paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.md }}>
-          {/* 顶部周期切换头：日期态点年月进选月、月份态点年份进选年、年份范围态不可点击 */}
-          <View style={styles.periodBar}>
+        <View style={styles.periodBar}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={prevAccessibilityLabel}
+            onPress={() => stepPage(-1)}
+            hitSlop={8}
+            style={styles.navArrow}
+          >
+            <AppIcon name="chevron-back" size={20} color={theme.colors.text} />
+          </Pressable>
+
+          {viewMode === 'year' ? (
+            <View style={styles.periodTitleStatic}>
+              <Text
+                style={[
+                  styles.tabular,
+                  {
+                    color: theme.colors.text,
+                    fontSize: theme.fontSize.base,
+                    fontWeight: theme.fontWeight.semibold,
+                  },
+                ]}
+              >
+                {headerTitleText}
+              </Text>
+            </View>
+          ) : (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={prevAccessibilityLabel}
-              onPress={() => stepPage(-1)}
+              accessibilityLabel={
+                viewMode === 'day'
+                  ? `切换月份，当前 ${headerTitleText}`
+                  : `切换年份，当前 ${headerTitleText}`
+              }
+              onPress={handlePressHeaderTitle}
               hitSlop={8}
-              style={styles.navArrow}
+              style={({ pressed }) => [
+                styles.periodTitleBtn,
+                {
+                  backgroundColor: theme.colors.surface,
+                  borderRadius: theme.radius.full,
+                },
+                pressed && { opacity: theme.opacity.pressed },
+              ]}
             >
-              <AppIcon name="chevron-back" size={20} color={theme.colors.text} />
-            </Pressable>
-
-            {viewMode === 'year' ? (
-              <View style={styles.periodTitleStatic}>
-                <Text
-                  style={[
-                    styles.tabular,
-                    {
-                      color: theme.colors.text,
-                      fontSize: theme.fontSize.base,
-                      fontWeight: theme.fontWeight.semibold,
-                    },
-                  ]}
-                >
-                  {headerTitleText}
-                </Text>
-              </View>
-            ) : (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  viewMode === 'day'
-                    ? `切换月份，当前 ${headerTitleText}`
-                    : `切换年份，当前 ${headerTitleText}`
-                }
-                onPress={handlePressHeaderTitle}
-                hitSlop={8}
-                style={({ pressed }) => [
-                  styles.periodTitleBtn,
+              <Text
+                style={[
+                  styles.tabular,
                   {
-                    backgroundColor: theme.colors.surface,
-                    borderRadius: theme.radius.full,
+                    color: theme.colors.text,
+                    fontSize: theme.fontSize.base,
+                    fontWeight: theme.fontWeight.semibold,
+                  },
+                ]}
+              >
+                {headerTitleText}
+              </Text>
+              <AppIcon name="chevron-down" size={14} color={theme.colors.textMuted} />
+            </Pressable>
+          )}
+
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={nextAccessibilityLabel}
+            onPress={() => stepPage(1)}
+            hitSlop={8}
+            style={styles.navArrow}
+          >
+            <AppIcon name="chevron-forward" size={20} color={theme.colors.text} />
+          </Pressable>
+        </View>
+
+        <GestureDetector gesture={swipeGesture}>
+          <View style={styles.swipeViewport}>
+            <Animated.View style={{ transform: [{ translateX: slideX }] }}>
+              {viewMode === 'day' ? (
+                <DatePickerDayGrid
+                  calendarWeeks={calendarWeeks}
+                  selectedDate={selectedDate}
+                  todayIso={todayIso}
+                  onPickDate={handlePickDate}
+                />
+              ) : viewMode === 'month' ? (
+                <DatePickerMonthGrid
+                  monthRows={monthRows}
+                  viewYear={viewYear}
+                  selectedMonthKey={selectedMonthKey}
+                  currentMonthKey={currentMonthKey}
+                  onSelectMonth={(key) => {
+                    setBrowsedMonthKey(key);
+                    setViewMode('day');
+                  }}
+                />
+              ) : (
+                <DatePickerYearGrid
+                  yearRows={yearRows}
+                  selectedYear={selectedYear}
+                  currentYear={currentYear}
+                  onSelectYear={(yr) => {
+                    setBrowsedYear(yr);
+                    setViewMode('month');
+                  }}
+                />
+              )}
+            </Animated.View>
+          </View>
+        </GestureDetector>
+
+        <View
+          style={[
+            styles.quickRow,
+            {
+              gap: theme.spacing.sm,
+              marginTop: theme.spacing.md,
+              paddingTop: theme.spacing.md,
+              borderTopColor: theme.colors.border,
+              borderTopWidth: theme.borderWidth.hairline,
+            },
+          ]}
+        >
+          {quickOptions.map((opt) => {
+            const selected = selectedDate === opt.value;
+            return (
+              <Pressable
+                key={opt.label}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => handlePickDate(opt.value)}
+                style={({ pressed }) => [
+                  styles.quickChip,
+                  {
+                    backgroundColor: selected
+                      ? theme.colors.actionSubtle
+                      : theme.colors.surface,
+                    borderColor: selected ? theme.colors.action : theme.colors.border,
+                    borderRadius: theme.radius.md,
                   },
                   pressed && { opacity: theme.opacity.pressed },
                 ]}
               >
                 <Text
-                  style={[
-                    styles.tabular,
-                    {
-                      color: theme.colors.text,
-                      fontSize: theme.fontSize.base,
-                      fontWeight: theme.fontWeight.semibold,
-                    },
-                  ]}
+                  style={{
+                    color: selected
+                      ? theme.colors.actionTextOnSubtle
+                      : theme.colors.textSecondary,
+                    fontSize: theme.fontSize.sm,
+                    fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
+                  }}
                 >
-                  {headerTitleText}
+                  {opt.label}
                 </Text>
-                <AppIcon name="chevron-down" size={14} color={theme.colors.textMuted} />
               </Pressable>
-            )}
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={nextAccessibilityLabel}
-              onPress={() => stepPage(1)}
-              hitSlop={8}
-              style={styles.navArrow}
-            >
-              <AppIcon name="chevron-forward" size={20} color={theme.colors.text} />
-            </Pressable>
-          </View>
-
-          {/* 可左右滑动的主选择区（日历 / 12 月 / 12 年区间），与外层向下滑动关闭物理正交 */}
-          <GestureDetector gesture={swipeGesture}>
-            <View style={styles.swipeViewport}>
-              <Animated.View style={{ transform: [{ translateX: slideX }] }}>
-                {viewMode === 'day' ? (
-                  <View>
-                    <View style={[styles.weekRow, { marginTop: theme.spacing.sm }]}>
-                      {WEEKDAY_HEADERS.map((wd) => (
-                        <View key={wd} style={styles.weekdayCell}>
-                          <Text
-                            style={{
-                              color: theme.colors.textMuted,
-                              fontSize: theme.fontSize.xs,
-                            }}
-                          >
-                            {wd}
-                          </Text>
-                        </View>
-                      ))}
-                    </View>
-
-                    <View style={{ marginTop: theme.spacing.xs, gap: 2 }}>
-                      {calendarWeeks.map((week, weekIdx) => (
-                        <View key={weekIdx} style={styles.weekRow}>
-                          {week.map((iso, dayIdx) => {
-                            if (!iso) {
-                              return <View key={`pad_${dayIdx}`} style={styles.dayCell} />;
-                            }
-                            const selected = iso === selectedDate;
-                            const isToday = iso === todayIso;
-                            const dayNum = Number(iso.slice(8, 10));
-
-                            return (
-                              <Pressable
-                                key={iso}
-                                accessibilityRole="button"
-                                accessibilityLabel={iso}
-                                accessibilityState={{ selected }}
-                                onPress={() => handlePickDate(iso)}
-                                style={styles.dayCell}
-                              >
-                                <View
-                                  style={[
-                                    styles.dayCircle,
-                                    {
-                                      backgroundColor: selected
-                                        ? theme.colors.action
-                                        : 'transparent',
-                                      borderColor:
-                                        !selected && isToday ? theme.colors.action : 'transparent',
-                                      borderWidth:
-                                        !selected && isToday ? theme.borderWidth.hairline : 0,
-                                      borderRadius: theme.radius.full,
-                                    },
-                                  ]}
-                                >
-                                  <Text
-                                    style={[
-                                      styles.tabular,
-                                      {
-                                        color: selected
-                                          ? theme.colors.onAction
-                                          : isToday
-                                            ? theme.colors.action
-                                            : theme.colors.text,
-                                        fontSize: theme.fontSize.sm,
-                                        fontWeight:
-                                          selected || isToday
-                                            ? theme.fontWeight.semibold
-                                            : theme.fontWeight.regular,
-                                      },
-                                    ]}
-                                  >
-                                    {dayNum}
-                                  </Text>
-                                </View>
-                              </Pressable>
-                            );
-                          })}
-                        </View>
-                      ))}
-                    </View>
-                  </View>
-                ) : viewMode === 'month' ? (
-                  <View style={[styles.gridPanel, { gap: theme.spacing.sm }]}>
-                    {monthRows.map((row, rowIdx) => (
-                      <View key={rowIdx} style={[styles.gridRow, { gap: theme.spacing.sm }]}>
-                        {row.map((monthNum) => {
-                          const key = `${viewYear}-${String(monthNum).padStart(2, '0')}`;
-                          const selected = key === selectedMonthKey;
-                          const isCurrent = key === currentMonthKey;
-
-                          return (
-                            <Pressable
-                              key={key}
-                              accessibilityRole="button"
-                              accessibilityLabel={`${viewYear}年${monthNum}月`}
-                              accessibilityState={{ selected }}
-                              onPress={() => {
-                                setBrowsedMonthKey(key);
-                                setViewMode('day');
-                              }}
-                              style={({ pressed }) => [
-                                styles.gridOption,
-                                {
-                                  backgroundColor: selected
-                                    ? theme.colors.action
-                                    : theme.colors.surface,
-                                  borderColor:
-                                    !selected && isCurrent ? theme.colors.action : 'transparent',
-                                  borderWidth:
-                                    !selected && isCurrent ? theme.borderWidth.hairline : 0,
-                                  borderRadius: theme.radius.md,
-                                },
-                                pressed && { opacity: theme.opacity.pressed },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.tabular,
-                                  {
-                                    color: selected
-                                      ? theme.colors.onAction
-                                      : isCurrent
-                                        ? theme.colors.action
-                                        : theme.colors.text,
-                                    fontSize: theme.fontSize.base,
-                                    fontWeight:
-                                      selected || isCurrent
-                                        ? theme.fontWeight.semibold
-                                        : theme.fontWeight.regular,
-                                  },
-                                ]}
-                              >
-                                {monthNum}月
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    ))}
-                  </View>
-                ) : (
-                  <View style={[styles.gridPanel, { gap: theme.spacing.sm }]}>
-                    {yearRows.map((row, rowIdx) => (
-                      <View key={rowIdx} style={[styles.gridRow, { gap: theme.spacing.sm }]}>
-                        {row.map((yr) => {
-                          const selected = yr === selectedYear;
-                          const isCurrent = yr === currentYear;
-
-                          return (
-                            <Pressable
-                              key={yr}
-                              accessibilityRole="button"
-                              accessibilityLabel={`${yr}年`}
-                              accessibilityState={{ selected }}
-                              onPress={() => {
-                                setBrowsedYear(yr);
-                                setViewMode('month');
-                              }}
-                              style={({ pressed }) => [
-                                styles.gridOption,
-                                {
-                                  backgroundColor: selected
-                                    ? theme.colors.action
-                                    : theme.colors.surface,
-                                  borderColor:
-                                    !selected && isCurrent ? theme.colors.action : 'transparent',
-                                  borderWidth:
-                                    !selected && isCurrent ? theme.borderWidth.hairline : 0,
-                                  borderRadius: theme.radius.md,
-                                },
-                                pressed && { opacity: theme.opacity.pressed },
-                              ]}
-                            >
-                              <Text
-                                style={[
-                                  styles.tabular,
-                                  {
-                                    color: selected
-                                      ? theme.colors.onAction
-                                      : isCurrent
-                                        ? theme.colors.action
-                                        : theme.colors.text,
-                                    fontSize: theme.fontSize.base,
-                                    fontWeight:
-                                      selected || isCurrent
-                                        ? theme.fontWeight.semibold
-                                        : theme.fontWeight.regular,
-                                  },
-                                ]}
-                              >
-                                {yr}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    ))}
-                  </View>
-                )}
-              </Animated.View>
-            </View>
-          </GestureDetector>
-
-          {/* 快捷按钮置于日历表下方：前天（左）· 昨天（中）· 今天（右） */}
-          <View
-            style={[
-              styles.quickRow,
-              {
-                gap: theme.spacing.sm,
-                marginTop: theme.spacing.md,
-                paddingTop: theme.spacing.md,
-                borderTopColor: theme.colors.border,
-                borderTopWidth: theme.borderWidth.hairline,
-              },
-            ]}
-          >
-            {quickOptions.map((opt) => {
-              const selected = selectedDate === opt.value;
-              return (
-                <Pressable
-                  key={opt.label}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  onPress={() => handlePickDate(opt.value)}
-                  style={({ pressed }) => [
-                    styles.quickChip,
-                    {
-                      backgroundColor: selected
-                        ? theme.colors.actionSubtle
-                        : theme.colors.surface,
-                      borderColor: selected ? theme.colors.action : theme.colors.border,
-                      borderRadius: theme.radius.md,
-                    },
-                    pressed && { opacity: theme.opacity.pressed },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      color: selected
-                        ? theme.colors.actionTextOnSubtle
-                        : theme.colors.textSecondary,
-                      fontSize: theme.fontSize.sm,
-                      fontWeight: selected
-                        ? theme.fontWeight.semibold
-                        : theme.fontWeight.regular,
-                    }}
-                  >
-                    {opt.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+            );
+          })}
         </View>
+      </View>
     </BottomSheet>
   );
 }
 
 const styles = StyleSheet.create({
-  periodBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  navArrow: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  periodBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  navArrow: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   periodTitleBtn: {
     minHeight: 36,
     paddingHorizontal: 14,
@@ -582,47 +406,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  swipeViewport: {
-    minHeight: 284,
-    overflow: 'hidden',
-    justifyContent: 'center',
-  },
-  weekRow: {
-    flexDirection: 'row',
-  },
-  weekdayCell: {
-    flex: 1,
-    height: 28,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dayCell: {
-    flex: 1,
-    height: 39,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dayCircle: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  gridPanel: {
-    paddingVertical: 16,
-  },
-  gridRow: {
-    flexDirection: 'row',
-  },
-  gridOption: {
-    flex: 1,
-    height: 58,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  quickRow: {
-    flexDirection: 'row',
-  },
+  swipeViewport: { minHeight: 284, overflow: 'hidden', justifyContent: 'center' },
+  quickRow: { flexDirection: 'row' },
   quickChip: {
     flex: 1,
     minHeight: 40,
@@ -630,7 +415,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tabular: {
-    fontVariant: ['tabular-nums'],
-  },
+  tabular: { fontVariant: ['tabular-nums'] },
 });

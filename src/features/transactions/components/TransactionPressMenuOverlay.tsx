@@ -13,8 +13,8 @@ import {
   PRESS_MENU_ITEM_HEIGHT,
   PRESS_MENU_PADDING_Y,
   type RowActionKey,
+  type TransactionPressMenuState,
 } from '../row-actions-rules';
-import type { TransactionPressMenuState } from './useTransactionListInteractions';
 
 export interface TransactionPressMenuOverlayProps {
   menu: TransactionPressMenuState | null;

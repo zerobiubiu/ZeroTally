@@ -17,9 +17,15 @@ function canonicalizeValue(value: unknown): unknown {
     const entries = Object.entries(value as Record<string, unknown>)
       .filter(([, v]) => v !== undefined)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    const sorted: Record<string, unknown> = {};
+    // 使用无原型对象 + defineProperty，避免键名为 "__proto__" 时触发原型 setter 丢键
+    const sorted = Object.create(null) as Record<string, unknown>;
     for (const [k, v] of entries) {
-      sorted[k] = canonicalizeValue(v);
+      Object.defineProperty(sorted, k, {
+        value: canonicalizeValue(v),
+        enumerable: true,
+        configurable: true,
+        writable: true,
+      });
     }
     return sorted;
   }

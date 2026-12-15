@@ -118,6 +118,9 @@ describe('settings 配置写入单事件聚合日志（真实 SQLite）', () => 
 
   it('平账分类记忆分别持久化收入与支出分类并纳入备份/清空白名单', async () => {
     expect(EXPORTABLE_SETTING_KEYS).toContain(SETTLE_CATEGORY_MEMORY_KEY);
+    expect(EXPORTABLE_SETTING_KEYS).toContain('category_recent_icons_v1');
+    expect(EXPORTABLE_SETTING_KEYS).not.toContain('cloud_backup_config');
+    expect(EXPORTABLE_SETTING_KEYS).not.toContain('privacy_security_config_v1');
     expect(LEDGER_REFERENCING_SETTING_KEYS).toContain(SETTLE_CATEGORY_MEMORY_KEY);
     expect(parseSettleCategoryMemory('invalid json')).toEqual({
       incomeCategoryId: null,

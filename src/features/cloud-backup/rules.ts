@@ -166,10 +166,77 @@ export function encodeBasicAuthHeader(username: string, password: string): strin
   return `Basic ${bytesToBase64(utf8ToBytes(`${username}:${password}`))}`;
 }
 
+/** 零数组分配计算 UTF-8 字节长度，用于大文本体积保护避免额外内存峰值 */
+export function utf8ByteLength(input: string): number {
+  let bytes = 0;
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    if (code < 0x80) {
+      bytes += 1;
+    } else if (code < 0x800) {
+      bytes += 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < input.length) {
+      const next = input.charCodeAt(i + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        i += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
+/** 校验主机名是否属于 RFC1918 私网 / 回环 / .local 局域网地址（明文 HTTP 唯一放行范围） */
+export function isPrivateOrLanHostname(rawHostname: string): boolean {
+  const host = rawHostname.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) {
+    return false;
+  }
+  if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.lan') || host.endsWith('.home.arpa')) {
+    return true;
+  }
+  // IPv6 回环、ULA（fc00::/7）与链路本地（fe80::/10）
+  if (host === '::1' || /^(fc|fd)[0-9a-f]{2}:/i.test(host) || /^fe[89ab][0-9a-f]:/i.test(host)) {
+    return true;
+  }
+  // IPv4 严格四段数值校验
+  const ipv4Match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!ipv4Match) {
+    return false;
+  }
+  const octets = [
+    Number(ipv4Match[1]),
+    Number(ipv4Match[2]),
+    Number(ipv4Match[3]),
+    Number(ipv4Match[4]),
+  ];
+  if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+    return false;
+  }
+  const [a, b] = octets as [number, number, number, number];
+  if (a === 10 || a === 127) {
+    return true;
+  }
+  if (a === 192 && b === 168) {
+    return true;
+  }
+  if (a === 172 && b >= 16 && b <= 31) {
+    return true;
+  }
+  if (a === 169 && b === 254) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * 校验并规范化 WebDAV 服务器基础地址：
  * - 拒绝非 http/https 协议及 URL 内嵌用户名密码；
- * - 默认强制 HTTPS，仅当显式开启 allowInsecureHttp 时放行 HTTP；
+ * - 默认强制 HTTPS；即使开启 allowInsecureHttp 也仅允许局域网/私网地址，严禁公网明文 HTTP；
  * - 去掉查询串与锚点，确保以 `/` 结尾方便后续路径拼接。
  */
 export function normalizeWebDavServerUrl(
@@ -192,12 +259,17 @@ export function normalizeWebDavServerUrl(
     throw new Error('WebDAV 服务器仅支持 HTTPS 或 HTTP 协议');
   }
 
-  if (parsed.protocol === 'http:' && !allowInsecureHttp) {
-    throw new Error('为保护账本隐私，默认仅允许 HTTPS；如为局域网服务请先开启「允许 HTTP 明文连接」');
-  }
-
   if (!parsed.hostname) {
     throw new Error('WebDAV 服务器地址缺少主机名');
+  }
+
+  if (parsed.protocol === 'http:') {
+    if (!allowInsecureHttp) {
+      throw new Error('为保护账本隐私，默认仅允许 HTTPS；如为局域网服务请先开启「允许 HTTP 明文连接」');
+    }
+    if (!isPrivateOrLanHostname(parsed.hostname)) {
+      throw new Error('明文 HTTP 仅允许局域网或私网地址（如 192.168.x.x、10.x.x.x、localhost、*.local），公网服务请使用 HTTPS');
+    }
   }
 
   if (parsed.username || parsed.password) {

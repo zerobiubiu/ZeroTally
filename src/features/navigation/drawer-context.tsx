@@ -1,6 +1,5 @@
 import { createContext, useContext } from 'react';
-import type { TransactionPressMenuState } from '../transactions/components/useTransactionListInteractions';
-import type { LedgerPeriodMode } from '../transactions/types';
+import type { LedgerPeriodMode, TransactionPressMenuState } from '../transactions';
 
 export interface MainDrawerContextValue {
   isDrawerOpen: boolean;

@@ -2,14 +2,13 @@ import type { SqlExecutor } from '../../db/types';
 import { getTodayIsoDate } from '../../shared/date/date';
 import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
 import { listCategories } from '../categories/service';
-import {
-  findTransactionDetailById,
-  findTransactionsPageByDateRange,
-} from '../transactions/repository';
+import { findTransactionDetailById, findTransactionsPageByDateRange } from '../transactions/repository';
+import { MAX_TRANSACTION_NOTE_LENGTH } from '../transactions/rules';
 import { createRefundTransaction, createTransaction } from '../transactions/service';
 import type { TransactionListItem } from '../transactions/types';
 import {
   getReimbursementConfig,
+  getReimbursementRecordByTxId,
   listRawReimbursementRecords,
   removeReimbursementRecord,
   saveRawReimbursementRecords,
@@ -30,6 +29,18 @@ import type {
 
 export { getReimbursementConfig, saveReimbursementConfig };
 
+/** 查询单笔支出的报销模块开关与报销状态（供交易详情浮窗调用，屏蔽底层仓储） */
+export async function getReimbursementDetailForExpense(
+  db: SqlExecutor,
+  transactionId: string
+): Promise<{ enabled: boolean; record: ReimbursementRecord | null }> {
+  const [config, record] = await Promise.all([
+    getReimbursementConfig(db),
+    getReimbursementRecordByTxId(db, transactionId),
+  ]);
+  return { enabled: config.enabled, record };
+}
+
 export interface ReimbursementItemView {
   record: ReimbursementRecord;
   transaction: TransactionListItem;
@@ -43,7 +54,8 @@ export interface ReimbursementOverview {
 }
 
 /**
- * 读取报销追踪总览：按实时账目水合每条报销记录，并自动清理原支出已被删除的残留索引。
+ * 读取报销追踪总览：按实时账目水合每条报销记录，自动清理原支出已删除的残留索引，
+ * 并在核销流水缺失时兜底回退为待报销并持久化修正一致性（幂等）。
  */
 export async function getReimbursementOverview(db: SqlExecutor): Promise<ReimbursementOverview> {
   const [config, rawRecords] = await Promise.all([
@@ -53,20 +65,46 @@ export async function getReimbursementOverview(db: SqlExecutor): Promise<Reimbur
 
   const aliveRecords: ReimbursementRecord[] = [];
   const views: ReimbursementItemView[] = [];
-  let pruned = false;
+  let mutated = false;
+  const now = new Date().toISOString();
 
   for (const record of rawRecords) {
     const tx = await findTransactionDetailById(db, record.transactionId);
     if (!tx || tx.type !== 'expense') {
-      pruned = true;
+      mutated = true;
       continue;
     }
-    aliveRecords.push(record);
-    views.push({ record, transaction: tx });
+
+    let effectiveRecord = record;
+    if (record.status === 'reimbursed') {
+      const settlementTx = record.settlementTransactionId
+        ? await findTransactionDetailById(db, record.settlementTransactionId)
+        : null;
+      if (!settlementTx) {
+        effectiveRecord = {
+          ...record,
+          status: 'pending',
+          settledCents: 0,
+          settlementMode: null,
+          settlementTransactionId: null,
+          settledOn: null,
+          settledAccountId: null,
+          updatedAt: now,
+        };
+        mutated = true;
+      }
+    }
+
+    aliveRecords.push(effectiveRecord);
+    views.push({ record: effectiveRecord, transaction: tx });
   }
 
-  if (pruned) {
-    await saveRawReimbursementRecords(db, aliveRecords, { event: 'reimbursement_orphans_pruned' });
+  if (mutated) {
+    await db.withTransaction(async (tx) => {
+      await saveRawReimbursementRecords(tx, aliveRecords, {
+        event: 'reimbursement_orphans_pruned',
+      });
+    });
   }
 
   const pending = views
@@ -118,31 +156,32 @@ export async function markExpenseForReimbursement(
     event: 'reimbursement_marked',
     message: '标记待报销支出',
     context: () => ({ input: params, ...(after ? { after } : {}) }),
-    run: async (step) => {
-      const tx = await findTransactionDetailById(db, params.transactionId);
-      if (!tx) {
-        throw new Error('找不到对应的支出记录');
-      }
-      if (tx.type !== 'expense') {
-        throw new Error('仅支持将支出记录标记为待报销');
-      }
-      const defaultExpected = Math.max(1, tx.amountCents - tx.refundedCents);
-      const expectedCents = validateReimbursementExpectedCents(
-        params.expectedCents ?? defaultExpected
-      );
-      step('校验支出记录', { transactionId: tx.id, expectedCents });
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const expenseTx = await findTransactionDetailById(tx, params.transactionId);
+        if (!expenseTx) {
+          throw new Error('找不到对应的支出记录');
+        }
+        if (expenseTx.type !== 'expense') {
+          throw new Error('仅支持将支出记录标记为待报销');
+        }
+        const defaultExpected = Math.max(1, expenseTx.amountCents - expenseTx.refundedCents);
+        const expectedCents = validateReimbursementExpectedCents(
+          params.expectedCents ?? defaultExpected
+        );
+        step('校验支出记录', { transactionId: expenseTx.id, expectedCents });
 
-      after = await upsertPendingReimbursementRecord(
-        db,
-        {
-          transactionId: tx.id,
-          expectedCents,
-          note: params.note ?? tx.note,
-        },
-        { mergeInto: step }
-      );
-      return after;
-    },
+        after = await upsertPendingReimbursementRecord(
+          tx,
+          {
+            transactionId: expenseTx.id,
+            expectedCents,
+            note: params.note ?? expenseTx.note,
+          },
+          { mergeInto: step }
+        );
+        return after;
+      }),
   });
 }
 
@@ -153,7 +192,9 @@ export async function unmarkExpenseReimbursement(
   db: SqlExecutor,
   transactionId: string
 ): Promise<void> {
-  await removeReimbursementRecord(db, transactionId);
+  await db.withTransaction(async (tx) => {
+    await removeReimbursementRecord(tx, transactionId);
+  });
 }
 
 export interface SettleReimbursementParams {
@@ -228,9 +269,12 @@ async function settleInTransaction(
     throw new Error('原支出记录已不存在，无法执行报销核销');
   }
 
-  const settleNote =
+  const settleNote = (
     (params.note ?? '').trim() ||
-    (originalTx.note.trim() ? `报销：${originalTx.note.trim()}` : `报销：${originalTx.categoryName ?? '支出'}`);
+    (originalTx.note.trim()
+      ? `报销：${originalTx.note.trim()}`
+      : `报销：${originalTx.categoryName ?? '支出'}`)
+  ).slice(0, MAX_TRANSACTION_NOTE_LENGTH);
 
   let settlementTransactionId: string;
 

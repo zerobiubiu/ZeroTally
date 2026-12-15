@@ -3,7 +3,7 @@ import {
   collectUpcomingDueReminders,
   formatDueReminderMessage,
   nextDueDate,
-} from './due-reminder-rules';
+} from './rules/due-reminder-rules';
 
 describe('到期日推算', () => {
   it('nextDueDate 含今天，已过滚下月，短月不污染后续月份', () => {

@@ -2,7 +2,7 @@ import type { SqlExecutor } from '../../../db/types';
 import { getTodayIsoDate, shiftIsoDate } from '../../../shared/date/date';
 import { createId } from '../../../shared/id/id';
 import { findAccountById } from '../../accounts/repository';
-import { depositMaturityDate } from '../../accounts/interest-rules';
+import { depositMaturityDate } from '../../accounts/rules/interest-rules';
 import type { Account } from '../../accounts/types';
 import { findCategories, findCategoryById } from '../../categories/repository';
 import { checkAccountTransactionRestriction, REPAYMENT_FEE_NOTE } from '../rules';

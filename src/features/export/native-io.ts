@@ -37,6 +37,9 @@ export async function shareExportArtifact(artifact: SaveableJsonArtifact): Promi
   });
 }
 
+/** 本地 JSON 导入单文件体积上限（50 MiB），防止误选视频等大文件触发 OOM */
+export const MAX_LOCAL_IMPORT_FILE_BYTES = 50 * 1024 * 1024;
+
 /**
  * 调用系统文件选择器读取本地 JSON 文本（使用 expo-file-system 原生 File.pickFileAsync，零额外原生依赖）。
  */
@@ -54,6 +57,10 @@ export async function pickJsonFileText(): Promise<{
       return { cancelled: true };
     }
     const file = picked.result;
+    const declaredSize = typeof file.size === 'number' ? file.size : null;
+    if (declaredSize !== null && Number.isFinite(declaredSize) && declaredSize > MAX_LOCAL_IMPORT_FILE_BYTES) {
+      throw new Error('所选备份文件体积超过 50 MB 安全上限，请确认是否误选了非备份文件');
+    }
     const content = await file.text();
     let rawName = file.name;
     if (!rawName) {

@@ -114,4 +114,42 @@ describe('recurring 周期规则、弹性月薪与信用卡还款日', () => {
     });
     expect(creditCard).toEqual([]);
   });
+
+  it('每周周期键使用 ISO-8601 周历，避免同自然周内重复扣款与跨年双扣', () => {
+    // 2026-01-05（周一）与 2026-01-08（周四）属同一 ISO 周 2026-W02
+    expect(getPeriodKeyForDate('2026-01-05', 'weekly')).toBe('2026-W02');
+    expect(getPeriodKeyForDate('2026-01-08', 'weekly')).toBe('2026-W02');
+    // 2026-12-31（周四）与 2027-01-01（周五）属同一 ISO 周 2026-W53
+    expect(getPeriodKeyForDate('2026-12-31', 'weekly')).toBe('2026-W53');
+    expect(getPeriodKeyForDate('2027-01-01', 'weekly')).toBe('2026-W53');
+
+    const weeklyMonday = makePlan({
+      frequency: 'weekly',
+      dayOfCycle: 1,
+      lastPostedPeriod: '2026-W02',
+    });
+    expect(isPlanDueForDate(weeklyMonday, '2026-01-08')).toBe(false);
+    expect(isPlanDueForDate(weeklyMonday, '2026-01-12')).toBe(true);
+  });
+
+  it('按季与按年周期遵循触发月份锚点，跨季/跨年首月不提前触发', () => {
+    const yearlyMarch = makePlan({
+      frequency: 'yearly',
+      monthOfCycle: 3,
+      dayOfCycle: 15,
+      lastPostedPeriod: '2026',
+    });
+    expect(isPlanDueForDate(yearlyMarch, '2027-01-20')).toBe(false);
+    expect(isPlanDueForDate(yearlyMarch, '2027-03-14')).toBe(false);
+    expect(isPlanDueForDate(yearlyMarch, '2027-03-15')).toBe(true);
+
+    const quarterlyMonth3 = makePlan({
+      frequency: 'quarterly',
+      monthOfCycle: 3,
+      dayOfCycle: 10,
+      lastPostedPeriod: '2026-Q1',
+    });
+    expect(isPlanDueForDate(quarterlyMonth3, '2026-04-15')).toBe(false);
+    expect(isPlanDueForDate(quarterlyMonth3, '2026-06-10')).toBe(true);
+  });
 });

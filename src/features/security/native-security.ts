@@ -2,27 +2,64 @@ import * as Crypto from 'expo-crypto';
 import * as LocalAuthentication from 'expo-local-authentication';
 import * as ScreenCapture from 'expo-screen-capture';
 import * as SecureStore from 'expo-secure-store';
+import { pbkdf2Sha256Hex } from './pbkdf2';
 import {
   constantTimeEqual,
+  DEFAULT_PIN_ATTEMPT_STATE,
   formatPinStoragePayload,
+  getPinLockoutRemainingSeconds,
   isValidPinFormat,
+  parsePinAttemptState,
   parsePinStoragePayload,
+  PIN_PBKDF2_ITERATIONS_V2,
+  recordFailedPinAttempt,
 } from './rules';
-import type { BiometricCapability } from './types';
+import type { BiometricCapability, PinAttemptState, PinVerifyResult } from './types';
 
 const PIN_STORE_KEY = 'zerotally_app_lock_pin_v1';
-const PIN_HASH_ITERATIONS = 128;
+const PIN_ATTEMPT_STORE_KEY = 'zerotally_app_lock_attempts_v1';
+const LEGACY_PIN_HASH_ITERATIONS_V1 = 128;
 
 function bytesToHex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function derivePinHash(pin: string, saltHex: string): Promise<string> {
+async function deriveLegacyV1PinHash(pin: string, saltHex: string): Promise<string> {
   let acc = `${saltHex}:${pin}:zerotally_pin_v1`;
-  for (let i = 0; i < PIN_HASH_ITERATIONS; i += 1) {
+  for (let i = 0; i < LEGACY_PIN_HASH_ITERATIONS_V1; i += 1) {
     acc = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, `${saltHex}:${acc}`);
   }
   return acc;
+}
+
+function deriveV2PinHash(pin: string, saltHex: string, iterations: number): string {
+  return pbkdf2Sha256Hex(pin, `${saltHex}:zerotally_pin_v2`, iterations);
+}
+
+/** 读取持久化的 PIN 失败次数与冷却状态（存 SecureStore 防杀进程绕过） */
+export async function readPinAttemptState(): Promise<PinAttemptState> {
+  try {
+    const raw = await SecureStore.getItemAsync(PIN_ATTEMPT_STORE_KEY);
+    return parsePinAttemptState(raw);
+  } catch {
+    return { ...DEFAULT_PIN_ATTEMPT_STATE };
+  }
+}
+
+async function writePinAttemptState(state: PinAttemptState): Promise<void> {
+  try {
+    if (state.failedCount === 0 && state.lockedUntilMs === null) {
+      await SecureStore.deleteItemAsync(PIN_ATTEMPT_STORE_KEY);
+    } else {
+      await SecureStore.setItemAsync(PIN_ATTEMPT_STORE_KEY, JSON.stringify(state));
+    }
+  } catch {
+    // 忽略存储受限环境错误
+  }
+}
+
+export async function resetPinAttemptState(): Promise<void> {
+  await writePinAttemptState(DEFAULT_PIN_ATTEMPT_STATE);
 }
 
 /** 探测设备生物识别硬件与录入状态 */
@@ -75,28 +112,87 @@ export async function authenticateWithBiometrics(options: {
   }
 }
 
-/** 将加盐拉伸后的 PIN 哈希写入系统硬件安全存储（绝不落盘 SQLite） */
+/** 将 PBKDF2-HMAC-SHA256 加盐拉伸后的 PIN 哈希写入系统硬件安全存储（绝不落盘 SQLite） */
 export async function saveStoredPin(pin: string): Promise<void> {
   if (!isValidPinFormat(pin)) {
     throw new Error('密码须为 4~6 位数字');
   }
   const saltBytes = await Crypto.getRandomBytesAsync(16);
   const saltHex = bytesToHex(saltBytes);
-  const hashHex = await derivePinHash(pin, saltHex);
-  await SecureStore.setItemAsync(PIN_STORE_KEY, formatPinStoragePayload(saltHex, hashHex));
+  const hashHex = deriveV2PinHash(pin, saltHex, PIN_PBKDF2_ITERATIONS_V2);
+  await SecureStore.setItemAsync(
+    PIN_STORE_KEY,
+    formatPinStoragePayload(saltHex, hashHex, {
+      version: 'v2',
+      iterations: PIN_PBKDF2_ITERATIONS_V2,
+    })
+  );
+  await resetPinAttemptState();
 }
 
-export async function verifyStoredPin(pin: string): Promise<boolean> {
-  if (!isValidPinFormat(pin)) {
-    return false;
+/**
+ * 校验应用密码（带持久化防暴力破解退避，且验证旧 v1 成功后自动透明升级至 v2 PBKDF2）。
+ */
+export async function verifyStoredPinWithThrottle(pin: string): Promise<PinVerifyResult> {
+  const nowMs = Date.now();
+  const attemptState = await readPinAttemptState();
+  const remainingSeconds = getPinLockoutRemainingSeconds(attemptState, nowMs);
+  if (remainingSeconds > 0) {
+    return {
+      ok: false,
+      failedCount: attemptState.failedCount,
+      lockedUntilMs: attemptState.lockedUntilMs,
+      remainingSeconds,
+      message: `尝试次数过多，请 ${remainingSeconds} 秒后重试`,
+    };
   }
+
+  if (!isValidPinFormat(pin)) {
+    return { ok: false, message: '请输入 4~6 位数字密码' };
+  }
+
   const raw = await SecureStore.getItemAsync(PIN_STORE_KEY);
   const parsed = parsePinStoragePayload(raw);
   if (!parsed) {
-    return false;
+    return { ok: false, message: '未找到有效的本地应用密码' };
   }
-  const candidate = await derivePinHash(pin, parsed.saltHex);
-  return constantTimeEqual(candidate, parsed.hashHex);
+
+  const candidate =
+    parsed.version === 'v2'
+      ? deriveV2PinHash(pin, parsed.saltHex, parsed.iterations)
+      : await deriveLegacyV1PinHash(pin, parsed.saltHex);
+
+  if (constantTimeEqual(candidate, parsed.hashHex)) {
+    await resetPinAttemptState();
+    // 旧版 128 轮 SHA-256 哈希在验证成功后自动升级为高强度 PBKDF2 v2
+    if (parsed.version === 'v1') {
+      try {
+        await saveStoredPin(pin);
+      } catch {
+        // 升级失败不阻塞本次解锁
+      }
+    }
+    return { ok: true, failedCount: 0, lockedUntilMs: null, remainingSeconds: 0 };
+  }
+
+  const nextState = recordFailedPinAttempt(attemptState, nowMs);
+  await writePinAttemptState(nextState);
+  const nextRemaining = getPinLockoutRemainingSeconds(nextState, nowMs);
+  return {
+    ok: false,
+    failedCount: nextState.failedCount,
+    lockedUntilMs: nextState.lockedUntilMs,
+    remainingSeconds: nextRemaining,
+    message:
+      nextRemaining > 0
+        ? `密码连续输错 ${nextState.failedCount} 次，请 ${nextRemaining} 秒后重试`
+        : '密码不正确，请重新输入',
+  };
+}
+
+export async function verifyStoredPin(pin: string): Promise<boolean> {
+  const res = await verifyStoredPinWithThrottle(pin);
+  return res.ok;
 }
 
 export async function hasStoredPin(): Promise<boolean> {
@@ -114,6 +210,7 @@ export async function clearStoredPin(): Promise<void> {
   } catch {
     // 忽略不存在时的删除错误
   }
+  await resetPinAttemptState();
 }
 
 /** 同步开启或关闭系统级防截屏与多任务快照保护（Android FLAG_SECURE） */

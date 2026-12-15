@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { orderAccountsForRecording } from './account-order-rules';
+import { orderAccountsForRecording } from './rules/account-order-rules';
 
 function acc(id: string, name: string, sortOrder: number) {
   return { id, name, sortOrder };

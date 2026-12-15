@@ -16,7 +16,7 @@ import {
 import { Platform } from 'react-native';
 import { getTodayIsoDate } from '../../shared/date/date';
 import type { SqlExecutor } from '../../db/types';
-import { collectUpcomingDueReminders, formatDueReminderMessage } from '../accounts/due-reminder-rules';
+import { collectUpcomingDueReminders, formatDueReminderMessage } from '../accounts/rules/due-reminder-rules';
 import { logInfo, logWarn } from '../../shared/diagnostics/logger';
 import { getAppSetting, setAppSetting } from '../settings/repository';
 import { findAllAccounts } from '../accounts/repository';

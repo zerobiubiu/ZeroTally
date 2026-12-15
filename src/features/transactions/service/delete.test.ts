@@ -2,10 +2,16 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SqlExecutor } from '../../../db/types';
 import { getAccountById } from '../../accounts/service';
 import {
+  getReimbursementOverview,
+  markExpenseForReimbursement,
+  settleReimbursement,
+} from '../../reimbursement/service';
+import {
   countAccountTransactions,
   createRefundTransaction,
   createTransaction,
   deleteAccountWithTransactions,
+  deleteTransaction,
   listAccountTransactions,
 } from '../service';
 import { createTransactionsTestContext } from './test-helpers';
@@ -96,5 +102,34 @@ describe('transactions 删除账目与账户集成测试（真实 SQLite）', ()
     await db.run('UPDATE accounts SET is_archived = 1 WHERE id = ?', ['acc_bank']);
     await deleteAccountWithTransactions(db, 'acc_bank');
     expect(await getAccountById(db, 'acc_bank')).toBeNull();
+  });
+
+  it('删除报销核销流水时同步回退报销记录为待报销，避免永久假核销', async () => {
+    const expense = await createTransaction(db, {
+      type: 'expense',
+      amountCents: 12_000,
+      categoryId: 'cat_exp_food',
+      accountId: 'acc_bank',
+      toAccountId: null,
+      occurredOn: '2026-11-20',
+      note: '出差餐费',
+    });
+    await markExpenseForReimbursement(db, { transactionId: expense.id });
+    const settled = await settleReimbursement(db, {
+      transactionId: expense.id,
+      mode: 'refund',
+      amountCents: 12_000,
+      accountId: 'acc_bank',
+      occurredOn: '2026-11-22',
+    });
+    expect(settled.status).toBe('reimbursed');
+    expect(settled.settlementTransactionId).toBeTruthy();
+
+    await deleteTransaction(db, settled.settlementTransactionId!);
+    const overview = await getReimbursementOverview(db);
+    expect(overview.pending).toHaveLength(1);
+    expect(overview.reimbursed).toHaveLength(0);
+    expect(overview.pending[0]?.record.transactionId).toBe(expense.id);
+    expect(overview.pending[0]?.record.settlementTransactionId).toBeNull();
   });
 });

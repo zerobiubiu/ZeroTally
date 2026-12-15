@@ -1,0 +1,266 @@
+/**
+ * 记账自制 4×4 数字计算键盘网格：
+ * - 数字键、退格（长按清空）、加减运算符键、左下「再记/清空」次级键与右下唯一实色主按钮「保存 / =」
+ */
+import React from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
+import { AppIcon } from '../../../shared/ui/AppIcon';
+import { useTheme } from '../../../theme/theme-context';
+import type { AmountKey } from '../amount-expression';
+
+export interface RecordKeypadGridProps {
+  trailingOp?: string;
+  pendingOp: boolean;
+  showClearAsSecondary: boolean;
+  saving: boolean;
+  disabled: boolean;
+  includeBottomInset: boolean;
+  saveAccessibilityLabel: string;
+  onPressKey: (key: AmountKey) => void;
+  onLongPressBackspace: () => void;
+  onClearAmount: () => void;
+  onEvaluate: () => void;
+  onSave: (continueRecording: boolean) => void;
+}
+
+export function RecordKeypadGrid({
+  trailingOp,
+  pendingOp,
+  showClearAsSecondary,
+  saving,
+  disabled,
+  includeBottomInset,
+  saveAccessibilityLabel,
+  onPressKey,
+  onLongPressBackspace,
+  onClearAmount,
+  onEvaluate,
+  onSave,
+}: RecordKeypadGridProps): React.JSX.Element {
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+
+  const handleDigitKey = (key: AmountKey) => {
+    hapticSelection();
+    onPressKey(key);
+  };
+
+  const handlePrimaryAction = () => {
+    if (disabled || saving) {
+      return;
+    }
+    hapticSelection();
+    if (pendingOp) {
+      onEvaluate();
+    } else {
+      onSave(false);
+    }
+  };
+
+  const handleSecondaryBottomLeft = () => {
+    if (saving) {
+      return;
+    }
+    hapticSelection();
+    if (showClearAsSecondary) {
+      onClearAmount();
+    } else if (!disabled) {
+      onSave(true);
+    }
+  };
+
+  const renderDigitKey = (digit: AmountKey, label = digit) => (
+    <Pressable
+      key={digit}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={() => handleDigitKey(digit)}
+      style={({ pressed }) => [
+        styles.keyCap,
+        theme.elevation.card,
+        {
+          backgroundColor: theme.colors.surfaceRaised,
+          borderRadius: theme.radius.md,
+        },
+        pressed && { opacity: theme.opacity.pressed },
+      ]}
+    >
+      <Text
+        style={[
+          styles.tabular,
+          {
+            color: theme.colors.text,
+            fontSize: theme.fontSize.xl,
+            fontWeight: theme.fontWeight.semibold,
+          },
+        ]}
+      >
+        {label}
+      </Text>
+    </Pressable>
+  );
+
+  const renderOperatorKey = (op: '+' | '-') => {
+    const active = trailingOp === op;
+    return (
+      <Pressable
+        key={op}
+        accessibilityRole="button"
+        accessibilityLabel={op === '+' ? '加' : '减'}
+        onPress={() => handleDigitKey(op)}
+        style={({ pressed }) => [
+          styles.keyCap,
+          theme.elevation.card,
+          {
+            backgroundColor: active ? theme.colors.actionSubtle : theme.colors.surfaceRaised,
+            borderRadius: theme.radius.md,
+          },
+          pressed && { opacity: theme.opacity.pressed },
+        ]}
+      >
+        <Text
+          style={{
+            color: active ? theme.colors.actionTextOnSubtle : theme.colors.textSecondary,
+            fontSize: theme.fontSize.xxl,
+            fontWeight: theme.fontWeight.semibold,
+          }}
+        >
+          {op}
+        </Text>
+      </Pressable>
+    );
+  };
+
+  return (
+    <View
+      style={{
+        paddingHorizontal: theme.spacing.sm,
+        paddingTop: theme.spacing.sm,
+        paddingBottom: includeBottomInset
+          ? Math.max(insets.bottom, theme.spacing.sm)
+          : theme.spacing.sm,
+        gap: theme.spacing.sm,
+      }}
+    >
+      <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
+        {renderDigitKey('1')}
+        {renderDigitKey('2')}
+        {renderDigitKey('3')}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="退格，长按清空"
+          onPress={() => handleDigitKey('backspace')}
+          onLongPress={() => {
+            hapticMedium();
+            onLongPressBackspace();
+          }}
+          style={({ pressed }) => [
+            styles.keyCap,
+            theme.elevation.card,
+            {
+              backgroundColor: theme.colors.surfaceRaised,
+              borderRadius: theme.radius.md,
+            },
+            pressed && { opacity: theme.opacity.pressed },
+          ]}
+        >
+          <AppIcon name="backspace-outline" size={22} color={theme.colors.textSecondary} />
+        </Pressable>
+      </View>
+
+      <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
+        {renderDigitKey('4')}
+        {renderDigitKey('5')}
+        {renderDigitKey('6')}
+        {renderOperatorKey('-')}
+      </View>
+
+      <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
+        {renderDigitKey('7')}
+        {renderDigitKey('8')}
+        {renderDigitKey('9')}
+        {renderOperatorKey('+')}
+      </View>
+
+      <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={showClearAsSecondary ? '清空金额' : '保存并再记一笔'}
+          disabled={saving || (!showClearAsSecondary && disabled)}
+          onPress={handleSecondaryBottomLeft}
+          style={({ pressed }) => [
+            styles.keyCap,
+            theme.elevation.card,
+            {
+              backgroundColor: theme.colors.surfaceRaised,
+              borderRadius: theme.radius.md,
+              opacity:
+                saving || (!showClearAsSecondary && disabled) ? theme.opacity.disabled : 1,
+            },
+            pressed && { opacity: theme.opacity.pressed },
+          ]}
+        >
+          <Text
+            style={{
+              color: theme.colors.textSecondary,
+              fontSize: theme.fontSize.base,
+              fontWeight: theme.fontWeight.semibold,
+            }}
+          >
+            {showClearAsSecondary ? '清空' : '再记'}
+          </Text>
+        </Pressable>
+
+        {renderDigitKey('0')}
+        {renderDigitKey('.', '.')}
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={pendingOp ? '计算结果' : saveAccessibilityLabel}
+          disabled={disabled || saving}
+          onPress={handlePrimaryAction}
+          style={({ pressed }) => [
+            styles.keyCap,
+            {
+              backgroundColor: theme.colors.action,
+              borderRadius: theme.radius.md,
+              opacity: disabled || saving ? theme.opacity.disabled : 1,
+            },
+            pressed && !disabled && !saving && { opacity: theme.opacity.pressed },
+          ]}
+        >
+          {saving ? (
+            <ActivityIndicator size="small" color={theme.colors.onAction} />
+          ) : (
+            <Text
+              style={{
+                color: theme.colors.onAction,
+                fontSize: pendingOp ? theme.fontSize.xxl : theme.fontSize.base,
+                fontWeight: theme.fontWeight.semibold,
+              }}
+            >
+              {pendingOp ? '=' : '保存'}
+            </Text>
+          )}
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  keyRow: {
+    flexDirection: 'row',
+  },
+  keyCap: {
+    flex: 1,
+    height: 50,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  tabular: {
+    fontVariant: ['tabular-nums'],
+  },
+});

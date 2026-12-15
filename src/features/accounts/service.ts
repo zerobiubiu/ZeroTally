@@ -199,46 +199,47 @@ export async function updateAccount(
       ...(before ? { before: accountLogSnapshot(before) } : {}),
       ...(after ? { after: accountLogSnapshot(after) } : {}),
     }),
-    run: async (step) => {
-      const existing = await findAccountById(db, id);
-      if (!existing) {
-        throw new Error('账户不存在');
-      }
-      before = existing;
-      step('读取账户快照', { accountId: id });
-      // 模板类型与子类型创建后锁定：编辑一律沿用原值
-      const input = normalizeUpdateAccountInput(existing, rawInput);
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const existing = await findAccountById(tx, id);
+        if (!existing) {
+          throw new Error('账户不存在');
+        }
+        before = existing;
+        step('读取账户快照', { accountId: id });
+        // 模板类型与子类型创建后锁定：编辑一律沿用原值
+        const input = normalizeUpdateAccountInput(existing, rawInput);
 
-      // 关闭「交易可选」时须保证仍剩至少一个未归档且可选的账户，否则记一笔账户条为空
-      if (existing.isSelectable && !input.isSelectable && !existing.isArchived) {
-        const activeAccounts = await findAllAccounts(db, false);
-        step('校验可选账户保护', {
-          remainingSpendable: assertSpendableAccountRemains(existing, activeAccounts),
+        // 关闭「交易可选」时须保证仍剩至少一个未归档且可选的账户，否则记一笔账户条为空
+        if (existing.isSelectable && !input.isSelectable && !existing.isArchived) {
+          const activeAccounts = await findAllAccounts(tx, false);
+          step('校验可选账户保护', {
+            remainingSpendable: assertSpendableAccountRemains(existing, activeAccounts),
+          });
+        }
+        const now = new Date().toISOString();
+        await updateAccountRow(tx, id, {
+          ...input,
+          // 模板专属可空字段显式归一（undefined → null），保证整列覆盖写入
+          ...normalizeAccountExtraInfo(existing.templateType, input),
+          kind: existing.kind,
+          updatedAt: now,
         });
-      }
-      const now = new Date().toISOString();
-      await updateAccountRow(db, id, {
-        ...input,
-        // 模板专属可空字段显式归一（undefined → null），保证整列覆盖写入
-        ...normalizeAccountExtraInfo(existing.templateType, input),
-        kind: existing.kind,
-        updatedAt: now,
-      });
-      step('写入账户行', { accountId: id });
+        step('写入账户行', { accountId: id });
 
-      const updated = await findAccountById(db, id);
-      if (!updated) {
-        throw new Error('更新账户后读取失败');
-      }
-      after = updated;
-      return updated;
-    },
+        const updated = await findAccountById(tx, id);
+        if (!updated) {
+          throw new Error('更新账户后读取失败');
+        }
+        after = updated;
+        return updated;
+      }),
   });
 }
 
 /**
  * 平账原语：直接将账户当前净余额修改为目标值并返回差额（不生成任何流水记录）。
- * 需要可选生成平账收支记录或利息入账顺延起息日时，由 transactions/service.ts 的 settleAccountBalance 统一事务编排。
+ * @deprecated 请优先使用 `transactions/service.ts` 的 `settleAccountBalance` 统一事务编排（支持可选平账流水与利息入账顺延起息日）。
  */
 export async function adjustAccountBalance(
   db: SqlExecutor,
@@ -257,27 +258,31 @@ export async function adjustAccountBalance(
       ...(after ? { after: { id: after.id, balanceCents: after.balanceCents } } : {}),
       deltaCents,
     }),
-    run: async (step) => {
-      const validated = validateAccountBalanceCents(targetBalanceCents);
-      const existing = await findAccountById(db, id);
-      if (!existing) {
-        throw new Error('账户不存在');
-      }
-      before = existing;
-      step('读取账户快照', { accountId: id, balanceCents: existing.balanceCents });
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const validated = validateAccountBalanceCents(targetBalanceCents);
+        const existing = await findAccountById(tx, id);
+        if (!existing) {
+          throw new Error('账户不存在');
+        }
+        if (existing.isArchived) {
+          throw new Error('已归档账户不可平账，请先恢复归档');
+        }
+        before = existing;
+        step('读取账户快照', { accountId: id, balanceCents: existing.balanceCents });
 
-      deltaCents = validated - existing.balanceCents;
-      const now = new Date().toISOString();
-      await setAccountBalanceExact(db, id, validated, now);
-      step('写入目标余额', { targetBalanceCents: validated, deltaCents });
+        deltaCents = validated - existing.balanceCents;
+        const now = new Date().toISOString();
+        await setAccountBalanceExact(tx, id, validated, now);
+        step('写入目标余额', { targetBalanceCents: validated, deltaCents });
 
-      const updated = await findAccountById(db, id);
-      if (!updated) {
-        throw new Error('平账后读取账户失败');
-      }
-      after = updated;
-      return { account: updated, deltaCents };
-    },
+        const updated = await findAccountById(tx, id);
+        if (!updated) {
+          throw new Error('平账后读取账户失败');
+        }
+        after = updated;
+        return { account: updated, deltaCents };
+      }),
   });
 }
 
@@ -328,28 +333,29 @@ export async function archiveAccount(db: SqlExecutor, id: string): Promise<Accou
       ...(before ? { before: accountLogSnapshot(before) } : {}),
       ...(after ? { after: accountLogSnapshot(after) } : {}),
     }),
-    run: async (step) => {
-      const existing = await findAccountById(db, id);
-      if (!existing) {
-        throw new Error('账户不存在');
-      }
-      before = existing;
-      const activeAccounts = await findAllAccounts(db, false);
-      if (!existing.isArchived && activeAccounts.length <= 1) {
-        throw new Error('至少需要保留一个可用账户');
-      }
-      assertSpendableAccountRemains(existing, activeAccounts);
-      step('校验保留账户保护', { accountId: id, activeCount: activeAccounts.length });
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const existing = await findAccountById(tx, id);
+        if (!existing) {
+          throw new Error('账户不存在');
+        }
+        before = existing;
+        const activeAccounts = await findAllAccounts(tx, false);
+        if (!existing.isArchived && activeAccounts.length <= 1) {
+          throw new Error('至少需要保留一个可用账户');
+        }
+        assertSpendableAccountRemains(existing, activeAccounts);
+        step('校验保留账户保护', { accountId: id, activeCount: activeAccounts.length });
 
-      await setAccountArchivedFlag(db, id, true, new Date().toISOString());
-      step('写入归档标记', { accountId: id });
-      const updated = await findAccountById(db, id);
-      if (!updated) {
-        throw new Error('归档账户后读取失败');
-      }
-      after = updated;
-      return updated;
-    },
+        await setAccountArchivedFlag(tx, id, true, new Date().toISOString());
+        step('写入归档标记', { accountId: id });
+        const updated = await findAccountById(tx, id);
+        if (!updated) {
+          throw new Error('归档账户后读取失败');
+        }
+        after = updated;
+        return updated;
+      }),
   });
 }
 
@@ -365,22 +371,23 @@ export async function restoreAccount(db: SqlExecutor, id: string): Promise<Accou
       ...(before ? { before: accountLogSnapshot(before) } : {}),
       ...(after ? { after: accountLogSnapshot(after) } : {}),
     }),
-    run: async (step) => {
-      const existing = await findAccountById(db, id);
-      if (!existing) {
-        throw new Error('账户不存在');
-      }
-      before = existing;
-      step('读取账户快照', { accountId: id, isArchived: existing.isArchived });
-      await setAccountArchivedFlag(db, id, false, new Date().toISOString());
-      step('写入恢复标记', { accountId: id });
-      const updated = await findAccountById(db, id);
-      if (!updated) {
-        throw new Error('恢复账户后读取失败');
-      }
-      after = updated;
-      return updated;
-    },
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const existing = await findAccountById(tx, id);
+        if (!existing) {
+          throw new Error('账户不存在');
+        }
+        before = existing;
+        step('读取账户快照', { accountId: id, isArchived: existing.isArchived });
+        await setAccountArchivedFlag(tx, id, false, new Date().toISOString());
+        step('写入恢复标记', { accountId: id });
+        const updated = await findAccountById(tx, id);
+        if (!updated) {
+          throw new Error('恢复账户后读取失败');
+        }
+        after = updated;
+        return updated;
+      }),
   });
 }
 
@@ -406,24 +413,25 @@ export async function updateAccountStatementDayRule(
       ...(before ? { before: { statementDayRule: before.statementDayRule } } : {}),
       ...(after ? { after: { statementDayRule: after.statementDayRule } } : {}),
     }),
-    run: async (step) => {
-      const existing = await findAccountById(db, id);
-      if (!existing) {
-        throw new Error('账户不存在');
-      }
-      if (existing.templateType !== 'credit') {
-        throw new Error('仅信用账户支持设置出账日消费归属规则');
-      }
-      before = existing;
-      step('读取账户快照', { accountId: id, statementDayRule: existing.statementDayRule });
-      await setAccountStatementDayRuleRow(db, id, rule, new Date().toISOString());
-      step('写入出账日归属规则', { statementDayRule: rule });
-      const updated = await findAccountById(db, id);
-      if (!updated) {
-        throw new Error('更新出账日规则后读取账户失败');
-      }
-      after = updated;
-      return updated;
-    },
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const existing = await findAccountById(tx, id);
+        if (!existing) {
+          throw new Error('账户不存在');
+        }
+        if (existing.templateType !== 'credit') {
+          throw new Error('仅信用账户支持设置出账日消费归属规则');
+        }
+        before = existing;
+        step('读取账户快照', { accountId: id, statementDayRule: existing.statementDayRule });
+        await setAccountStatementDayRuleRow(tx, id, rule, new Date().toISOString());
+        step('写入出账日归属规则', { statementDayRule: rule });
+        const updated = await findAccountById(tx, id);
+        if (!updated) {
+          throw new Error('更新出账日规则后读取账户失败');
+        }
+        after = updated;
+        return updated;
+      }),
   });
 }

@@ -193,19 +193,27 @@ export function formatStatementDayRuleLabel(rule: StatementDayRule): string {
 
 /**
  * 推导指定账期对应的还款日（YYYY-MM-DD）：
- * 若还款日 > 出账日则落在出账日同月，否则落在出账日次月（均按短月钳制）。
+ * 若还款日 > 原始出账日则落在出账日同月，否则落在出账日次月（均按短月钳制）。
+ * 传入 `statementDay` 时按原始出账日比较，避免短月（2 月/小月）钳制后的日期把次月还款日误判到当月。
  */
 export function dueDateForBillingCycle(
   statementDate: string,
-  repaymentDay: number | null
+  repaymentDay: number | null,
+  statementDay?: number | null
 ): string | null {
   if (repaymentDay === null || !isValidIsoDate(statementDate)) {
     return null;
   }
   const year = Number(statementDate.slice(0, 4));
   const monthIndex = Number(statementDate.slice(5, 7)) - 1;
-  const stmtDay = Number(statementDate.slice(8, 10));
-  const targetOffset = repaymentDay > stmtDay ? 0 : 1;
+  const anchorStatementDay =
+    typeof statementDay === 'number' &&
+    Number.isInteger(statementDay) &&
+    statementDay >= 1 &&
+    statementDay <= 31
+      ? statementDay
+      : Number(statementDate.slice(8, 10));
+  const targetOffset = repaymentDay > anchorStatementDay ? 0 : 1;
   return statementDateAtOffset(year, monthIndex, repaymentDay, targetOffset);
 }
 

@@ -21,6 +21,14 @@
  * - 落盘前必先完成历史水合，清理策略就绪前不裁剪，保证慢启动、迁移失败时历史日志不被覆盖。
  */
 import {
+  buildDiagnosticsExportArtifactFromEntries,
+  buildDiagnosticsFilename,
+  clipDiagnosticText,
+  estimateDiagnosticEntryBytes,
+  formatDiagnosticsPlainTextFromEntries,
+  sanitizeDiagnosticData,
+} from './sanitizer';
+import {
   DEFAULT_DIAGNOSTIC_CLEANUP_POLICY,
   normalizeDiagnosticConfig,
   type DiagnosticCleanupPolicy,
@@ -31,73 +39,30 @@ import {
   type DiagnosticModule,
 } from './types';
 
+export { buildDiagnosticsFilename, sanitizeDiagnosticData };
+
 export const MAX_DIAGNOSTIC_ENTRIES = DEFAULT_DIAGNOSTIC_CLEANUP_POLICY.maxEntries;
 export const DEFAULT_DIAGNOSTIC_MAX_BYTES = DEFAULT_DIAGNOSTIC_CLEANUP_POLICY.maxBytes;
+/** 不可关闭的硬上限熔断，防止配置「不限制」或异常高频写入引发磁盘/内存失控 */
+export const HARD_MAX_DIAGNOSTIC_ENTRIES = 10_000;
+export const HARD_MAX_DIAGNOSTIC_BYTES = 20 * 1024 * 1024;
 const DIAGNOSTICS_FILENAME = 'zerotally-diagnostics.json';
-const MAX_STRING_VALUE_LEN = 2000;
-/** 单条日志必须完整可复现，以下上限只防失控数据，体积由三条自动清理策略兜底 */
-const MAX_ARRAY_ITEMS = 2000;
-const MAX_OBJECT_KEYS = 200;
-const MAX_DEPTH = 8;
-const SENSITIVE_WORDS = new Set([
-  'password',
-  'passwd',
-  'pass',
-  'token',
-  'tokens',
-  'secret',
-  'pin',
-  'auth',
-  'authorization',
-  'cookie',
-  'credential',
-  'credentials',
-  'keystore',
-  'cardnumber',
-]);
-
-/** 敏感键名按驼峰 / 下划线拆词精确匹配，避免 shopping、mapping 等含 pin 的普通字段被误遮 */
-function isSensitiveKey(key: string): boolean {
-  const words = key
-    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
-    .toLowerCase()
-    .split(/[^a-z0-9]+/)
-    .filter(Boolean);
-  return words.some(
-    (word, idx) =>
-      SENSITIVE_WORDS.has(word) || (word === 'card' && words[idx + 1] === 'number')
-  );
-}
-
-/** 遮罩自由文本中的 URL 凭据、Bearer / access_token 与完整卡号（卡号保留末 4 位） */
-function maskSensitiveText(text: string): string {
-  return text
-    .replace(/(:\/\/)[^\s/@]+@/g, '$1***@')
-    .replace(/(Bearer\s+)[^\s"']+/gi, '$1***')
-    .replace(/((?:access|refresh|id)_token["']?\s*[=:]\s*["']?)[^\s&"']+/gi, '$1***')
-    .replace(
-      /(?<![\w.])(?:\d{4}[ -]){3,4}\d{1,4}(?![\w.])|(?<![\w.])\d{15,19}(?![\w.])/g,
-      (digits) => `****${digits.replace(/\D/g, '').slice(-4)}`
-    );
-}
-
-function clipText(text: string): string {
-  const masked = maskSensitiveText(text);
-  return masked.length > MAX_STRING_VALUE_LEN
-    ? `${masked.slice(0, MAX_STRING_VALUE_LEN)}…(${masked.length} chars)`
-    : masked;
-}
+const DIAGNOSTICS_TMP_FILENAME = 'zerotally-diagnostics.json.tmp';
 
 type DiagnosticListener = () => void;
 
+interface FileSystemFileLike {
+  exists: boolean;
+  create: (options?: { intermediates?: boolean; overwrite?: boolean }) => void;
+  text: () => Promise<string>;
+  write?: (content: string) => Promise<void>;
+  writeSync: (content: string) => void;
+  move?: (destination: FileSystemFileLike, options?: { overwrite?: boolean }) => Promise<void>;
+  delete: () => void;
+}
+
 interface FileSystemModuleLike {
-  File: new (...uris: unknown[]) => {
-    exists: boolean;
-    create: (options?: { intermediates?: boolean; overwrite?: boolean }) => void;
-    text: () => Promise<string>;
-    writeSync: (content: string) => void;
-    delete: () => void;
-  };
+  File: new (...uris: unknown[]) => FileSystemFileLike;
   Paths: {
     document: unknown;
   };
@@ -108,13 +73,24 @@ let unlocked = false;
 let enabled = true;
 let cleanup: DiagnosticCleanupPolicy = { ...DEFAULT_DIAGNOSTIC_CLEANUP_POLICY };
 let hydrated = false;
-/** 清理策略是否已按用户配置就绪；就绪前一律不裁剪 */
+/** 清理策略是否已按用户配置就绪；就绪前仅强制执行硬上限熔断 */
 let policyReady = false;
 let hydratePromise: Promise<void> | null = null;
 let fileSystemModule: FileSystemModuleLike | null = null;
 let seqCounter = 0;
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+/** 落盘与清空共享单一串行互斥队列，杜绝并发写盘复活已清空日志 */
+let diskIoQueue: Promise<void> = Promise.resolve();
 const listeners = new Set<DiagnosticListener>();
+
+function enqueueDiskIo<T>(task: () => Promise<T>): Promise<T> {
+  const run = diskIoQueue.then(task, task);
+  diskIoQueue = run.then(
+    () => undefined,
+    () => undefined
+  );
+  return run;
+}
 
 function isNodeTestEnvironment(): boolean {
   return (
@@ -149,132 +125,43 @@ function notifyListeners(): void {
   }
 }
 
-function sanitizeValue(value: unknown, depth: number): unknown {
-  if (value === null || value === undefined) {
-    return value;
-  }
-  if (typeof value === 'string') {
-    return clipText(value);
-  }
-  if (typeof value === 'number' || typeof value === 'boolean') {
-    return value;
-  }
-  if (value instanceof Error) {
-    return { name: value.name, message: clipText(value.message) };
-  }
-  if (depth >= MAX_DEPTH) {
-    return '[Truncated]';
-  }
-  if (Array.isArray(value)) {
-    const sliced = value.slice(0, MAX_ARRAY_ITEMS).map((item) => sanitizeValue(item, depth + 1));
-    if (value.length > MAX_ARRAY_ITEMS) {
-      sliced.push(`…(+${value.length - MAX_ARRAY_ITEMS})`);
-    }
-    return sliced;
-  }
-  if (typeof value === 'object') {
-    const out: Record<string, unknown> = {};
-    let count = 0;
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
-      if (count >= MAX_OBJECT_KEYS) {
-        out._truncated = true;
-        break;
-      }
-      // 布尔标记（如 hasPin）不含凭据本身，保留以便追踪开关变化；空值同样如实保留
-      out[k] =
-        isSensitiveKey(k) && typeof v !== 'boolean' && v !== null && v !== undefined && v !== ''
-          ? '[REDACTED]'
-          : sanitizeValue(v, depth + 1);
-      count += 1;
-    }
-    return out;
-  }
-  return String(value);
-}
-
-/**
- * 脱敏并裁剪诊断附加上下文，确保绝不泄露凭据、卡号或超长字符串。
- */
-export function sanitizeDiagnosticData(
-  data?: Record<string, unknown>
-): Record<string, unknown> | undefined {
-  if (!data) {
-    return undefined;
-  }
-  const result = sanitizeValue(data, 0);
-  if (result && typeof result === 'object' && !Array.isArray(result)) {
-    const obj = result as Record<string, unknown>;
-    return Object.keys(obj).length > 0 ? obj : undefined;
-  }
-  return undefined;
-}
-
-/**
- * 估算字符串 UTF-8 字节长度（Hermes/Node 通用，不依赖 TextEncoder）。
- */
-function utf8ByteLength(text: string): number {
-  let bytes = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) {
-      bytes += 1;
-    } else if (code < 0x800) {
-      bytes += 2;
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      bytes += 4;
-      i += 1;
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
-}
-
-const entryBytesCache = new WeakMap<DiagnosticEntry, number>();
-
-function estimateEntryBytes(entry: DiagnosticEntry): number {
-  let bytes = entryBytesCache.get(entry);
-  if (bytes === undefined) {
-    bytes = utf8ByteLength(JSON.stringify(entry)) + 1;
-    entryBytesCache.set(entry, bytes);
-  }
-  return bytes;
-}
-
 /**
  * 依据当前清理策略裁剪日志：先按保留天数过滤过期条目，再按条数上限截断，
- * 最后从最旧一侧丢弃条目直至总字节数不超过容量上限。始终保留最新记录。
+ * 最后从最旧一侧丢弃条目直至总字节数不超过容量上限；始终强制执行不可关闭的硬上限熔断。
  */
 function trimEntries(list: readonly DiagnosticEntry[]): DiagnosticEntry[] {
   let result = [...list];
-  if (!policyReady) {
-    return result;
-  }
-  if (cleanup.retentionDays > 0) {
+  if (policyReady && cleanup.retentionDays > 0) {
     const cutoff = Date.now() - cleanup.retentionDays * 24 * 60 * 60 * 1000;
     result = result.filter((entry) => {
       const ts = Date.parse(entry.ts);
       return Number.isNaN(ts) || ts >= cutoff;
     });
   }
-  if (cleanup.maxEntries > 0 && result.length > cleanup.maxEntries) {
-    result = result.slice(result.length - cleanup.maxEntries);
+  const effectiveMaxEntries =
+    policyReady && cleanup.maxEntries > 0
+      ? Math.min(cleanup.maxEntries, HARD_MAX_DIAGNOSTIC_ENTRIES)
+      : HARD_MAX_DIAGNOSTIC_ENTRIES;
+  if (result.length > effectiveMaxEntries) {
+    result = result.slice(result.length - effectiveMaxEntries);
   }
-  if (cleanup.maxBytes > 0) {
-    let total = result.reduce((sum, entry) => sum + estimateEntryBytes(entry), 0);
-    let start = 0;
-    while (total > cleanup.maxBytes && start < result.length - 1) {
-      total -= estimateEntryBytes(result[start]!);
-      start += 1;
-    }
-    if (start > 0) {
-      result = result.slice(start);
-    }
+  const effectiveMaxBytes =
+    policyReady && cleanup.maxBytes > 0
+      ? Math.min(cleanup.maxBytes, HARD_MAX_DIAGNOSTIC_BYTES)
+      : HARD_MAX_DIAGNOSTIC_BYTES;
+  let total = result.reduce((sum, entry) => sum + estimateDiagnosticEntryBytes(entry), 0);
+  let start = 0;
+  while (total > effectiveMaxBytes && start < result.length - 1) {
+    total -= estimateDiagnosticEntryBytes(result[start]!);
+    start += 1;
+  }
+  if (start > 0) {
+    result = result.slice(start);
   }
   return result;
 }
 
-function writeEntriesToDisk(fsMod: FileSystemModuleLike): void {
+function writeEntriesToDiskSync(fsMod: FileSystemModuleLike): void {
   try {
     entries = trimEntries(entries);
     const file = new fsMod.File(fsMod.Paths.document, DIAGNOSTICS_FILENAME);
@@ -287,13 +174,44 @@ function writeEntriesToDisk(fsMod: FileSystemModuleLike): void {
   }
 }
 
-async function persistNow(): Promise<void> {
-  // 必须先并入磁盘历史再整体覆盖写，否则启动早期日志会冲掉全部历史
-  await hydrateDiagnosticLogs();
-  const fsMod = await loadFileSystemModule();
-  if (fsMod && hydrated) {
-    writeEntriesToDisk(fsMod);
+async function writeEntriesToDiskAtomic(fsMod: FileSystemModuleLike): Promise<void> {
+  try {
+    entries = trimEntries(entries);
+    const payload = JSON.stringify(entries);
+    const targetFile = new fsMod.File(fsMod.Paths.document, DIAGNOSTICS_FILENAME);
+    const tempFile = new fsMod.File(fsMod.Paths.document, DIAGNOSTICS_TMP_FILENAME);
+
+    if (typeof tempFile.write === 'function' && typeof tempFile.move === 'function') {
+      if (!tempFile.exists) {
+        tempFile.create({ intermediates: true, overwrite: true });
+      }
+      await tempFile.write(payload);
+      await tempFile.move(targetFile, { overwrite: true });
+      return;
+    }
+
+    if (!targetFile.exists) {
+      targetFile.create({ intermediates: true, overwrite: true });
+    }
+    if (typeof targetFile.write === 'function') {
+      await targetFile.write(payload);
+    } else {
+      targetFile.writeSync(payload);
+    }
+  } catch {
+    // 持久化失败静默降级为内存缓冲，绝不阻断正常业务
   }
+}
+
+async function persistNow(): Promise<void> {
+  await enqueueDiskIo(async () => {
+    // 必须先并入磁盘历史再整体覆盖写，否则启动早期日志会冲掉全部历史
+    await hydrateDiagnosticLogs();
+    const fsMod = await loadFileSystemModule();
+    if (fsMod && hydrated) {
+      await writeEntriesToDiskAtomic(fsMod);
+    }
+  });
 }
 
 /** 崩溃前同步落盘：仅在历史已水合时执行，避免覆盖未读取的历史 */
@@ -305,7 +223,7 @@ export function flushDiagnosticLogsSync(): void {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  writeEntriesToDisk(fileSystemModule);
+  writeEntriesToDiskSync(fileSystemModule);
 }
 
 function schedulePersist(): void {
@@ -446,7 +364,7 @@ export function logDiagnostic(
     level,
     module,
     event,
-    message: clipText(message),
+    message: clipDiagnosticText(message),
     ...(data ? { data: sanitizeDiagnosticData(data) } : {}),
   };
 
@@ -585,7 +503,7 @@ export function getDiagnosticStats(): {
   let debugCount = 0;
   let bytes = 0;
   for (const e of entries) {
-    bytes += estimateEntryBytes(e);
+    bytes += estimateDiagnosticEntryBytes(e);
     if (e.level === 'error') errorCount += 1;
     else if (e.level === 'warn') warnCount += 1;
     else if (e.level === 'info') infoCount += 1;
@@ -602,26 +520,30 @@ export function getDiagnosticStats(): {
 }
 
 export async function clearDiagnosticLogs(): Promise<void> {
-  await hydrateDiagnosticLogs();
-  const before = getDiagnosticStats();
-  entries = [];
-  if (persistTimer !== null) {
-    clearTimeout(persistTimer);
-    persistTimer = null;
-  }
-  notifyListeners();
-  const fsMod = await loadFileSystemModule();
-  if (fsMod) {
-    try {
-      const file = new fsMod.File(fsMod.Paths.document, DIAGNOSTICS_FILENAME);
-      if (file.exists) {
-        file.delete();
-      }
-    } catch {
-      // 忽略删除异常
+  await enqueueDiskIo(async () => {
+    await hydrateDiagnosticLogs();
+    const before = getDiagnosticStats();
+    entries = [];
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
     }
-  }
-  logWarn('diagnostics', 'logs_cleared', '清空诊断日志', { before });
+    notifyListeners();
+    const fsMod = await loadFileSystemModule();
+    if (fsMod) {
+      for (const filename of [DIAGNOSTICS_FILENAME, DIAGNOSTICS_TMP_FILENAME]) {
+        try {
+          const file = new fsMod.File(fsMod.Paths.document, filename);
+          if (file.exists) {
+            file.delete();
+          }
+        } catch {
+          // 忽略删除异常
+        }
+      }
+    }
+    logWarn('diagnostics', 'logs_cleared', '清空诊断日志', { before });
+  });
 }
 
 export function subscribeDiagnosticLogs(listener: DiagnosticListener): () => void {
@@ -631,51 +553,24 @@ export function subscribeDiagnosticLogs(listener: DiagnosticListener): () => voi
   };
 }
 
-export function buildDiagnosticsFilename(now: Date = new Date()): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  const datePart = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  const timePart = `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-  return `ZeroTally-diagnostics-${datePart}-${timePart}.json`;
-}
-
 /**
  * 构建可供发送排查的结构化诊断日志 JSON 导出包（已自动脱敏凭据与卡号，含操作前后状态与金额变化）。
  */
 export function buildDiagnosticsExportArtifact(
   snapshot: DiagnosticExportSnapshot,
-  now: Date = new Date()
+  now: Date = new Date(),
 ): {
   filename: string;
   mimeType: string;
   content: string;
   entryCount: number;
 } {
-  const currentEntries = getDiagnosticEntries();
-  const payload = {
-    app: 'ZeroTally',
-    kind: 'diagnostics',
-    schemaVersion: 1,
-    exportedAt: now.toISOString(),
-    environment: {
-      appVersion: snapshot.appVersion,
-      platform: snapshot.platform,
-      osVersion: snapshot.osVersion ?? null,
-      dbSchemaVersion: snapshot.schemaVersion,
-    },
-    config: snapshot.config,
-    dbStats: snapshot.dbStats ?? null,
-    categorySummary: snapshot.categorySummary ?? null,
-    extra: snapshot.extra ? sanitizeDiagnosticData(snapshot.extra) : null,
-    stats: getDiagnosticStats(),
-    entries: currentEntries,
-  };
-
-  return {
-    filename: buildDiagnosticsFilename(now),
-    mimeType: 'application/json',
-    content: `${JSON.stringify(payload, null, 2)}\n`,
-    entryCount: currentEntries.length,
-  };
+  return buildDiagnosticsExportArtifactFromEntries(
+    getDiagnosticEntries(),
+    getDiagnosticStats(),
+    snapshot,
+    now,
+  );
 }
 
 /**
@@ -683,27 +578,13 @@ export function buildDiagnosticsExportArtifact(
  */
 export function formatDiagnosticsPlainText(
   snapshot: DiagnosticExportSnapshot,
-  maxLines: number = 120
+  maxLines: number = 120,
 ): string {
-  const currentEntries = getDiagnosticEntries().slice(-maxLines);
-  const headerLines = [
-    `ZeroTally 诊断日志 (v${snapshot.appVersion} | ${snapshot.platform}${snapshot.osVersion ? ` ${snapshot.osVersion}` : ''} | DB v${snapshot.schemaVersion})`,
-    `导出时间: ${new Date().toISOString()} | 记录总数: ${entries.length} (展示最近 ${currentEntries.length} 条)`,
-  ];
-  if (snapshot.categorySummary) {
-    const c = snapshot.categorySummary;
-    headerLines.push(
-      `分类状态: 总计 ${c.totalCount} (一级 ${c.rootCount} / 二级 ${c.childCount} / 停用 ${c.archivedCount}) | seededVersion=${c.seededVersion ?? 'null'}`
-    );
-  }
-  headerLines.push('---');
-
-  const bodyLines = currentEntries.map((item) => {
-    const dataText = item.data ? ` ${JSON.stringify(item.data)}` : '';
-    return `[${item.ts}] [${item.level.toUpperCase()}] [${item.module}:${item.event}] ${item.message}${dataText}`;
-  });
-
-  return [...headerLines, ...bodyLines].join('\n');
+  return formatDiagnosticsPlainTextFromEntries(
+    entries.length,
+    getDiagnosticEntries().slice(-maxLines),
+    snapshot,
+  );
 }
 
 /** 仅供单元测试重置内部状态 */
@@ -715,6 +596,7 @@ export function __resetDiagnosticsForTests(): void {
   policyReady = false;
   hydratePromise = null;
   seqCounter = 0;
+  diskIoQueue = Promise.resolve();
   if (persistTimer !== null) {
     clearTimeout(persistTimer);
     persistTimer = null;

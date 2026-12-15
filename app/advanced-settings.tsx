@@ -10,7 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import { getDatabaseStats, resetDatabase, type DatabaseStats } from '../src/db/seed';
 import { syncDailyReminderSchedule } from '../src/features/reminders/native-reminder';
-import { getDailyReminderConfig } from '../src/features/reminders/repository';
+import { getDailyReminderConfig } from '../src/features/reminders';
 import { clearAutoBackupPending } from '../src/features/cloud-backup/service';
 import { EXPORT_SCHEMA_VERSION } from '../src/features/export/formatter';
 import {
@@ -25,7 +25,7 @@ import {
 } from '../src/features/export/service';
 import type { ValidatedLedgerImport } from '../src/features/export/types';
 import { ClearLedgerDialog } from '../src/features/settings/components/ClearLedgerDialog';
-import { getDiagnosticConfig } from '../src/features/settings/repository';
+import { getDiagnosticConfig } from '../src/features/settings';
 import { logWarn } from '../src/shared/diagnostics/logger';
 import {
   hapticLight,

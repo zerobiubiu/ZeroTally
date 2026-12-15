@@ -6,7 +6,7 @@ import {
   depositMaturityDate,
   formatAnnualRatePercent,
   isFixedDeposit,
-} from './interest-rules';
+} from './rules/interest-rules';
 
 describe('欠款 / 借出按日单利（实际天数/365，四舍五入到分）', () => {
   it('双端含当日计天；起息日前应计为 0', () => {

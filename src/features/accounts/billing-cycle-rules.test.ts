@@ -10,7 +10,7 @@ import {
   formatStatementDayRuleLabel,
   shiftStatementDate,
   statementDateForMonth,
-} from './billing-cycle-rules';
+} from './rules/billing-cycle-rules';
 
 describe('信用账期归属规则（出账日当天消费归下一期）', () => {
   it('普通日归当月出账期，出账日当天归下一期', () => {
@@ -175,5 +175,14 @@ describe('还款抵扣规则（指定账期优先，其余最早账期优先）'
     const result = allocateRepaymentToCycles(withRefund, 10000);
     expect(result[0]!.remainingCents).toBe(0);
     expect(result[1]!.remainingCents).toBe(10000);
+  });
+
+  it('短月出账日传入原始 statementDay 时，还款日不会误提前整月到出账当天', () => {
+    // statementDay=31, repaymentDay=30：正常为次月 30 日；2 月出账日钳制为 02-28，应仍为 03-30
+    expect(dueDateForBillingCycle('2026-02-28', 30, 31)).toBe('2026-03-30');
+    // statementDay=31, repaymentDay=31：小月出账日钳制为 04-30，应仍为次月 05-31
+    expect(dueDateForBillingCycle('2026-04-30', 31, 31)).toBe('2026-05-31');
+    // statementDay=5, repaymentDay=25：同月还款保持不变
+    expect(dueDateForBillingCycle('2026-02-05', 25, 5)).toBe('2026-02-25');
   });
 });

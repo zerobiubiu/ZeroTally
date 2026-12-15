@@ -30,7 +30,7 @@
 
 # ZeroTally
 
-ZeroTally `v2.14.0` 是面向 Android 的本地离线个人记账与资产管理应用，基于 React Native（Expo SDK 58 + TypeScript + Expo Router + `expo-sqlite`）开发，采用 MIT 协议开源。
+ZeroTally `v2.14.1` 是面向 Android 的本地离线个人记账与资产管理应用，基于 React Native（Expo SDK 58 + TypeScript + Expo Router + `expo-sqlite`）开发，采用 MIT 协议开源。
 
 应用围绕五项工程与交互约束构建：
 
@@ -66,7 +66,7 @@ ZeroTally `v2.14.0` 是面向 Android 的本地离线个人记账与资产管理
 
 | 模块 | 能力范围 | 关键业务口径与实现位置 |
 | --- | --- | --- |
-| 支出、收入与关联退款 | 二级分类网格（18 个一级预设 + 64 个二级预设）、内置整数分加减计算键盘与账户 22px 品牌 logo 直选条、四层分类账户记忆、单行手指处竖向长按菜单（按住滑选或松手定格点选）与左滑「修改/复制/删除/退款」类型感知菜单（支持全额、部分、多次与超额退款）、单日小计点按切换「收支 / 结余」；明细行固定 60dp 两行 2×2（左下时间 / 补记 / 退款状态，右下动账账户） | 金额全程整数「分」存储；周期总览退款抵扣净支出，单日小计归入当日收入；删原支出同事务连带删退款并回滚余额（[src/features/transactions/](src/features/transactions/)） |
+| 支出、收入与关联退款 | 二级分类网格（19 个一级预设：14 支出 + 5 收入，80 个二级预设，共 99 项）、内置整数分加减计算键盘与账户 22px 品牌 logo 直选条、四层分类账户记忆、单行手指处竖向长按菜单（按住滑选或松手定格点选）与左滑「修改/复制/删除/退款/追加退款」类型感知菜单（支持全额、部分、多次与超额退款）、单日小计点按切换「收支 / 结余」；明细行固定 60dp 两行 2×2（左下时间 / 补记 / 退款状态，右下动账账户） | 金额全程整数「分」存储；周期总览退款抵扣净支出，单日小计归入当日收入；删原支出同事务连带删退款并回滚余额（[src/features/transactions/](src/features/transactions/)） |
 | 转账与负债还款 | 任意两账户转账并排聚焦双卡、实时余额预览与一键互换；独立负债还款页支持「资产转入还款」与「无账户直接还款」 | 转账与还款均原子联动关联账户余额，且不计入月度收支统计（[app/record.tsx](app/record.tsx)、[app/repayment.tsx](app/repayment.tsx)） |
 | 多维搜索与懒加载分页 | 设置侧栏直达搜索页，支持关键词（备注/对方/分类/账户）、交易类型、分类（含二级）、账户、日期区间与金额区间组合筛选；明细首页与账户详情均采用 90% 触底懒加载（40 条/页） | 搜索条件全量参数化绑定并对 `LIKE` 通配符转义；分页查询解除单账户千笔截断上限，周期汇总在 SQL 层直接聚合（[app/search.tsx](app/search.tsx)、[src/features/transactions/pagination-rules.ts](src/features/transactions/pagination-rules.ts)） |
 | 资产与负债账户 | 六模板类型（信用/资金/投资理财/储值/欠款/借出，创建后锁定）四分组展示、信用置顶、组内长按拖拽排序；无描边分组式新增/编辑表单（账户信息全模板可填、名称智能默认、卡号 4 位分组、内嵌 10 组全彩/线框 1:1 图标面板、`计入总资产`/`计入净资产`/`记账时可选` 三开关层级）；账户详情大卡右上角「账户信息 ›」直达独立账户信息二级页（单行/整组一键复制）；信用卡账期卡支持左右滑动切期，点开进入「账期详情」二级页（含消费/退款/还款明细、「去还这一期」及逐卡「出账日当天消费」归属切换），支持分账期还款与手续费、欠款/借出利息与对方子账、固定存款与到期提醒；账户详情支持单账户统计看板、上滑吸顶小卡（信用有欠款柔和「还款」+ 主色「记一笔」、无欠款与普通资产主色「记一笔」，大卡保留「平账」且底部恒留「记一笔」）、平账（默认仅调余额，可选勾选「生成平账记录」经记一笔同款二级分类页选择并记忆分类）、归档与三重验证级联删除；净资产卡直达资产变化趋势页 | 负债欠款存为负净值；总资产按 `includeInTotalAssets` 统计非负余额，净资产与总负债按 `includeInNetWorth` 汇总（净资产 ⊆ 总资产），归档账户一律排除（[src/features/accounts/](src/features/accounts/)、[app/account-info.tsx](app/account-info.tsx)、[app/credit-cycle-detail.tsx](app/credit-cycle-detail.tsx)、[app/asset-trend.tsx](app/asset-trend.tsx)、[app/account-dashboard.tsx](app/account-dashboard.tsx)） |
@@ -78,8 +78,8 @@ ZeroTally `v2.14.0` 是面向 Android 的本地离线个人记账与资产管理
 
 | 模块 | 能力范围 | 关键边界与实现位置 |
 | --- | --- | --- |
-| 个性化隐私与安全中心 | 独立组合配置应用启动锁、系统生物识别验证、4-6 位加盐哈希 PIN、后台超时重锁（`0/30/60/300` 秒）、防截屏与后台隐私遮罩、默认隐藏金额与总览卡小眼睛开关 | 全部安全项默认关闭；PIN 仅以加盐多轮 SHA-256 存入 `expo-secure-store`，绝不落入 SQLite（[app/security.tsx](app/security.tsx)、[src/features/security/](src/features/security/)） |
-| 本地备份与多点云备份 | 本地导出/校验预览/原子覆盖导入 Schema v8 JSON 备份、4 位验证码清空账本；云备份支持自由添加与独立启停多个 WebDAV（默认强制 HTTPS）与 Google Drive（OAuth 2.0 PKCE `S256` + `drive.file` 最小权限）备份点，账本变动始终自动滚动同步固定单文件（`ZeroTally-auto.json`）至各启用备份区，手动备份并发生成时间戳快照（不设保留上限，由用户自主管理） | 恢复快照与清空账本自动抑制回传防循环覆盖；各备份点密码与 OAuth Token 按端点独立经硬件加密凭据仓储隔离，并兼容迁移旧版单通道配置（[app/advanced-settings.tsx](app/advanced-settings.tsx)、[app/cloud-backup.tsx](app/cloud-backup.tsx)） |
+| 个性化隐私与安全中心 | 独立组合配置应用启动锁、系统生物识别验证、4-6 位加盐 PBKDF2 PIN（含阶梯防爆破锁定）、后台超时重锁（`0/30/60/300` 秒）、防截屏与后台隐私遮罩、默认隐藏金额与总览/趋势页小眼睛开关 | 全部安全项默认关闭且仅存本机不随备份迁移；关闭锁或修改 PIN 前强制校验当前身份；PIN 经 PBKDF2-HMAC-SHA256 派生后存入 `expo-secure-store`，绝不落入 SQLite（[app/security.tsx](app/security.tsx)、[src/features/security/](src/features/security/)） |
+| 本地备份与多点云备份 | 本地导出/校验预览/原子覆盖导入 Schema v8 JSON 备份、4 位验证码清空账本；云备份支持自由添加与独立启停多个 WebDAV（默认强制 HTTPS，HTTP 仅限局域网内网地址）与 Google Drive（OAuth 2.0 PKCE `S256` + `drive.file` 最小权限）备份点，账本变动始终自动滚动同步固定单文件（`ZeroTally-auto.json`）至各启用备份区，手动备份并发生成时间戳快照（不设保留上限，由用户自主管理） | 云备份与隐私安全配置仅存本机不随 JSON 备份迁移；恢复快照与清空账本自动抑制回传防循环覆盖；各备份点密码与 OAuth Token 按端点独立经硬件加密凭据仓储隔离，并兼容迁移旧版单通道配置（[app/advanced-settings.tsx](app/advanced-settings.tsx)、[app/cloud-backup.tsx](app/cloud-backup.tsx)） |
 | 可选月度预算 | 设置按需开启月总预算、预警阈值与一级支出分类月预算，开启后在明细按月总览卡底部展示单行轻量进度条 | 默认关闭零干扰；按当月扣退款后的净支出实时判定安全/预警/超支状态（[app/budgets.tsx](app/budgets.tsx)、[src/features/budgets/](src/features/budgets/)） |
 | 周期账单与房贷中心 | 设置侧栏一级入口，支持固定周期自动/手动幂等入账、弹性月薪（提前/延时到账及扣款/补贴实发核算）、等额本息/等额本金房贷（完整剩余还款计划、月供撤回、同月重复/超过还款日/本月已有同类支出的入账前提醒）与提前还款精确试算（应结利息、次月新月供本息拆解、省息对比）及信用卡账单/还款日历；主界面总览下直达已到日未入账的固定支出/房贷快捷入账 | 计划存于 `app_settings` 零 Schema 侵入；周期键幂等防重，入账委托核心交易服务原子联动余额，撤回按入账快照删除流水并恢复本金/期数（[app/recurring.tsx](app/recurring.tsx)、[app/mortgage-schedule.tsx](app/mortgage-schedule.tsx)、[src/features/recurring/](src/features/recurring/)） |
 | 可选报销追踪 | 设置按需开启报销中心，挑选近期支出标记待报销，支持「关联退款抵扣原支出」或「独立报销收入」双口径核销入账；开启后在交易详情附单行报销入口 | 默认关闭零干扰；原支出被删除时自动清理失效报销索引（[app/reimbursements.tsx](app/reimbursements.tsx)、[src/features/reimbursement/](src/features/reimbursement/)） |
@@ -111,7 +111,7 @@ sha256sum -c ZeroTally-v<version>-android.apk.sha256
 
 | 类别 | 选型与要求 | 说明 |
 | --- | --- | --- |
-| 应用框架 | React Native `0.88.1` + Expo SDK `58` + Expo Router `58` + React `19.3` | 文件路由、手势导航与三项原生 Expo Config Plugin（[app.json](app.json)） |
+| 应用框架 | React Native `0.88.1` + Expo SDK `58` + Expo Router `58` + React `19.3` | 文件路由、手势导航与四项原生 Expo Config Plugin（[app.json](app.json)） |
 | 语言与校验 | TypeScript `6` + ESLint `9` + Vitest `5` | 使用 Node 内置 `node:sqlite` 运行数据库、规则与服务层全量单测 |
 | 本地存储与安全 | `expo-sqlite` + `expo-secure-store` + `expo-local-authentication` + `expo-screen-capture` + `expo-notifications` | 参数化 SQL 绑定、单一事务抽象与硬件加密凭据隔离（[src/db/types.ts](src/db/types.ts)） |
 | 包管理器 | Bun `1.2+`（验证环境 `1.4.5`） | 通过 [bunfig.toml](bunfig.toml) 开启 `linker = "hoisted"` 适配 RN 与 CMake |
@@ -219,10 +219,10 @@ ZeroTally/
 │   ├── shared/                  # 金额分工具、日期工具、FNV-1a 校验、触觉反馈、原子 UI 与错误边界
 │   └── theme/                   # 浅/深色语义令牌与 DESIGN.md 设计规范
 ├── assets/                      # 应用图标、Android 三层自适应图标与品牌矢量源图
-├── plugins/                     # Expo Config Plugin（CMake 短路径、严格签名与 R8、原生 4x2 小组件）
+├── plugins/                     # Expo Config Plugin（CMake 短路径、严格签名与 R8、原生 4x2 小组件、Android 安全加固）
 ├── scripts/                     # 版本一致性门禁、仓库外 Keystore 生成与本地 APK 构建脚本
 ├── .github/workflows/           # GitHub Actions CI 与严格签名 Release APK 自动发包流水线
-└── docs/                        # 架构说明、技术决策、72 份演进变更记录、排查文档与预览资源
+└── docs/                        # 架构说明、技术决策、87 份演进变更记录、排查文档与预览资源
 ```
 
 ---
@@ -308,7 +308,7 @@ ZeroTally/
 仓库配置了两套最小权限 GitHub Actions 工作流：
 
 - **持续校验（[.github/workflows/ci.yml](.github/workflows/ci.yml)）**：推送至 `main` 或发起 Pull Request 时运行 `bun install --frozen-lockfile` 与 `bun run verify`。
-- **Release APK 自动发包（[.github/workflows/release-apk.yml](.github/workflows/release-apk.yml)）**：推送 `v*` 标签（如 `v2.14.0`）时，自动完成质量门禁、`expo prebuild`、严格正式签名门禁检查、R8 瘦身编译、`apksigner` 验签、生成 `.sha256` 校验文件，并按 [CHANGELOG.md](CHANGELOG.md) 对应版本节创建或更新 GitHub Release。
+- **Release APK 自动发包（[.github/workflows/release-apk.yml](.github/workflows/release-apk.yml)）**：推送 `v*` 标签（如 `v2.14.1`）时，自动完成质量门禁、`expo prebuild`、严格正式签名门禁检查、R8 瘦身编译、`apksigner` 验签、生成 `.sha256` 校验文件，并按 [CHANGELOG.md](CHANGELOG.md) 对应版本节创建或更新 GitHub Release。
 
 <details>
 <summary>正式发布签名门禁配置（Tag 发布必需的 4 项 Actions Secrets）</summary>

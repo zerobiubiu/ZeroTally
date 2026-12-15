@@ -1,21 +1,11 @@
 /**
  * 约束简报（Workflow B / C）：
  * - 隐藏式问题复现与诊断日志中心（连点关于页或侧栏底部版本号 5 次解锁，默认零打扰普通用户）
- * - 视觉语言严格对齐 v2.0.0 设置页：surfaceGrouped 画布 + SurfaceCard 无描边圆角卡片 + SectionHeader + SettingSwitchRow / SettingLinkRow + OptionChip
  * - 隐私安全底线：日志仅存本机，自动脱敏密码/PIN/凭据/完整卡号；包含操作前后状态、金额变化与单条聚合的过程步骤链
  */
-import Constants from 'expo-constants';
 import { Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Clipboard,
-  Platform,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import { CURRENT_SCHEMA_VERSION } from '../src/db/schema';
@@ -34,7 +24,18 @@ import {
   getAppSetting,
   getDiagnosticConfig,
   setDiagnosticConfig,
-} from '../src/features/settings/repository';
+} from '../src/features/settings';
+import { copyTextToClipboard } from '../src/shared/clipboard/clipboard';
+import {
+  DiagnosticLogTimelineSection,
+  DiagnosticStatsCard,
+  formatDiagnosticBytes,
+  type DiagnosticFilterLevel,
+} from '../src/shared/diagnostics/DiagnosticLogTimeline';
+import {
+  filterDiagnosticEntries,
+  listPresentDiagnosticModules,
+} from '../src/shared/diagnostics/filter-rules';
 import {
   buildDiagnosticsExportArtifact,
   clearDiagnosticLogs,
@@ -51,12 +52,7 @@ import {
   type DiagnosticConfig,
   type DiagnosticEntry,
   type DiagnosticExportSnapshot,
-  type DiagnosticLevel,
 } from '../src/shared/diagnostics/types';
-import {
-  filterDiagnosticEntries,
-  listPresentDiagnosticModules,
-} from '../src/shared/diagnostics/filter-rules';
 import {
   hapticLight,
   hapticSelection,
@@ -71,66 +67,20 @@ import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SectionHeader } from '../src/shared/ui/SectionHeader';
 import { SettingLinkRow, SettingSwitchRow } from '../src/shared/ui/SettingRow';
 import { SurfaceCard } from '../src/shared/ui/SurfaceCard';
+import { getAppVersion } from '../src/shared/version/app-version';
 import { useTheme } from '../src/theme/theme-context';
 
-type FilterLevel = 'all' | DiagnosticLevel;
-
-const MODULE_LABELS: Readonly<Record<string, string>> = {
-  accounts: '账户',
-  transactions: '账目',
-  'quick-record': '快捷记账',
-  categories: '分类',
-  budgets: '预算',
-  recurring: '周期账单',
-  reimbursement: '报销',
-  reminders: '提醒',
-  security: '安全',
-  'cloud-backup': '云备份',
-  export: '导出导入',
-  settings: '设置',
-  diagnostics: '诊断',
-  db: '数据库',
-  app: '应用',
-};
-
-const FILTER_OPTIONS: readonly { value: FilterLevel; label: string }[] = [
-  { value: 'all', label: '全部' },
-  { value: 'error', label: '错误' },
-  { value: 'warn', label: '警告' },
-  { value: 'info', label: '信息' },
-  { value: 'debug', label: '调试' },
-];
-
 const MAX_PREVIEW_ENTRIES = 120;
-
-function formatShortTime(iso: string): string {
-  const idx = iso.indexOf('T');
-  if (idx === -1) {
-    return iso;
-  }
-  return iso.slice(idx + 1, idx + 13);
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) {
-    const mb = bytes / (1024 * 1024);
-    return `${Number.isInteger(mb) ? mb : mb.toFixed(1)} MB`;
-  }
-  if (bytes >= 1024) {
-    return `${Math.round(bytes / 1024)} KB`;
-  }
-  return `${bytes} B`;
-}
 
 export default function DiagnosticsScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { db, revision, notifyChange } = useDatabase();
-  const appVersion = Constants.expoConfig?.version ?? '2.4.0';
+  const appVersion = getAppVersion();
 
   const [config, setConfig] = useState<DiagnosticConfig>(DEFAULT_DIAGNOSTIC_CONFIG);
   const [entries, setEntries] = useState<readonly DiagnosticEntry[]>(() => getDiagnosticEntries());
-  const [filterLevel, setFilterLevel] = useState<FilterLevel>('all');
+  const [filterLevel, setFilterLevel] = useState<DiagnosticFilterLevel>('all');
   const [filterModule, setFilterModule] = useState<string>('all');
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
   const [dbStats, setDbStats] = useState<DatabaseStats | undefined>(undefined);
@@ -148,7 +98,6 @@ export default function DiagnosticsScreen(): React.JSX.Element {
     icon: string;
   } | null>(null);
 
-  // 订阅实时日志缓冲变化
   useEffect(() => {
     return subscribeDiagnosticLogs(() => {
       setEntries(getDiagnosticEntries());
@@ -250,12 +199,19 @@ export default function DiagnosticsScreen(): React.JSX.Element {
     }
   };
 
+  useEffect(() => {
+    if (!copiedBanner) {
+      return;
+    }
+    const timer = setTimeout(() => setCopiedBanner(false), 2400);
+    return () => clearTimeout(timer);
+  }, [copiedBanner]);
+
   const handleCopyPlainText = () => {
     hapticLight();
     const text = formatDiagnosticsPlainText(buildSnapshot());
-    Clipboard.setString(text);
+    copyTextToClipboard(text);
     setCopiedBanner(true);
-    setTimeout(() => setCopiedBanner(false), 2400);
   };
 
   const handleConfirmClear = async () => {
@@ -279,19 +235,6 @@ export default function DiagnosticsScreen(): React.JSX.Element {
     };
   }, [entries, filterLevel, filterModule]);
 
-  const getLevelPalette = (level: DiagnosticLevel) => {
-    switch (level) {
-      case 'error':
-        return { bg: theme.colors.expenseSubtle, fg: theme.colors.expenseTextOnSubtle, label: 'ERR' };
-      case 'warn':
-        return { bg: theme.colors.warningSubtle, fg: theme.colors.warningTextOnSubtle, label: 'WARN' };
-      case 'info':
-        return { bg: theme.colors.actionSurface, fg: theme.colors.actionTextOnSubtle, label: 'INFO' };
-      default:
-        return { bg: theme.colors.chipInactive, fg: theme.colors.textMuted, label: 'DBG' };
-    }
-  };
-
   return (
     <SafeScreen edges={['left', 'right']} style={{ backgroundColor: theme.colors.surfaceGrouped }}>
       <Stack.Screen options={{ title: '诊断日志' }} />
@@ -313,75 +256,14 @@ export default function DiagnosticsScreen(): React.JSX.Element {
           <InlineNotice tone="success" text="已复制最近诊断日志摘要到剪贴板" />
         ) : null}
 
-        {/* 当前运行状态快照 */}
-        <SurfaceCard padding="md">
-          <View style={styles.statsGrid}>
-            <View style={styles.statCell}>
-              <Text style={[styles.statValue, { color: theme.colors.text }]}>{stats.total}</Text>
-              <Text style={[styles.statLabel, { color: theme.colors.textMuted }]}>日志总数</Text>
-            </View>
-            <View style={styles.statCell}>
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                style={[styles.statValue, { color: theme.colors.text }]}
-              >
-                {formatBytes(stats.bytes)}
-              </Text>
-              <Text style={[styles.statLabel, { color: theme.colors.textMuted }]}>占用容量</Text>
-            </View>
-            <View style={styles.statCell}>
-              <Text
-                style={[
-                  styles.statValue,
-                  { color: stats.errorCount > 0 ? theme.colors.expense : theme.colors.text },
-                ]}
-              >
-                {stats.errorCount}
-              </Text>
-              <Text style={[styles.statLabel, { color: theme.colors.textMuted }]}>错误</Text>
-            </View>
-            <View style={styles.statCell}>
-              <Text
-                style={[
-                  styles.statValue,
-                  { color: stats.warnCount > 0 ? theme.colors.warning : theme.colors.text },
-                ]}
-              >
-                {stats.warnCount}
-              </Text>
-              <Text style={[styles.statLabel, { color: theme.colors.textMuted }]}>警告</Text>
-            </View>
-          </View>
+        <DiagnosticStatsCard
+          stats={stats}
+          categorySummary={categorySummary}
+          appVersion={appVersion}
+          schemaVersion={CURRENT_SCHEMA_VERSION}
+          transactionCount={dbStats?.transactionCount}
+        />
 
-          {categorySummary ? (
-            <View
-              style={[
-                styles.snapshotBox,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderRadius: theme.radius.sm,
-                  marginTop: 12,
-                  paddingHorizontal: 10,
-                  paddingVertical: 8,
-                },
-              ]}
-            >
-              <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>
-                分类快照：共 {categorySummary.totalCount} 项（一级 {categorySummary.rootCount} /
-                二级 {categorySummary.childCount} / 停用 {categorySummary.archivedCount}）· 种子标记{' '}
-                {categorySummary.seededVersion ?? '未写入'}
-              </Text>
-              <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
-                v{appVersion} · {Platform.OS} {String(Platform.Version)} · Schema v
-                {CURRENT_SCHEMA_VERSION}
-                {dbStats ? ` · 账目 ${dbStats.transactionCount} 笔` : ''}
-              </Text>
-            </View>
-          ) : null}
-        </SurfaceCard>
-
-        {/* 记录选项 */}
         <View>
           <SectionHeader title="采集与自动清理" />
           <SurfaceCard>
@@ -417,9 +299,7 @@ export default function DiagnosticsScreen(): React.JSX.Element {
                 ))}
               </View>
 
-              <Text style={[styles.policyLabel, { color: theme.colors.textMuted }]}>
-                保留天数
-              </Text>
+              <Text style={[styles.policyLabel, { color: theme.colors.textMuted }]}>保留天数</Text>
               <View style={styles.chipRow}>
                 {DIAGNOSTIC_RETENTION_DAYS_OPTIONS.map((value) => (
                   <OptionChip
@@ -441,7 +321,7 @@ export default function DiagnosticsScreen(): React.JSX.Element {
                 {DIAGNOSTIC_MAX_BYTES_OPTIONS.map((value) => (
                   <OptionChip
                     key={value}
-                    label={value === 0 ? '不限' : formatBytes(value)}
+                    label={value === 0 ? '不限' : formatDiagnosticBytes(value)}
                     selected={config.maxBytes === value}
                     onPress={() => {
                       hapticSelection();
@@ -457,7 +337,6 @@ export default function DiagnosticsScreen(): React.JSX.Element {
           </SurfaceCard>
         </View>
 
-        {/* 导出与维护 */}
         <View>
           <SectionHeader title="导出与清理" />
           <SurfaceCard>
@@ -494,170 +373,17 @@ export default function DiagnosticsScreen(): React.JSX.Element {
           </SurfaceCard>
         </View>
 
-        {/* 日志时间线预览 */}
-        <View>
-          <SectionHeader
-            title={
-              totalMatchedCount > filteredEntries.length
-                ? `最近日志（共 ${totalMatchedCount} 条，展示最新 ${filteredEntries.length} 条）`
-                : `最近日志（共 ${totalMatchedCount} 条）`
-            }
-          />
-
-          <View style={[styles.chipRow, { paddingBottom: 10 }]}>
-            {FILTER_OPTIONS.map((opt) => (
-              <OptionChip
-                key={opt.value}
-                label={opt.label}
-                selected={filterLevel === opt.value}
-                onPress={() => {
-                  hapticSelection();
-                  setFilterLevel(opt.value);
-                }}
-              />
-            ))}
-          </View>
-
-          {moduleOptions.length > 1 ? (
-            <View style={[styles.chipRow, { paddingBottom: 10 }]}>
-              <OptionChip
-                label="全部模块"
-                selected={filterModule === 'all'}
-                onPress={() => {
-                  hapticSelection();
-                  setFilterModule('all');
-                }}
-              />
-              {moduleOptions.map((mod) => (
-                <OptionChip
-                  key={mod}
-                  label={MODULE_LABELS[mod] ?? mod}
-                  selected={filterModule === mod}
-                  onPress={() => {
-                    hapticSelection();
-                    setFilterModule(mod);
-                  }}
-                />
-              ))}
-            </View>
-          ) : null}
-
-          <SurfaceCard>
-            {filteredEntries.length === 0 ? (
-              <View style={styles.emptyBox}>
-                <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.sm }}>
-                  暂无匹配级别与模块的诊断记录
-                </Text>
-              </View>
-            ) : (
-              filteredEntries.map((item, idx) => {
-                const palette = getLevelPalette(item.level);
-                const isExpanded = Boolean(expandedIds[item.id]);
-                const hasData = Boolean(item.data && Object.keys(item.data).length > 0);
-                return (
-                  <Pressable
-                    key={item.id}
-                    onPress={() => {
-                      if (!hasData) {
-                        return;
-                      }
-                      hapticSelection();
-                      setExpandedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }));
-                    }}
-                    style={[
-                      styles.logRow,
-                      {
-                        borderBottomColor: theme.colors.divider,
-                        borderBottomWidth: idx < filteredEntries.length - 1 ? 1 : 0,
-                      },
-                    ]}
-                  >
-                    <View style={styles.logHeader}>
-                      <View
-                        style={[
-                          styles.levelBadge,
-                          { backgroundColor: palette.bg, borderRadius: 6 },
-                        ]}
-                      >
-                        <Text style={{ color: palette.fg, fontSize: 10, fontWeight: '600' }}>
-                          {palette.label}
-                        </Text>
-                      </View>
-                      <Text
-                        numberOfLines={1}
-                        style={{
-                          flex: 1,
-                          color: theme.colors.textSecondary,
-                          fontSize: 11,
-                          fontWeight: '600',
-                        }}
-                      >
-                        {item.module}:{item.event}
-                      </Text>
-                      <Text
-                        style={[
-                          styles.tabular,
-                          { color: theme.colors.textMuted, fontSize: 11 },
-                        ]}
-                      >
-                        {formatShortTime(item.ts)}
-                      </Text>
-                    </View>
-
-                    <Text
-                      style={{
-                        color: theme.colors.text,
-                        fontSize: 13,
-                        marginTop: 4,
-                        lineHeight: 18,
-                      }}
-                    >
-                      {item.message}
-                    </Text>
-
-                    {hasData ? (
-                      isExpanded ? (
-                        <View
-                          style={[
-                            styles.dataBox,
-                            {
-                              backgroundColor: theme.colors.surface,
-                              borderRadius: 8,
-                              marginTop: 6,
-                              padding: 8,
-                            },
-                          ]}
-                        >
-                          <Text
-                            selectable
-                            style={{
-                              color: theme.colors.textSecondary,
-                              fontSize: 11,
-                              lineHeight: 16,
-                            }}
-                          >
-                            {JSON.stringify(item.data, null, 2)}
-                          </Text>
-                        </View>
-                      ) : (
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            color: theme.colors.textMuted,
-                            fontSize: 11,
-                            marginTop: 3,
-                          }}
-                        >
-                          {JSON.stringify(item.data)}
-                        </Text>
-                      )
-                    ) : null}
-                  </Pressable>
-                );
-              })
-            )}
-          </SurfaceCard>
-        </View>
+        <DiagnosticLogTimelineSection
+          totalMatchedCount={totalMatchedCount}
+          filteredEntries={filteredEntries}
+          filterLevel={filterLevel}
+          filterModule={filterModule}
+          moduleOptions={moduleOptions}
+          expandedIds={expandedIds}
+          onChangeFilterLevel={setFilterLevel}
+          onChangeFilterModule={setFilterModule}
+          onToggleExpand={(id) => setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }))}
+        />
       </ScrollView>
 
       <ActionSheet
@@ -708,60 +434,8 @@ export default function DiagnosticsScreen(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  statsGrid: {
-    flexDirection: 'row',
-  },
-  statCell: {
-    flex: 1,
-    alignItems: 'center',
-  },
-  statValue: {
-    fontSize: 22,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  statLabel: {
-    fontSize: 12,
-    marginTop: 2,
-  },
-  snapshotBox: {},
-  emptyBox: {
-    paddingVertical: 28,
-    alignItems: 'center',
-  },
-  logRow: {
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-  },
-  logHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  levelBadge: {
-    paddingHorizontal: 6,
-    paddingVertical: 2,
-  },
-  dataBox: {},
-  tabular: {
-    fontVariant: ['tabular-nums'],
-  },
-  policyBlock: {
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingTop: 12,
-    paddingBottom: 14,
-  },
-  policyLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  chipRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
+  flex: { flex: 1 },
+  policyBlock: { gap: 8, paddingHorizontal: 14, paddingVertical: 12 },
+  policyLabel: { fontSize: 12, fontWeight: '600' },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
 });

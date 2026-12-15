@@ -6,7 +6,7 @@ import {
   computeEffectiveDragOffset,
   computeRowShiftOffset,
   moveItemInArray,
-} from './drag-sort-rules';
+} from './rules/drag-sort-rules';
 
 describe('accounts 组内拖拽排序与边缘追随滚动规则', () => {
   it('手指靠近顶部或底部边缘时按距离二次曲线加速滚动，中部保持静止且不越界', () => {

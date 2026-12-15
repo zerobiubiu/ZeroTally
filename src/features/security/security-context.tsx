@@ -9,8 +9,10 @@ import {
   clearStoredPin,
   detectBiometricCapability,
   hasStoredPin,
+  readPinAttemptState,
+  resetPinAttemptState,
   saveStoredPin,
-  verifyStoredPin,
+  verifyStoredPinWithThrottle,
 } from './native-security';
 import {
   DEFAULT_PRIVACY_SECURITY_CONFIG,
@@ -18,7 +20,7 @@ import {
   PRIVACY_SECURITY_SETTING_KEY,
   shouldRelockAfterBackground,
 } from './rules';
-import type { BiometricCapability, PrivacySecurityConfig } from './types';
+import type { BiometricCapability, PinVerifyResult, PrivacySecurityConfig } from './types';
 
 interface SecurityContextValue {
   config: PrivacySecurityConfig;
@@ -27,16 +29,23 @@ interface SecurityContextValue {
   isLocked: boolean;
   isBackgroundShieldVisible: boolean;
   amountsHidden: boolean;
+  pinLockedUntilMs: number | null;
   toggleAmountsHidden: () => void;
   updateConfig: (patch: Partial<PrivacySecurityConfig>) => Promise<void>;
   unlockWithBiometric: () => Promise<{ success: boolean; error?: string }>;
-  unlockWithPin: (pin: string) => Promise<boolean>;
+  unlockWithPin: (pin: string) => Promise<PinVerifyResult>;
+  verifyIdentityWithBiometric: (promptMessage?: string) => Promise<{ success: boolean; error?: string }>;
+  verifyIdentityWithPin: (pin: string) => Promise<PinVerifyResult>;
   configurePin: (pin: string, options?: { enableAppLock?: boolean }) => Promise<void>;
   removePin: () => Promise<void>;
   lockNow: () => void;
 }
 
 const SecurityContext = createContext<SecurityContextValue | null>(null);
+
+function isBiometricUsable(bio: BiometricCapability): boolean {
+  return bio.hasHardware && bio.isEnrolled;
+}
 
 export function SecurityProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const { db, isReady, revision, notifyChange } = useDatabaseContext();
@@ -50,6 +59,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
   const [isLocked, setIsLocked] = useState(false);
   const [isBackgroundShieldVisible, setIsBackgroundShieldVisible] = useState(false);
   const [amountsHidden, setAmountsHidden] = useState(false);
+  const [pinLockedUntilMs, setPinLockedUntilMs] = useState<number | null>(null);
 
   const configRef = useRef(config);
   const backgroundedAtRef = useRef<number | null>(null);
@@ -69,27 +79,37 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
 
     let active = true;
     void (async () => {
-      const [rawConfig, pinExists, bio] = await Promise.all([
+      const [rawConfig, pinExists, bio, attemptState] = await Promise.all([
         getAppSetting(db, PRIVACY_SECURITY_SETTING_KEY),
         hasStoredPin(),
         detectBiometricCapability(),
+        readPinAttemptState(),
       ]);
       if (!active) {
         return;
       }
       const parsed = parsePrivacySecurityConfig(rawConfig);
+      const bioUsable = isBiometricUsable(bio);
       const effective: PrivacySecurityConfig = {
         ...parsed,
         hasPin: pinExists,
-        // 若既无 PIN 又无生物识别可用，安全降级关闭启动锁避免锁死
-        appLockEnabled: parsed.appLockEnabled && (pinExists || (parsed.biometricEnabled && bio.hasHardware)),
+        // 若既无 PIN 又无已录入的生物识别可用，安全降级关闭启动锁避免锁死
+        appLockEnabled: parsed.appLockEnabled && (pinExists || (parsed.biometricEnabled && bioUsable)),
       };
       setBiometric(bio);
       setConfig(effective);
+      configRef.current = effective;
       setAmountsHidden(effective.hideAmountsByDefault);
       setIsLocked(effective.appLockEnabled);
-      setReady(true);
+      setPinLockedUntilMs(
+        attemptState.lockedUntilMs && attemptState.lockedUntilMs > Date.now()
+          ? attemptState.lockedUntilMs
+          : null
+      );
       await applyScreenCaptureProtection(effective.preventScreenCapture);
+      if (active) {
+        setReady(true);
+      }
     })();
 
     return () => {
@@ -97,7 +117,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
     };
   }, [db, isReady]);
 
-  // 导入 / 恢复备份会直接改写配置表：随账本变动重读，避免旧内存配置回写覆盖
+  // 随本地配置变动同步（隐私锁已移出全量备份覆写白名单，仅反映本机真实变更）
   useEffect(() => {
     if (!db || !ready || revision === 0) {
       return;
@@ -109,12 +129,12 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
         hasStoredPin(),
       ]);
       const parsed = parsePrivacySecurityConfig(rawConfig);
+      const bioUsable = isBiometricUsable(biometric);
       const next: PrivacySecurityConfig = {
         ...parsed,
         hasPin: pinExists,
         appLockEnabled:
-          parsed.appLockEnabled &&
-          (pinExists || (parsed.biometricEnabled && biometric.hasHardware)),
+          parsed.appLockEnabled && (pinExists || (parsed.biometricEnabled && bioUsable)),
       };
       if (!active || JSON.stringify(next) === JSON.stringify(configRef.current)) {
         return;
@@ -133,7 +153,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
     return () => {
       active = false;
     };
-  }, [db, ready, revision, biometric.hasHardware]);
+  }, [db, ready, revision, biometric]);
 
   // 监听前后台切换：维护隐私遮罩与按超时策略自动重新锁定
   useEffect(() => {
@@ -181,7 +201,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
           event: 'privacy_security_config_updated',
           mergeInto: options?.mergeInto,
         });
-        notifyChange();
+        notifyChange({ skipAutoBackup: true });
       }
       await applyScreenCaptureProtection(next.preventScreenCapture);
     },
@@ -202,43 +222,64 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
     [persistConfig]
   );
 
-  const unlockWithBiometric = useCallback(async () => {
+  const verifyIdentityWithBiometric = useCallback(async (promptMessage?: string) => {
     if (authenticatingRef.current) {
       return { success: false };
     }
     authenticatingRef.current = true;
     try {
-      const result = await authenticateWithBiometrics({
-        promptMessage: '验证身份以解锁 ZeroTally',
+      return await authenticateWithBiometrics({
+        promptMessage: promptMessage ?? '验证身份以继续操作',
         allowDeviceFallback: !configRef.current.hasPin,
       });
-      if (result.success) {
-        logInfo('security', 'unlocked', '生物识别解锁成功', { method: 'biometric' });
-        backgroundedAtRef.current = null;
-        setIsLocked(false);
-      } else {
-        logWarn('security', 'unlock_failed', '生物识别解锁未通过', {
-          method: 'biometric',
-          reason: result.error ?? '用户取消',
-        });
-      }
-      return result;
     } finally {
       authenticatingRef.current = false;
     }
   }, []);
 
-  const unlockWithPin = useCallback(async (pin: string) => {
-    const ok = await verifyStoredPin(pin);
-    if (ok) {
-      logInfo('security', 'unlocked', '应用密码解锁成功', { method: 'app_password' });
+  const unlockWithBiometric = useCallback(async () => {
+    const result = await verifyIdentityWithBiometric('验证身份以解锁 ZeroTally');
+    if (result.success) {
+      logInfo('security', 'unlocked', '生物识别解锁成功', { method: 'biometric' });
       backgroundedAtRef.current = null;
+      await resetPinAttemptState();
+      setPinLockedUntilMs(null);
       setIsLocked(false);
     } else {
-      logWarn('security', 'unlock_failed', '应用密码解锁未通过', { method: 'app_password' });
+      logWarn('security', 'unlock_failed', '生物识别解锁未通过', {
+        method: 'biometric',
+        reason: result.error ?? '用户取消',
+      });
     }
-    return ok;
+    return result;
+  }, [verifyIdentityWithBiometric]);
+
+  const verifyIdentityWithPin = useCallback(async (pin: string): Promise<PinVerifyResult> => {
+    const result = await verifyStoredPinWithThrottle(pin);
+    setPinLockedUntilMs(
+      result.lockedUntilMs && result.lockedUntilMs > Date.now() ? result.lockedUntilMs : null
+    );
+    return result;
   }, []);
+
+  const unlockWithPin = useCallback(
+    async (pin: string): Promise<PinVerifyResult> => {
+      const result = await verifyIdentityWithPin(pin);
+      if (result.ok) {
+        logInfo('security', 'unlocked', '应用密码解锁成功', { method: 'app_password' });
+        backgroundedAtRef.current = null;
+        setIsLocked(false);
+      } else {
+        logWarn('security', 'unlock_failed', '应用密码解锁未通过', {
+          method: 'app_password',
+          failedCount: result.failedCount ?? 0,
+          remainingSeconds: result.remainingSeconds ?? 0,
+        });
+      }
+      return result;
+    },
+    [verifyIdentityWithPin]
+  );
 
   const configurePin = useCallback(
     async (pin: string, options?: { enableAppLock?: boolean }) => {
@@ -258,6 +299,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
         }),
         run: async (step) => {
           await saveStoredPin(pin);
+          setPinLockedUntilMs(null);
           step('保存应用密码哈希到硬件加密存储');
           await persistConfig(next, { mergeInto: step });
         },
@@ -268,7 +310,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
 
   const removePin = useCallback(async () => {
     const before = configRef.current;
-    const stillCanUnlock = before.biometricEnabled && biometric.hasHardware;
+    const stillCanUnlock = before.biometricEnabled && isBiometricUsable(biometric);
     const next: PrivacySecurityConfig = {
       ...before,
       hasPin: false,
@@ -285,6 +327,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
       }),
       run: async (step) => {
         await clearStoredPin();
+        setPinLockedUntilMs(null);
         step('清除硬件加密存储中的应用密码');
         await persistConfig(next, { mergeInto: step });
       },
@@ -292,7 +335,7 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
     if (!next.appLockEnabled) {
       setIsLocked(false);
     }
-  }, [biometric.hasHardware, persistConfig]);
+  }, [biometric, persistConfig]);
 
   const toggleAmountsHidden = useCallback(() => {
     setAmountsHidden((prev) => !prev);
@@ -312,10 +355,13 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
       isLocked,
       isBackgroundShieldVisible,
       amountsHidden,
+      pinLockedUntilMs,
       toggleAmountsHidden,
       updateConfig,
       unlockWithBiometric,
       unlockWithPin,
+      verifyIdentityWithBiometric,
+      verifyIdentityWithPin,
       configurePin,
       removePin,
       lockNow,
@@ -327,10 +373,13 @@ export function SecurityProvider({ children }: { children: React.ReactNode }): R
       isLocked,
       isBackgroundShieldVisible,
       amountsHidden,
+      pinLockedUntilMs,
       toggleAmountsHidden,
       updateConfig,
       unlockWithBiometric,
       unlockWithPin,
+      verifyIdentityWithBiometric,
+      verifyIdentityWithPin,
       configurePin,
       removePin,
       lockNow,

@@ -3,12 +3,12 @@
  * - 信息层级：主（顶部品牌徽章 + 应用名与版本号）、次（软件核心特性清单与隐私/开源入口）、弱（协议说明）
  * - 视觉统一：复用 SurfaceCard、SettingLinkRow 与 InsetDivider，保持原内容结构与重心不变
  */
-import Constants from 'expo-constants';
 import { Stack, useRouter } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hapticLight, hapticSuccess } from '../src/shared/haptics/haptics';
+import { getAppVersion } from '../src/shared/version/app-version';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { InsetDivider } from '../src/shared/ui/InsetDivider';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
@@ -24,7 +24,7 @@ export default function AboutScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const appVersion = Constants.expoConfig?.version ?? '2.4.0';
+  const appVersion = getAppVersion();
   const tapCountRef = useRef(0);
   const lastTapMsRef = useRef(0);
   const [tapHint, setTapHint] = useState<string | null>(null);

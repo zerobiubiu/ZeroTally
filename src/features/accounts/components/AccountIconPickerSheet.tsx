@@ -11,30 +11,35 @@ import {
   Animated,
   Keyboard,
   Pressable,
-  StyleSheet,
   Text,
   TextInput,
   View,
   type ScrollViewInstance,
 } from 'react-native';
 import {
-  FlatList as GestureFlatList,
   GestureDetector,
   ScrollView as GestureScrollView,
   usePanGesture,
 } from 'react-native-gesture-handler';
 import { hapticLight, hapticSelection } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
-import { isFullColorBrandIconName } from '../../../shared/ui/brand-icons';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import {
   ACCOUNT_ICON_GROUPS,
   findIconGroupKey,
-  getIconDisplayLabel,
   resolveAccountCatalogIconName,
   searchIconsInGroups,
 } from '../../../shared/ui/icon-catalog';
 import { useTheme } from '../../../theme/theme-context';
+import { AccountIconGridList } from './AccountIconGrid';
+import {
+  accountIconPickerStyles as styles,
+  chunkIntoRows,
+  EDGE_RESISTANCE,
+  GRID_COLUMNS,
+  GROUP_ROWS_BY_KEY,
+  MAX_SEARCH_RESULTS,
+} from './AccountIconPickerStyles';
 
 export interface AccountIconPickerSheetProps {
   visible: boolean;
@@ -42,23 +47,6 @@ export interface AccountIconPickerSheetProps {
   onSelect: (iconName: string) => void;
   onClose: () => void;
 }
-
-const GRID_COLUMNS = 4;
-/** 搜索结果上限：「银行」这类宽泛词会命中数百个矢量图标 */
-const MAX_SEARCH_RESULTS = 120;
-const EDGE_RESISTANCE = 0.25;
-
-function chunkIntoRows(items: readonly string[], columns: number): string[][] {
-  const rows: string[][] = [];
-  for (let i = 0; i < items.length; i += columns) {
-    rows.push(items.slice(i, i + columns));
-  }
-  return rows;
-}
-
-const GROUP_ROWS_BY_KEY: Readonly<Record<string, readonly string[][]>> = Object.fromEntries(
-  ACCOUNT_ICON_GROUPS.map((group) => [group.key, chunkIntoRows(group.icons, GRID_COLUMNS)])
-);
 
 export function AccountIconPickerSheet({
   visible,
@@ -269,71 +257,6 @@ export function AccountIconPickerSheet({
 
   const resolvedSelectedIcon = resolveAccountCatalogIconName(selectedIcon);
 
-  const renderIconCell = useCallback(
-    (iconName: string) => {
-      const selected = resolvedSelectedIcon === iconName;
-      const label = getIconDisplayLabel(iconName);
-      // 全彩品牌图标自带底板即本体，满幅 34dp 撑大展示；线框图标保持 22dp（cell 底色表达选中态）
-      const isFullColorBrand = isFullColorBrandIconName(iconName);
-      return (
-        <Pressable
-          key={iconName}
-          accessibilityRole="button"
-          accessibilityLabel={`${label}图标`}
-          accessibilityState={{ selected }}
-          onPress={() => handlePick(iconName)}
-          style={({ pressed }) => [
-            styles.cell,
-            {
-              backgroundColor: selected
-                ? theme.colors.actionSurface
-                : theme.colors.chipInactive,
-              borderRadius: 12,
-            },
-            pressed && { opacity: theme.opacity.pressed },
-          ]}
-        >
-          <AppIcon
-            name={iconName}
-            size={isFullColorBrand ? 34 : 22}
-            color={selected ? theme.colors.action : theme.colors.textSecondary}
-          />
-          <Text
-            numberOfLines={1}
-            style={{
-              color: selected ? theme.colors.actionTextOnSubtle : theme.colors.textSecondary,
-              fontSize: 11,
-              fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
-              marginTop: 5,
-            }}
-          >
-            {label}
-          </Text>
-          {selected ? (
-            <View style={[styles.checkDot, { backgroundColor: theme.colors.action }]}>
-              <AppIcon name="checkmark" size={9} color={theme.colors.onAction} />
-            </View>
-          ) : null}
-        </Pressable>
-      );
-    },
-    [handlePick, resolvedSelectedIcon, theme]
-  );
-
-  const renderRow = useCallback(
-    ({ item: row }: { item: readonly string[] }) => (
-      <View style={styles.row}>
-        {row.map(renderIconCell)}
-        {row.length < GRID_COLUMNS
-          ? Array.from({ length: GRID_COLUMNS - row.length }).map((_, padIdx) => (
-              <View key={`pad_${padIdx}`} style={styles.cellPlaceholder} />
-            ))
-          : null}
-      </View>
-    ),
-    [renderIconCell]
-  );
-
   const sheetHeader = (
     <View
       style={[
@@ -498,26 +421,11 @@ export function AccountIconPickerSheet({
             );
           }
           return (
-            <GestureFlatList
-              data={searchRows}
-              keyExtractor={(row) => row[0] ?? ''}
-              renderItem={renderRow}
-              initialNumToRender={10}
-              maxToRenderPerBatch={10}
-              windowSize={5}
-              style={styles.pageScroll}
-              scrollEnabled
-              bounces={false}
-              overScrollMode="never"
-              keyboardShouldPersistTaps="handled"
-              contentContainerStyle={[
-                styles.grid,
-                {
-                  paddingHorizontal: theme.spacing.lg,
-                  paddingTop: theme.spacing.md,
-                  paddingBottom: listBottomPadding,
-                },
-              ]}
+            <AccountIconGridList
+              rows={searchRows}
+              resolvedSelectedIcon={resolvedSelectedIcon}
+              listBottomPadding={listBottomPadding}
+              onPick={handlePick}
             />
           );
         }
@@ -549,26 +457,11 @@ export function AccountIconPickerSheet({
                     return (
                       <View key={group.key} style={{ width: pagerWidth, flex: 1 }}>
                         {mounted ? (
-                          <GestureFlatList
-                            data={rows as string[][]}
-                            keyExtractor={(row) => row[0] ?? ''}
-                            renderItem={renderRow}
-                            initialNumToRender={10}
-                            maxToRenderPerBatch={10}
-                            windowSize={5}
-                            style={styles.pageScroll}
-                            scrollEnabled
-                            bounces={false}
-                            overScrollMode="never"
-                            keyboardShouldPersistTaps="handled"
-                            contentContainerStyle={[
-                              styles.grid,
-                              {
-                                paddingHorizontal: theme.spacing.lg,
-                                paddingTop: theme.spacing.md,
-                                paddingBottom: listBottomPadding,
-                              },
-                            ]}
+                          <AccountIconGridList
+                            rows={rows}
+                            resolvedSelectedIcon={resolvedSelectedIcon}
+                            listBottomPadding={listBottomPadding}
+                            onPick={handlePick}
                           />
                         ) : null}
                       </View>
@@ -583,78 +476,3 @@ export function AccountIconPickerSheet({
     </BottomSheet>
   );
 }
-
-const styles = StyleSheet.create({
-  headerBlock: {},
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  searchWrap: {
-    height: 40,
-    paddingHorizontal: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  searchInput: {
-    flex: 1,
-    paddingVertical: 0,
-  },
-  groupChip: {
-    height: 30,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pagerViewport: {
-    flex: 1,
-    overflow: 'hidden',
-  },
-  pagerTrack: {
-    flex: 1,
-    flexDirection: 'row',
-  },
-  pageScroll: {
-    flex: 1,
-  },
-  grid: {
-    gap: 8,
-  },
-  row: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  cell: {
-    flex: 1,
-    minHeight: 68,
-    paddingHorizontal: 4,
-    paddingVertical: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cellPlaceholder: {
-    flex: 1,
-  },
-  checkDot: {
-    position: 'absolute',
-    top: 5,
-    right: 5,
-    width: 14,
-    height: 14,
-    borderRadius: 9999,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  emptyBox: {
-    paddingVertical: 32,
-    alignItems: 'center',
-  },
-});

@@ -15,7 +15,7 @@ import { getAssetTrendReport } from '../src/features/analytics/service';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
 import { formatMonthTitle } from '../src/shared/date/date';
-import { hapticSelection } from '../src/shared/haptics/haptics';
+import { hapticLight, hapticSelection } from '../src/shared/haptics/haptics';
 import { formatCentsToYuan } from '../src/shared/money/money';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { EmptyState } from '../src/shared/ui/EmptyState';
@@ -38,7 +38,7 @@ export default function AssetTrendScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { db, revision } = useDatabase();
-  const { amountsHidden } = useSecurity();
+  const { amountsHidden, toggleAmountsHidden } = useSecurity();
 
   const [range, setRange] = useState<AssetTrendRange>('12m');
   const [series, setSeries] = useState<AssetTrendSeries | null>(null);
@@ -129,7 +129,32 @@ export default function AssetTrendScreen(): React.JSX.Element {
 
   return (
     <SafeScreen edges={['left', 'right']} style={{ backgroundColor: theme.colors.surfaceGrouped }}>
-      <Stack.Screen options={{ title: '资产变化趋势' }} />
+      <Stack.Screen
+        options={{
+          title: '资产变化趋势',
+          headerRight: () => (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={amountsHidden ? '显示金额' : '隐藏金额'}
+              hitSlop={10}
+              onPress={() => {
+                hapticLight();
+                toggleAmountsHidden();
+              }}
+              style={({ pressed }) => [
+                styles.headerIconBtn,
+                pressed && { opacity: theme.opacity.pressed },
+              ]}
+            >
+              <AppIcon
+                name={amountsHidden ? 'eye-off-outline' : 'eye-outline'}
+                size={20}
+                color={theme.colors.text}
+              />
+            </Pressable>
+          ),
+        }}
+      />
 
       <ScrollView
         style={{ flex: 1 }}
@@ -207,9 +232,8 @@ export default function AssetTrendScreen(): React.JSX.Element {
                 ]}
               >
                 本月较{currentMonthOverMonth.prevLabel}{' '}
-                {currentMonthOverMonth.deltaCents >= 0 ? '+' : '-'}
                 {maskSensitiveAmount(
-                  formatCentsToYuan(Math.abs(currentMonthOverMonth.deltaCents)),
+                  `${currentMonthOverMonth.deltaCents >= 0 ? '+' : '-'}${formatCentsToYuan(Math.abs(currentMonthOverMonth.deltaCents))}`,
                   amountsHidden
                 )}
               </Text>
@@ -357,9 +381,9 @@ export default function AssetTrendScreen(): React.JSX.Element {
                     },
                   ]}
                 >
-                  环比 {selectedMonthOverMonth.deltaCents >= 0 ? '+' : '-'}
+                  环比{' '}
                   {maskSensitiveAmount(
-                    formatCentsToYuan(Math.abs(selectedMonthOverMonth.deltaCents)),
+                    `${selectedMonthOverMonth.deltaCents >= 0 ? '+' : '-'}${formatCentsToYuan(Math.abs(selectedMonthOverMonth.deltaCents))}`,
                     amountsHidden
                   )}
                 </Text>
@@ -463,6 +487,12 @@ export default function AssetTrendScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   card: {},
+  headerIconBtn: {
+    minWidth: 40,
+    minHeight: 40,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   tabular: {
     fontVariant: ['tabular-nums'],
   },

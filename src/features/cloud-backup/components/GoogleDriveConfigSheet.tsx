@@ -6,13 +6,13 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Clipboard,
   Pressable,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import { copyTextToClipboard } from '../../../shared/clipboard/clipboard';
 import { hapticLight, hapticSuccess, hapticWarning } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
@@ -78,7 +78,7 @@ export function GoogleDriveConfigSheet({
   }, [copiedKey]);
 
   const handleCopy = (key: string, value: string) => {
-    Clipboard.setString(value);
+    copyTextToClipboard(value);
     hapticLight();
     setCopiedKey(key);
   };

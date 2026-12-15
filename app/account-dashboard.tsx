@@ -1,10 +1,7 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 单账户统计看板二级页：由账户详情标题栏右上角「看板」按钮进入，视觉语言与账务分析 / 资产趋势同套令牌
- * - 信息层级：主（账户身份卡余额）、次（累计流入 / 流出 / 净流水 KPI 与收支趋势柱图）、弱（分类构成 / 月度对照 / 口径说明）
- * - 数据口径：account-dashboard-rules 纯规则——转账 / 还款按账户视角方向计流入流出（与详情流水行一致），
- *   退款抵扣流出；平账 / 初始余额无流水不参与（页脚声明）；全部只读 SQL 聚合，零写入
- * - 趋势窗口：近 30 天逐日 / 近 12 月逐月切换（自绘 View 柱图，与账务分析同款实现，不新增图表依赖）
+ * - 单账户统计看板二级页：由账户详情标题栏右上角「看板」按钮进入
+ * - 趋势窗口：近 30 天逐日 / 近 12 月逐月切换（自绘 View 柱图），全部只读 SQL 聚合
  */
 import { Stack, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -15,18 +12,21 @@ import {
   describeAccountBalance,
   getAccountCategoryMeta,
 } from '../src/features/accounts/rules';
+import type { AccountDashboardFlowPoint } from '../src/features/analytics/account-dashboard-rules';
+import {
+  AccountDashboardCategorySection,
+  AccountDashboardMonthlyTable,
+} from '../src/features/analytics/components/AccountDashboardSections';
 import {
   getAccountDashboardReport,
   type AccountDashboardData,
 } from '../src/features/analytics/service';
-import type { AccountDashboardFlowPoint } from '../src/features/analytics/account-dashboard-rules';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
 import { hapticSelection } from '../src/shared/haptics/haptics';
 import { formatCentsToYuan } from '../src/shared/money/money';
 import { AppIcon } from '../src/shared/ui/AppIcon';
-import { EmptyState } from '../src/shared/ui/EmptyState';
-import { isFullColorBrandIconName, toCategoryLineIcon } from '../src/shared/ui/brand-icons';
+import { isFullColorBrandIconName } from '../src/shared/ui/brand-icons';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import {
   SlidingSegmentedControl,
@@ -42,7 +42,6 @@ const RANGE_OPTIONS: readonly SlidingSegmentOption<TrendRange>[] = [
 ];
 
 const CHART_BAR_MAX_HEIGHT = 96;
-/** 月度收支对照表展示最近月数 */
 const MONTHLY_TABLE_MONTHS = 6;
 
 export default function AccountDashboardScreen(): React.JSX.Element {
@@ -62,9 +61,7 @@ export default function AccountDashboardScreen(): React.JSX.Element {
   const trendScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   useEffect(() => {
-    if (!accountId) {
-      return;
-    }
+    if (!accountId) return;
     let active = true;
     void (async () => {
       const result = await getAccountDashboardReport(db, accountId);
@@ -78,22 +75,17 @@ export default function AccountDashboardScreen(): React.JSX.Element {
     };
   }, [db, accountId, revision]);
 
-  // 账户切换后旧数据自然失效（键控派生，无需 effect 内同步清空）
   const loading = Boolean(accountId) && loadedAccountId !== accountId;
   const account = data && data.account.id === accountId ? data.account : null;
   const report = data && data.account.id === accountId ? data.report : null;
 
   const trendPoints: AccountDashboardFlowPoint[] = useMemo(() => {
-    if (!report) {
-      return [];
-    }
+    if (!report) return [];
     return range === '30d' ? report.dailyPoints : report.monthlyPoints;
   }, [report, range]);
 
   const selectedTrendPoint = useMemo(() => {
-    if (trendPoints.length === 0) {
-      return null;
-    }
+    if (trendPoints.length === 0) return null;
     return trendPoints.find((p) => p.key === selectedPointKey) ?? null;
   }, [trendPoints, selectedPointKey]);
 
@@ -108,10 +100,7 @@ export default function AccountDashboardScreen(): React.JSX.Element {
 
   const monthlyTablePoints = useMemo(
     () => (report ? report.monthlyPoints.slice(-MONTHLY_TABLE_MONTHS) : []),
-    [report]
-  );
-  const monthlyTableHasFlow = monthlyTablePoints.some(
-    (pt) => pt.inflowCents !== 0 || pt.outflowCents !== 0
+    [report],
   );
 
   if (loading) {
@@ -170,17 +159,11 @@ export default function AccountDashboardScreen(): React.JSX.Element {
   }
 
   const barHeight = (cents: number): number => {
-    if (maxTrendCents <= 0 || cents <= 0) {
-      return 2;
-    }
+    if (maxTrendCents <= 0 || cents <= 0) return 2;
     return Math.max(4, Math.round((cents / maxTrendCents) * CHART_BAR_MAX_HEIGHT));
   };
 
   const isDenseDaily = range === '30d';
-  const showYearInMonthlyLabel =
-    monthlyTablePoints.length >= 2 &&
-    monthlyTablePoints[0]!.key.slice(0, 4) !==
-      monthlyTablePoints[monthlyTablePoints.length - 1]!.key.slice(0, 4);
 
   return (
     <SafeScreen edges={['left', 'right']} style={{ backgroundColor: theme.colors.surfaceGrouped }}>
@@ -193,7 +176,6 @@ export default function AccountDashboardScreen(): React.JSX.Element {
           paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
         }}
       >
-        {/* 账户身份卡：图标 + 名称 + 类型与开关标签 + 当前余额（负债正数待还口径） */}
         <View
           style={[
             theme.elevation.card,
@@ -208,7 +190,6 @@ export default function AccountDashboardScreen(): React.JSX.Element {
             <View
               style={[
                 styles.iconCircle,
-                // 全彩品牌图标满幅去壳；线框 / 普通图标保留语义色底壳（照账户详情口径）
                 isFullColorBrand
                   ? null
                   : {
@@ -243,11 +224,7 @@ export default function AccountDashboardScreen(): React.JSX.Element {
               </Text>
               <Text
                 numberOfLines={1}
-                style={{
-                  color: theme.colors.textMuted,
-                  fontSize: theme.fontSize.xs,
-                  marginTop: 2,
-                }}
+                style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs, marginTop: 2 }}
               >
                 {metaParts.join(' · ')}
               </Text>
@@ -276,7 +253,6 @@ export default function AccountDashboardScreen(): React.JSX.Element {
           </View>
         </View>
 
-        {/* 关键统计：累计流入 / 流出 / 净流水 / 笔数（账户视角口径） */}
         <View style={{ marginTop: theme.spacing.lg }}>
           <View style={[styles.sectionHeader, { marginBottom: 8 }]}>
             <Text
@@ -353,8 +329,7 @@ export default function AccountDashboardScreen(): React.JSX.Element {
                   style={[
                     styles.tabular,
                     {
-                      color:
-                        report.totals.netCents < 0 ? theme.colors.expense : theme.colors.text,
+                      color: report.totals.netCents < 0 ? theme.colors.expense : theme.colors.text,
                       fontSize: theme.fontSize.base,
                       fontWeight: theme.fontWeight.semibold,
                       marginTop: 2,
@@ -368,7 +343,6 @@ export default function AccountDashboardScreen(): React.JSX.Element {
           </View>
         </View>
 
-        {/* 流入 / 流出趋势柱图：近 30 天逐日 / 近 12 月逐月切换 */}
         <View style={{ marginTop: theme.spacing.lg }}>
           <View style={[styles.sectionHeader, { marginBottom: 8 }]}>
             <Text
@@ -529,262 +503,19 @@ export default function AccountDashboardScreen(): React.JSX.Element {
           </View>
         </View>
 
-        {/* 支出分类构成：本账户支出按一级分类净额 Top 5 占比横条（不支持消费的模板无记录时不展示空卡） */}
         {showExpenseCategoriesSection ? (
-          <View style={{ marginTop: theme.spacing.lg }}>
-            <View style={[styles.sectionHeader, { marginBottom: 8 }]}>
-              <Text
-                style={{
-                  color: theme.colors.textMuted,
-                  fontSize: theme.fontSize.xs,
-                  fontWeight: theme.fontWeight.semibold,
-                }}
-              >
-                支出分类构成
-              </Text>
-              <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>全部历史 · 退款已抵扣</Text>
-            </View>
-
-            {report.expenseCategories.length === 0 ? (
-              <EmptyState icon="pie-chart-outline" title="暂无支出记录" />
-            ) : (
-              <View
-                style={[
-                  theme.elevation.card,
-                  {
-                    backgroundColor: theme.colors.surfaceRaised,
-                    borderRadius: theme.radius.lg,
-                    paddingHorizontal: theme.spacing.lg,
-                    paddingVertical: theme.spacing.xs,
-                  },
-                ]}
-              >
-                {report.expenseCategories.map((item, idx) => (
-                  <View
-                    key={item.categoryId}
-                    accessibilityLabel={`${item.name}，${maskAmount(item.totalCents)}，占比 ${item.percentage.toFixed(1)}%`}
-                    style={[
-                      styles.rankRow,
-                      {
-                        borderBottomColor: theme.colors.divider,
-                        borderBottomWidth:
-                          idx < report.expenseCategories.length - 1 ? StyleSheet.hairlineWidth : 0,
-                      },
-                    ]}
-                  >
-                    <View
-                      style={[
-                        styles.catBadge,
-                        {
-                          backgroundColor: theme.colors.expenseSubtle,
-                          borderRadius: theme.radius.sm,
-                        },
-                      ]}
-                    >
-                      <AppIcon
-                        name={toCategoryLineIcon(item.icon)}
-                        size={18}
-                        color={theme.colors.expenseTextOnSubtle}
-                      />
-                    </View>
-                    <View style={styles.flex}>
-                      <View style={styles.rankTop}>
-                        <Text
-                          numberOfLines={1}
-                          style={{
-                            flexShrink: 1,
-                            color: theme.colors.text,
-                            fontSize: theme.fontSize.sm,
-                            fontWeight: theme.fontWeight.semibold,
-                          }}
-                        >
-                          {item.name}
-                        </Text>
-                        <Text
-                          style={{
-                            color: theme.colors.textMuted,
-                            fontSize: theme.fontSize.xs,
-                            marginLeft: theme.spacing.xs,
-                          }}
-                        >
-                          {item.count} 笔
-                        </Text>
-                        <View style={styles.rankValueGroup}>
-                          <Text
-                            style={[
-                              styles.tabular,
-                              {
-                                color: theme.colors.text,
-                                fontSize: theme.fontSize.sm,
-                                fontWeight: theme.fontWeight.semibold,
-                              },
-                            ]}
-                          >
-                            {maskAmount(item.totalCents)}
-                          </Text>
-                          <Text
-                            style={[
-                              styles.tabular,
-                              {
-                                color: theme.colors.textMuted,
-                                fontSize: theme.fontSize.xs,
-                                marginLeft: theme.spacing.sm,
-                                minWidth: 42,
-                                textAlign: 'right',
-                              },
-                            ]}
-                          >
-                            {item.percentage.toFixed(1)}%
-                          </Text>
-                        </View>
-                      </View>
-                      <View
-                        style={[
-                          styles.progressTrack,
-                          {
-                            backgroundColor: theme.colors.surfaceGrouped,
-                            borderRadius: theme.radius.full,
-                            marginTop: theme.spacing.sm,
-                          },
-                        ]}
-                      >
-                        <View
-                          style={[
-                            styles.progressFill,
-                            {
-                              width: `${Math.max(2, Math.min(100, item.percentage))}%`,
-                              backgroundColor: theme.colors.expense,
-                              borderRadius: theme.radius.full,
-                            },
-                          ]}
-                        />
-                      </View>
-                    </View>
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
+          <AccountDashboardCategorySection
+            expenseCategories={report.expenseCategories}
+            amountsHidden={amountsHidden}
+          />
         ) : null}
 
-        {/* 月度收支对照：近 6 月每月流入 / 流出 / 净额精简表 */}
-        <View style={{ marginTop: theme.spacing.lg }}>
-          <View style={[styles.sectionHeader, { marginBottom: 8 }]}>
-            <Text
-              style={{
-                color: theme.colors.textMuted,
-                fontSize: theme.fontSize.xs,
-                fontWeight: theme.fontWeight.semibold,
-              }}
-            >
-              月度{flowLabels.inflow}/{flowLabels.outflow}对照（近 6 月）
-            </Text>
-          </View>
-          <View
-            style={[
-              theme.elevation.card,
-              {
-                backgroundColor: theme.colors.surfaceRaised,
-                borderRadius: theme.radius.lg,
-                paddingHorizontal: theme.spacing.lg,
-                paddingVertical: theme.spacing.sm,
-              },
-            ]}
-          >
-            <View style={[styles.tableRow, styles.tableHeaderRow]}>
-              <Text style={[styles.tableMonthCol, { color: theme.colors.textMuted, fontSize: theme.fontSize.xs }]}>
-                月份
-              </Text>
-              <Text style={[styles.tableValueCol, { color: theme.colors.textMuted, fontSize: theme.fontSize.xs }]}>
-                {flowLabels.inflow}
-              </Text>
-              <Text style={[styles.tableValueCol, { color: theme.colors.textMuted, fontSize: theme.fontSize.xs }]}>
-                {flowLabels.outflow}
-              </Text>
-              <Text style={[styles.tableValueCol, { color: theme.colors.textMuted, fontSize: theme.fontSize.xs }]}>
-                净额
-              </Text>
-            </View>
-            {monthlyTableHasFlow ? (
-              monthlyTablePoints.map((pt, idx) => {
-                const net = pt.inflowCents - pt.outflowCents;
-                const monthLabel = showYearInMonthlyLabel
-                  ? `${pt.key.slice(2, 4)}/${Number(pt.key.slice(5, 7))}`
-                  : `${Number(pt.key.slice(5, 7))}月`;
-                return (
-                  <View
-                    key={pt.key}
-                    accessibilityLabel={`${pt.key}，${flowLabels.inflow} ${maskAmount(pt.inflowCents)}，${flowLabels.outflow} ${maskAmount(pt.outflowCents)}，净额 ${maskAmount(net)}`}
-                    style={[
-                      styles.tableRow,
-                      {
-                        borderTopColor: theme.colors.divider,
-                        borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.tabular,
-                        styles.tableMonthCol,
-                        { color: theme.colors.textSecondary, fontSize: theme.fontSize.sm },
-                      ]}
-                    >
-                      {monthLabel}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.tabular,
-                        styles.tableValueCol,
-                        { color: theme.colors.income, fontSize: theme.fontSize.sm },
-                      ]}
-                    >
-                      {maskAmount(pt.inflowCents)}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.tabular,
-                        styles.tableValueCol,
-                        { color: theme.colors.expense, fontSize: theme.fontSize.sm },
-                      ]}
-                    >
-                      {maskAmount(pt.outflowCents)}
-                    </Text>
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.tabular,
-                        styles.tableValueCol,
-                        {
-                          color: net < 0 ? theme.colors.expense : theme.colors.text,
-                          fontSize: theme.fontSize.sm,
-                          fontWeight: theme.fontWeight.semibold,
-                        },
-                      ]}
-                    >
-                      {maskAmount(net)}
-                    </Text>
-                  </View>
-                );
-              })
-            ) : (
-              <Text
-                style={{
-                  color: theme.colors.textMuted,
-                  fontSize: theme.fontSize.sm,
-                  textAlign: 'center',
-                  paddingVertical: theme.spacing.lg,
-                }}
-              >
-                近 6 月暂无流水
-              </Text>
-            )}
-          </View>
-        </View>
+        <AccountDashboardMonthlyTable
+          points={monthlyTablePoints}
+          flowLabels={flowLabels}
+          amountsHidden={amountsHidden}
+        />
 
-        {/* 口径说明 */}
         <Text
           style={{
             color: theme.colors.placeholder,
@@ -801,122 +532,30 @@ export default function AccountDashboardScreen(): React.JSX.Element {
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  center: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  identityTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  iconCircle: {
-    width: 44,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  flex: { flex: 1 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  identityTop: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  iconCircle: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 4,
   },
-  kpiGrid: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  kpiItem: {
-    flex: 1,
-    minWidth: 0,
-  },
-  legendRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  legendDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
+  kpiGrid: { flexDirection: 'row', gap: 8 },
+  kpiItem: { flex: 1, minWidth: 0 },
+  legendRow: { flexDirection: 'row', gap: 12 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
   selectedReadout: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 4,
   },
-  chartRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-  },
-  chartCol: {
-    flex: 1,
-    alignItems: 'center',
-    paddingVertical: 6,
-  },
-  barsWrap: {
-    height: CHART_BAR_MAX_HEIGHT,
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-  },
-  bar: {
-    borderRadius: 3,
-  },
-  rankRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-    gap: 12,
-  },
-  catBadge: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  rankTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  rankValueGroup: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-  },
-  progressTrack: {
-    height: 6,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: 6,
-  },
-  tableRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 40,
-    gap: 8,
-  },
-  tableHeaderRow: {
-    minHeight: 32,
-  },
-  tableMonthCol: {
-    width: 44,
-  },
-  tableValueCol: {
-    flex: 1,
-    textAlign: 'right',
-  },
-  tabular: {
-    fontVariant: ['tabular-nums'],
-  },
+  chartRow: { flexDirection: 'row', alignItems: 'flex-end' },
+  chartCol: { flex: 1, alignItems: 'center', paddingVertical: 6 },
+  barsWrap: { height: CHART_BAR_MAX_HEIGHT, flexDirection: 'row', alignItems: 'flex-end' },
+  bar: { borderRadius: 3 },
+  tabular: { fontVariant: ['tabular-nums'] },
 });

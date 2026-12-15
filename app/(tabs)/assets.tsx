@@ -20,7 +20,7 @@ import {
   computeEffectiveDragOffset,
   computeRowShiftOffset,
   moveItemInArray,
-} from '../../src/features/accounts/drag-sort-rules';
+} from '../../src/features/accounts/rules/drag-sort-rules';
 import { groupForTemplate } from '../../src/features/accounts/rules';
 import {
   getAssetOverview,

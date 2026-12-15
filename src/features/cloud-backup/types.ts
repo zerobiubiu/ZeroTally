@@ -1,3 +1,5 @@
+import type { SqlExecutor } from '../../db/types';
+
 export type CloudProviderId = 'webdav' | 'google-drive';
 
 export type CloudSyncStatus = 'idle' | 'success' | 'error';
@@ -150,6 +152,7 @@ export interface GoogleOAuthRuntime {
 }
 
 export interface CloudBackupDeps {
+  db?: SqlExecutor;
   credentials?: CloudCredentialStore;
   fetchFn?: typeof fetch;
   googleOAuthRuntime?: GoogleOAuthRuntime;

@@ -1,32 +1,45 @@
 import {
-  buildGoogleOAuthAuthorizeUrl,
+  authorizeGoogleDriveAccount,
+  ensureValidGoogleAccessToken,
+  fetchGoogleWithTimeout as fetchWithTimeout,
+  GOOGLE_DEFAULT_TIMEOUT_MS as DEFAULT_TIMEOUT_MS,
+  mapDriveApiError,
+  parseGoogleJsonSafe as parseJsonSafe,
+  revokeGoogleDriveToken,
+} from './google-drive-oauth';
+import {
   GOOGLE_DRIVE_FOLDER_NAME,
-  GOOGLE_DRIVE_REDIRECT_URI,
-  GOOGLE_DRIVE_SCOPE,
-  GOOGLE_OAUTH_REVOKE_ENDPOINT,
-  GOOGLE_OAUTH_TOKEN_ENDPOINT,
   isCloudSnapshotFilename,
   MAX_CLOUD_BACKUP_BYTES,
-  normalizeGoogleClientId,
-  parseGoogleOAuthRedirectUrl,
   parseTimestampFromSnapshotFilename,
   sortCloudSnapshotsDesc,
-  utf8ToBytes,
+  utf8ByteLength,
 } from './rules';
-import type {
-  CloudCredentialStore,
-  CloudSnapshotItem,
-  GoogleDriveTokenSet,
-  GoogleOAuthRuntime,
-} from './types';
+import type { CloudSnapshotItem } from './types';
+import { readResponseTextWithLimit } from './webdav-provider';
+
+export { authorizeGoogleDriveAccount, ensureValidGoogleAccessToken, revokeGoogleDriveToken };
 
 const DRIVE_FILES_API = 'https://www.googleapis.com/drive/v3/files';
 const DRIVE_UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3/files';
-const DRIVE_ABOUT_API = 'https://www.googleapis.com/drive/v3/about';
-
-const DEFAULT_TIMEOUT_MS = 20_000;
 const TRANSFER_TIMEOUT_MS = 45_000;
-const TOKEN_REFRESH_SKEW_MS = 120_000;
+
+function generateSafeMultipartBoundary(content: string): string {
+  const randomHex = (): string => {
+    const cryptoObj = (globalThis as { crypto?: { getRandomValues?: (arr: Uint8Array) => Uint8Array } }).crypto;
+    if (cryptoObj?.getRandomValues) {
+      const bytes = new Uint8Array(16);
+      cryptoObj.getRandomValues(bytes);
+      return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    return `${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}_${Math.random().toString(36).slice(2)}`;
+  };
+  let boundary = `zt_b_${randomHex()}`;
+  while (content.includes(boundary)) {
+    boundary = `zt_b_${randomHex()}`;
+  }
+  return boundary;
+}
 
 const SAFE_DRIVE_ID_RE = /^[A-Za-z0-9._-]{1,128}$/;
 
@@ -36,276 +49,6 @@ function assertValidDriveId(id: string, label: string): string {
     throw new Error(`Google Drive ${label}格式无效`);
   }
   return trimmed;
-}
-
-async function fetchWithTimeout(
-  fetchFn: typeof fetch,
-  url: string,
-  init: RequestInit,
-  timeoutMs: number
-): Promise<Response> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    return await fetchFn(url, {
-      ...init,
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('Google Drive 请求超时，请检查网络连接');
-    }
-    throw new Error(
-      err instanceof Error && err.message
-        ? `Google Drive 网络请求失败：${err.message}`
-        : 'Google Drive 网络请求失败，请检查网络连接'
-    );
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-async function parseJsonSafe(res: Response): Promise<Record<string, unknown>> {
-  try {
-    const data = await res.json();
-    if (typeof data === 'object' && data !== null && !Array.isArray(data)) {
-      return data as Record<string, unknown>;
-    }
-    return {};
-  } catch {
-    return {};
-  }
-}
-
-function mapDriveApiError(status: number, body: Record<string, unknown>, action: string): Error {
-  if (status === 401) {
-    return new Error('Google Drive 授权已失效（401），请重新登录授权');
-  }
-  if (status === 403) {
-    return new Error('Google Drive 权限不足或配额受限（403）');
-  }
-  if (status === 404) {
-    return new Error('Google Drive 目标文件或目录不存在（404）');
-  }
-  const errObj =
-    typeof body.error === 'object' && body.error !== null
-      ? (body.error as Record<string, unknown>)
-      : null;
-  const detail =
-    typeof errObj?.message === 'string'
-      ? errObj.message
-      : typeof body.error_description === 'string'
-        ? body.error_description
-        : '';
-  return new Error(
-    detail
-      ? `Google Drive ${action}失败（HTTP ${status}）：${detail}`
-      : `Google Drive ${action}失败（HTTP ${status}）`
-  );
-}
-
-/**
- * 通过 OAuth 2.0 PKCE（S256）完成 Google Drive 授权，换取令牌并查询当前账号信息。
- */
-export async function authorizeGoogleDriveAccount(params: {
-  clientId: string;
-  runtime: GoogleOAuthRuntime;
-  fetchFn?: typeof fetch;
-  now?: () => Date;
-}): Promise<{
-  clientId: string;
-  tokens: GoogleDriveTokenSet;
-  accountEmail: string | null;
-  accountName: string | null;
-}> {
-  const fetchFn = params.fetchFn ?? fetch;
-  const now = params.now ?? (() => new Date());
-  const clientId = normalizeGoogleClientId(params.clientId);
-
-  const { codeVerifier, codeChallenge, state } = await params.runtime.createPkceAndState();
-  const authUrl = buildGoogleOAuthAuthorizeUrl({
-    clientId,
-    redirectUri: GOOGLE_DRIVE_REDIRECT_URI,
-    codeChallenge,
-    state,
-  });
-
-  const session = await params.runtime.openAuthSession(authUrl, GOOGLE_DRIVE_REDIRECT_URI);
-  if (session.type !== 'success') {
-    throw new Error('已取消 Google Drive 登录授权');
-  }
-
-  const { code } = parseGoogleOAuthRedirectUrl(session.url, state);
-
-  const form = new URLSearchParams({
-    client_id: clientId,
-    code,
-    code_verifier: codeVerifier,
-    grant_type: 'authorization_code',
-    redirect_uri: GOOGLE_DRIVE_REDIRECT_URI,
-  });
-
-  const tokenRes = await fetchWithTimeout(
-    fetchFn,
-    GOOGLE_OAUTH_TOKEN_ENDPOINT,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: form.toString(),
-    },
-    DEFAULT_TIMEOUT_MS
-  );
-  const tokenJson = await parseJsonSafe(tokenRes);
-
-  if (!tokenRes.ok) {
-    throw mapDriveApiError(tokenRes.status, tokenJson, '换取访问令牌');
-  }
-
-  const accessToken =
-    typeof tokenJson.access_token === 'string' ? tokenJson.access_token : '';
-  const refreshToken =
-    typeof tokenJson.refresh_token === 'string' ? tokenJson.refresh_token : '';
-  const expiresIn =
-    typeof tokenJson.expires_in === 'number' && Number.isFinite(tokenJson.expires_in)
-      ? tokenJson.expires_in
-      : 3600;
-  const scope =
-    typeof tokenJson.scope === 'string' ? tokenJson.scope : GOOGLE_DRIVE_SCOPE;
-  const tokenType =
-    typeof tokenJson.token_type === 'string' ? tokenJson.token_type : 'Bearer';
-
-  if (!accessToken) {
-    throw new Error('Google 授权响应缺少 access_token，请重试');
-  }
-
-  const tokens: GoogleDriveTokenSet = {
-    accessToken,
-    refreshToken,
-    expiresAt: now().getTime() + expiresIn * 1000,
-    scope,
-    tokenType,
-  };
-
-  // 利用 drive.file 已有权限查询账号展示信息，失败不阻断授权成功
-  let accountEmail: string | null = null;
-  let accountName: string | null = null;
-  try {
-    const aboutRes = await fetchWithTimeout(
-      fetchFn,
-      `${DRIVE_ABOUT_API}?fields=user(emailAddress,displayName)`,
-      {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-        },
-      },
-      DEFAULT_TIMEOUT_MS
-    );
-    if (aboutRes.ok) {
-      const aboutJson = await parseJsonSafe(aboutRes);
-      const user =
-        typeof aboutJson.user === 'object' && aboutJson.user !== null
-          ? (aboutJson.user as Record<string, unknown>)
-          : null;
-      if (typeof user?.emailAddress === 'string' && user.emailAddress.trim()) {
-        accountEmail = user.emailAddress.trim();
-      }
-      if (typeof user?.displayName === 'string' && user.displayName.trim()) {
-        accountName = user.displayName.trim();
-      }
-    }
-  } catch {
-    // 忽略用户信息展示字段异常
-  }
-
-  return {
-    clientId,
-    tokens,
-    accountEmail,
-    accountName,
-  };
-}
-
-/**
- * 获取有效的 Google Drive Access Token；临近过期时自动使用 refresh_token 续期并写回 SecureStore。
- */
-export async function ensureValidGoogleAccessToken(params: {
-  endpointId: string;
-  clientId: string;
-  credentials: CloudCredentialStore;
-  fetchFn?: typeof fetch;
-  now?: () => Date;
-}): Promise<string> {
-  const fetchFn = params.fetchFn ?? fetch;
-  const now = params.now ?? (() => new Date());
-  const clientId = normalizeGoogleClientId(params.clientId);
-
-  const tokens = await params.credentials.getGoogleDriveTokens(params.endpointId);
-  if (!tokens) {
-    throw new Error('尚未登录授权 Google Drive');
-  }
-
-  if (tokens.expiresAt - TOKEN_REFRESH_SKEW_MS > now().getTime()) {
-    return tokens.accessToken;
-  }
-
-  if (!tokens.refreshToken) {
-    throw new Error('Google Drive 访问令牌已过期且无刷新令牌，请重新登录授权');
-  }
-
-  const form = new URLSearchParams({
-    client_id: clientId,
-    refresh_token: tokens.refreshToken,
-    grant_type: 'refresh_token',
-  });
-
-  const res = await fetchWithTimeout(
-    fetchFn,
-    GOOGLE_OAUTH_TOKEN_ENDPOINT,
-    {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: form.toString(),
-    },
-    DEFAULT_TIMEOUT_MS
-  );
-  const body = await parseJsonSafe(res);
-
-  if (!res.ok) {
-    const errCode = typeof body.error === 'string' ? body.error : '';
-    if (errCode === 'invalid_grant' || res.status === 400 || res.status === 401) {
-      throw new Error('Google Drive 授权已失效，请重新登录授权');
-    }
-    throw mapDriveApiError(res.status, body, '刷新令牌');
-  }
-
-  const newAccessToken =
-    typeof body.access_token === 'string' ? body.access_token : '';
-  if (!newAccessToken) {
-    throw new Error('Google Drive 刷新令牌响应异常，请重新登录授权');
-  }
-
-  const expiresIn =
-    typeof body.expires_in === 'number' && Number.isFinite(body.expires_in)
-      ? body.expires_in
-      : 3600;
-  const updatedTokens: GoogleDriveTokenSet = {
-    accessToken: newAccessToken,
-    refreshToken:
-      typeof body.refresh_token === 'string' && body.refresh_token.length > 0
-        ? body.refresh_token
-        : tokens.refreshToken,
-    expiresAt: now().getTime() + expiresIn * 1000,
-    scope: typeof body.scope === 'string' ? body.scope : tokens.scope,
-    tokenType: typeof body.token_type === 'string' ? body.token_type : tokens.tokenType,
-  };
-
-  await params.credentials.setGoogleDriveTokens(params.endpointId, updatedTokens);
-  return updatedTokens.accessToken;
 }
 
 /**
@@ -458,7 +201,7 @@ async function updateGoogleDriveFileContent(params: {
   const parsedSize =
     typeof json.size === 'string' || typeof json.size === 'number'
       ? Number(json.size)
-      : utf8ToBytes(params.content).length;
+      : utf8ByteLength(params.content);
   return {
     provider: 'google-drive',
     id: typeof json.id === 'string' ? json.id : safeFileId,
@@ -507,7 +250,7 @@ export async function uploadGoogleDriveSnapshot(params: {
     }
   }
 
-  const boundary = `zerotally_boundary_${Date.now().toString(36)}`;
+  const boundary = generateSafeMultipartBoundary(params.content);
   const metadataJson = JSON.stringify({
     name: params.filename,
     mimeType: 'application/json',
@@ -548,7 +291,7 @@ export async function uploadGoogleDriveSnapshot(params: {
   const parsedSize =
     typeof json.size === 'string' || typeof json.size === 'number'
       ? Number(json.size)
-      : utf8ToBytes(params.content).length;
+      : utf8ByteLength(params.content);
   const modifiedAt =
     typeof json.modifiedTime === 'string'
       ? json.modifiedTime
@@ -656,11 +399,7 @@ export async function downloadGoogleDriveSnapshot(
     }
   }
 
-  const text = await res.text();
-  if (utf8ToBytes(text).length > MAX_CLOUD_BACKUP_BYTES) {
-    throw new Error('云端备份文件体积超出安全上限（50 MB），已中止解析');
-  }
-  return text;
+  return readResponseTextWithLimit(res, MAX_CLOUD_BACKUP_BYTES);
 }
 
 /**
@@ -689,32 +428,4 @@ export async function deleteGoogleDriveSnapshot(
   }
 
   throw mapDriveApiError(res.status, await parseJsonSafe(res), '删除快照');
-}
-
-/**
- * 尽力吊销 Google OAuth 令牌（网络异常时不阻塞本地登出清除）。
- */
-export async function revokeGoogleDriveToken(
-  token: string,
-  fetchFn: typeof fetch = fetch
-): Promise<void> {
-  if (!token) {
-    return;
-  }
-  try {
-    await fetchWithTimeout(
-      fetchFn,
-      GOOGLE_OAUTH_REVOKE_ENDPOINT,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/x-www-form-urlencoded',
-        },
-        body: new URLSearchParams({ token }).toString(),
-      },
-      10_000
-    );
-  } catch {
-    // 尽力吊销，忽略网络错误
-  }
 }

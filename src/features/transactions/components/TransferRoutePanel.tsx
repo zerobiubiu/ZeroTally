@@ -12,6 +12,8 @@ import { isBrandIconName, isBrandLineIconName } from '../../../shared/ui/brand-i
 import { useTheme } from '../../../theme/theme-context';
 import { describeAccountBalance } from '../../accounts/rules';
 import type { Account } from '../../accounts/types';
+import { maskSensitiveAmount } from '../../security/rules';
+import { useSecurity } from '../../security/security-context';
 
 export type TransferSlot = 'source' | 'target';
 
@@ -36,6 +38,7 @@ export function TransferRoutePanel({
   onSwap,
 }: TransferRoutePanelProps): React.JSX.Element {
   const { theme } = useTheme();
+  const { amountsHidden } = useSecurity();
 
   const sourceAccount = accounts.find((a) => a.id === sourceAccountId) ?? null;
   const targetAccount = accounts.find((a) => a.id === targetAccountId) ?? null;
@@ -224,7 +227,7 @@ export function TransferRoutePanel({
                   },
                 ]}
               >
-                {currentBal.caption} {currentBal.amountText}
+                {currentBal.caption} {maskSensitiveAmount(currentBal.amountText, amountsHidden)}
               </Text>
             ) : null}
           </View>
@@ -261,7 +264,7 @@ export function TransferRoutePanel({
                 },
               ]}
             >
-              {projectedBal.caption} {projectedBal.amountText}
+              {projectedBal.caption} {maskSensitiveAmount(projectedBal.amountText, amountsHidden)}
             </Text>
           </View>
         ) : null}

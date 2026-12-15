@@ -17,16 +17,29 @@ on:
         default: false
         type: boolean
 
+# 顶层默认最小权限：仅构建只读，发布写权限仅下放到独立 release Job
 permissions:
-  contents: write
+  contents: read
 
+# Action 引用说明：
+# - 第三方 Action（oven-sh/setup-bun）沿用仓库已核实的固定 Commit SHA；
+# - GitHub 官方 actions/*@v4 当前保留官方大版本标签（离线环境下不编造假 SHA，联网环境可通过 gh api / pinact 进一步锁定 SHA）。
 jobs:
-  build-and-release:
-    name: Build Android Release APK
+  build:
+    name: Build & Verify Android Release APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sign_mode: ${{ steps.sign_and_build.outputs.sign_mode }}
+      target_abis: ${{ steps.sign_and_build.outputs.target_abis }}
+      out_apk_name: ${{ steps.package_apk.outputs.out_apk_name }}
+      out_sha_name: ${{ steps.package_apk.outputs.out_sha_name }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -42,13 +55,32 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Verify Git tag matches package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const expected = `v${pkg.version}`;
+          const actual = process.env.GITHUB_REF_NAME || '';
+          if (expected !== actual) {
+            console.error(
+              `发布门禁拦截：Git Tag（${actual}）与 package.json 版本（${expected}）不一致，已阻断发版。`
+            );
+            process.exit(1);
+          }
+          console.log(`Git Tag 与 package.json 版本一致性校验通过：${actual}`);
+          NODE
+
       - name: Cache Gradle dependencies
         uses: actions/cache@v4
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('bun.lock', 'app.json') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('bun.lock', 'app.json', 'plugins/**') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
@@ -70,6 +102,7 @@ jobs:
         run: bun x expo prebuild --platform android --clean --no-install
 
       - name: Build Android Release APK with strict signing gate
+        id: sign_and_build
         env:
           TARGET_ABIS: ${{ github.event.inputs.abis || 'arm64-v8a,x86_64' }}
           IS_TAG_PUSH: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -81,31 +114,43 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [[ ! "$TARGET_ABIS" =~ ^[a-zA-Z0-9_,-]+$ ]] || [[ "$TARGET_ABIS" == *, ]] || [[ "$TARGET_ABIS" == ,* ]] || [[ "$TARGET_ABIS" == *,,* ]]; then
+            echo "非法的 ABI 列表参数：$TARGET_ABIS" >&2
+            exit 1
+          fi
+
           printf 'sdk.dir=%s\n' "$ANDROID_HOME" > android/local.properties
           GRADLE_ARGS=("-PreactNativeArchitectures=${TARGET_ABIS}" "--no-daemon")
 
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             KEYSTORE_FILE="$(mktemp "${RUNNER_TEMP:-/tmp}/zerotally-release-XXXXXX.keystore")"
+            chmod 600 "$KEYSTORE_FILE"
             trap 'rm -f "$KEYSTORE_FILE"' EXIT
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
             export ZEROTALLY_KEYSTORE_PATH="$KEYSTORE_FILE"
             export ZEROTALLY_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
             export ZEROTALLY_KEY_ALIAS="$ANDROID_KEY_ALIAS"
             export ZEROTALLY_KEY_PASSWORD="$ANDROID_KEY_PASSWORD"
-            echo "SIGN_MODE=正式发布签名" >> "$GITHUB_ENV"
+            SIGN_MODE="正式发布签名"
           elif [ "$IS_TAG_PUSH" = "true" ] || [ "$ALLOW_DEBUG_DRYRUN" != "true" ]; then
             echo "发布门禁拦截：未配置正式签名 Secrets（ANDROID_KEYSTORE_BASE64 / PASSWORD / ALIAS / KEY_PASSWORD），禁止产出调试签名 Release APK。" >&2
             exit 1
           else
             GRADLE_ARGS+=("-PzerotallyAllowDebugSigning=true")
-            echo "SIGN_MODE=CI 临时调试演练签名（不可分发）" >> "$GITHUB_ENV"
+            SIGN_MODE="CI 临时调试演练签名（不可分发）"
           fi
+
+          {
+            echo "sign_mode=${SIGN_MODE}"
+            echo "target_abis=${TARGET_ABIS}"
+          } >> "$GITHUB_OUTPUT"
 
           cd android
           chmod +x gradlew
           ./gradlew assembleRelease "${GRADLE_ARGS[@]}"
 
-      - name: Package APK artifact and checksum
+      - name: Package APK artifact, verify signature & badging, and checksum
+        id: package_apk
         env:
           RELEASE_TAG: ${{ github.ref_name }}
           IS_TAG_PUSH: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -125,15 +170,72 @@ jobs:
             ARTIFACT_LABEL="manual-${GITHUB_RUN_NUMBER}"
           fi
 
-          OUT_APK="dist-apk/ZeroTally-${ARTIFACT_LABEL}-android.apk"
+          OUT_APK_NAME="ZeroTally-${ARTIFACT_LABEL}-android.apk"
+          OUT_APK="dist-apk/${OUT_APK_NAME}"
           cp "$SRC_APK" "$OUT_APK"
 
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)"
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "未找到 Android SDK build-tools 中的 apksigner 工具。" >&2
+            exit 1
+          fi
           "$APKSIGNER" verify --verbose "$OUT_APK"
 
-          (cd dist-apk && sha256sum "$(basename "$OUT_APK")" > "$(basename "$OUT_APK").sha256")
-          echo "OUT_APK=$OUT_APK" >> "$GITHUB_ENV"
-          echo "OUT_SHA=${OUT_APK}.sha256" >> "$GITHUB_ENV"
+          AAPT2="$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)"
+          if [ -z "$AAPT2" ] || [ ! -x "$AAPT2" ]; then
+            echo "未找到 Android SDK build-tools 中的 aapt2 工具。" >&2
+            exit 1
+          fi
+          BADGING="$("$AAPT2" dump badging "$OUT_APK")"
+          echo "$BADGING" | head -n 5
+
+          BADGING_TEXT="$BADGING" node - <<'NODE'
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const appJson = JSON.parse(fs.readFileSync('app.json', 'utf8'));
+          const badging = process.env.BADGING_TEXT || '';
+          const packageLine = badging.split(/\r?\n/).find((line) => line.startsWith('package:')) || '';
+          const apkPkg = packageLine.match(/\bname='([^']+)'/)?.[1];
+          const apkVersionCode = packageLine.match(/\bversionCode='([^']+)'/)?.[1];
+          const apkVersionName = packageLine.match(/\bversionName='([^']+)'/)?.[1];
+
+          if (!apkPkg || !apkVersionName) {
+            console.error('无法从 aapt2 dump badging 输出中解析 APK 包名或 versionName。');
+            process.exit(1);
+          }
+
+          const expectedPkg = appJson?.expo?.android?.package;
+          const expectedVersionName = String(pkg.version || '');
+          const expectedVersionCode = String(appJson?.expo?.android?.versionCode || '');
+
+          if (apkPkg !== expectedPkg) {
+            console.error(`APK 包名校验失败：期望 ${expectedPkg}，实际 ${apkPkg}`);
+            process.exit(1);
+          }
+          if (apkVersionName !== expectedVersionName) {
+            console.error(`APK versionName 校验失败：期望 ${expectedVersionName}，实际 ${apkVersionName}`);
+            process.exit(1);
+          }
+          if (expectedVersionCode && apkVersionCode !== expectedVersionCode) {
+            console.error(`APK versionCode 校验失败：期望 ${expectedVersionCode}，实际 ${apkVersionCode}`);
+            process.exit(1);
+          }
+          if (badging.includes('android.permission.SYSTEM_ALERT_WINDOW')) {
+            console.error('APK 安全校验失败：Release 产物不应包含 android.permission.SYSTEM_ALERT_WINDOW 权限。');
+            process.exit(1);
+          }
+          console.log(
+            `aapt2 产物校验通过：package=${apkPkg}, versionName=${apkVersionName}, versionCode=${apkVersionCode}`
+          );
+          NODE
+
+          OUT_SHA_NAME="${OUT_APK_NAME}.sha256"
+          (cd dist-apk && sha256sum "$OUT_APK_NAME" > "$OUT_SHA_NAME")
+
+          {
+            echo "out_apk_name=${OUT_APK_NAME}"
+            echo "out_sha_name=${OUT_SHA_NAME}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v4
@@ -142,40 +244,83 @@ jobs:
           path: dist-apk/*
           retention-days: 30
 
+  release:
+    name: Publish GitHub Release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Download APK build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ZeroTally-android-apk
+          path: dist-apk
+
+      - name: Verify downloaded APK checksum
+        env:
+          OUT_SHA_NAME: ${{ needs.build.outputs.out_sha_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd dist-apk && sha256sum -c "$OUT_SHA_NAME")
+
       - name: Create or update GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
-          TARGET_ABIS: ${{ github.event.inputs.abis || 'arm64-v8a,x86_64' }}
+          TARGET_ABIS: ${{ needs.build.outputs.target_abis }}
+          SIGN_MODE: ${{ needs.build.outputs.sign_mode }}
+          OUT_APK_NAME: ${{ needs.build.outputs.out_apk_name }}
+          OUT_SHA_NAME: ${{ needs.build.outputs.out_sha_name }}
         shell: bash
         run: |
           set -euo pipefail
           NOTES_FILE="dist-apk/release-notes.md"
+          OUT_APK="dist-apk/${OUT_APK_NAME}"
+          OUT_SHA="dist-apk/${OUT_SHA_NAME}"
           VERSION_NUM="${RELEASE_TAG#v}"
 
-          node -e '
-            const fs = require("node:fs");
-            const ver = process.argv[1];
-            const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
-            const header = "## [" + ver + "]";
-            const start = changelog.indexOf(header);
-            let section = "";
-            if (start !== -1) {
-              const bodyStart = changelog.indexOf("\n", start);
-              const nextHeader = changelog.indexOf("\n## [", bodyStart + 1);
-              section = (nextHeader === -1 ? changelog.slice(bodyStart) : changelog.slice(bodyStart, nextHeader)).trim();
-            }
-            const lines = [
-              section || "发布版本 " + process.argv[2],
-              "",
-              "### 安装包说明",
-              "- 架构（ABI）：`" + process.argv[3] + "`",
-              "- 签名方式：" + process.argv[4],
-              "- 附带 `.sha256` 校验文件供核对完整性"
-            ];
-            fs.writeFileSync(process.argv[5], lines.join("\n") + "\n", "utf8");
-          ' "$VERSION_NUM" "$RELEASE_TAG" "$TARGET_ABIS" "$SIGN_MODE" "$NOTES_FILE"
+          VERSION_NUM="$VERSION_NUM" NOTES_FILE="$NOTES_FILE" node - <<'NODE'
+          const fs = require('node:fs');
+          const ver = process.env.VERSION_NUM;
+          const releaseTag = process.env.RELEASE_TAG;
+          const targetAbis = process.env.TARGET_ABIS;
+          const signMode = process.env.SIGN_MODE;
+          const notesFile = process.env.NOTES_FILE;
+
+          const changelog = fs.readFileSync('CHANGELOG.md', 'utf8');
+          const header = `## [${ver}]`;
+          const start = changelog.indexOf(header);
+          let section = '';
+          if (start !== -1) {
+            const bodyStart = changelog.indexOf('\n', start);
+            const nextHeader = changelog.indexOf('\n## [', bodyStart + 1);
+            section = (
+              nextHeader === -1 ? changelog.slice(bodyStart) : changelog.slice(bodyStart, nextHeader)
+            ).trim();
+          }
+          const lines = [
+            section || `发布版本 ${releaseTag}`,
+            '',
+            '### 安装包说明',
+            `- 架构（ABI）：\`${targetAbis}\``,
+            `- 签名方式：${signMode}`,
+            '- 附带 `.sha256` 校验文件供核对完整性',
+          ];
+          fs.writeFileSync(notesFile, `${lines.join('\n')}\n`, 'utf8');
+          NODE
 
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "$OUT_APK" "$OUT_SHA" --clobber

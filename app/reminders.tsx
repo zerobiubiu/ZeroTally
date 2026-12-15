@@ -19,7 +19,7 @@ import { syncDailyReminderSchedule } from '../src/features/reminders/native-remi
 import {
   getDailyReminderConfig,
   saveDailyReminderConfig,
-} from '../src/features/reminders/repository';
+} from '../src/features/reminders';
 import {
   DEFAULT_DAILY_REMINDER_CONFIG,
   formatReminderTime,

@@ -20,12 +20,14 @@ import {
   getBudgetConfig,
   getMonthlyRootCategoryExpenses,
   saveBudgetConfig,
-} from '../src/features/budgets/repository';
+} from '../src/features/budgets';
 import { computeBudgetProgress, DEFAULT_BUDGET_CONFIG } from '../src/features/budgets/rules';
 import type { BudgetConfig } from '../src/features/budgets/types';
 import { listCategories } from '../src/features/categories/service';
 import type { Category } from '../src/features/categories/types';
-import { summarizeTransactionsByDateRange } from '../src/features/transactions/repository';
+import { maskSensitiveAmount } from '../src/features/security/rules';
+import { useSecurity } from '../src/features/security/security-context';
+import { getDateRangeSummary } from '../src/features/transactions';
 import { formatMonthTitle, getCurrentMonthKey, getMonthDateRange } from '../src/shared/date/date';
 import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
 import {
@@ -57,6 +59,7 @@ export default function BudgetsScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { db, revision, notifyChange } = useDatabase();
+  const { amountsHidden } = useSecurity();
 
   const monthKey = getCurrentMonthKey();
   const [config, setConfig] = useState<BudgetConfig>(DEFAULT_BUDGET_CONFIG);
@@ -75,7 +78,7 @@ export default function BudgetsScreen(): React.JSX.Element {
       const { start, end } = getMonthDateRange(monthKey);
       const [cfg, summary, catExpenses, cats] = await Promise.all([
         getBudgetConfig(db),
-        summarizeTransactionsByDateRange(db, start, end),
+        getDateRangeSummary(db, start, end),
         getMonthlyRootCategoryExpenses(db, monthKey),
         listCategories(db),
       ]);
@@ -224,7 +227,7 @@ export default function BudgetsScreen(): React.JSX.Element {
                       ]}
                     >
                       {config.monthlyTotalCents > 0
-                        ? formatCentsToYuan(config.monthlyTotalCents)
+                        ? maskSensitiveAmount(formatCentsToYuan(config.monthlyTotalCents), amountsHidden)
                         : '点击设置'}
                     </Text>
                     <AppIcon name="chevron-forward" size={16} color={theme.colors.placeholder} />
@@ -251,7 +254,7 @@ export default function BudgetsScreen(): React.JSX.Element {
                     </View>
                     <View style={[styles.betweenRow, { marginTop: 8 }]}>
                       <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
-                        已用 {formatCentsToYuan(totalProgress.spentCents)}（{totalProgress.usedPercent}%）
+                        已用 {maskSensitiveAmount(formatCentsToYuan(totalProgress.spentCents), amountsHidden)}（{totalProgress.usedPercent}%）
                       </Text>
                       <Text
                         style={[
@@ -264,8 +267,8 @@ export default function BudgetsScreen(): React.JSX.Element {
                         ]}
                       >
                         {totalProgress.remainingCents >= 0
-                          ? `剩余 ${formatCentsToYuan(totalProgress.remainingCents)}`
-                          : `超支 ${formatCentsToYuan(Math.abs(totalProgress.remainingCents))}`}
+                          ? `剩余 ${maskSensitiveAmount(formatCentsToYuan(totalProgress.remainingCents), amountsHidden)}`
+                          : `超支 ${maskSensitiveAmount(formatCentsToYuan(Math.abs(totalProgress.remainingCents)), amountsHidden)}`}
                       </Text>
                     </View>
                   </View>
@@ -349,7 +352,7 @@ export default function BudgetsScreen(): React.JSX.Element {
                                 { color: theme.colors.textMuted, fontSize: 12, marginTop: 1 },
                               ]}
                             >
-                              本月已用 {formatCentsToYuan(spentCents)}
+                              本月已用 {maskSensitiveAmount(formatCentsToYuan(spentCents), amountsHidden)}
                             </Text>
                           </View>
                         </View>
@@ -369,7 +372,7 @@ export default function BudgetsScreen(): React.JSX.Element {
                               },
                             ]}
                           >
-                            {budgetCents > 0 ? formatCentsToYuan(budgetCents) : '未设置'}
+                            {budgetCents > 0 ? maskSensitiveAmount(formatCentsToYuan(budgetCents), amountsHidden) : '未设置'}
                           </Text>
                           <AppIcon
                             name="chevron-forward"

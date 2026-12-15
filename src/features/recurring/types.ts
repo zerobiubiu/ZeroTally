@@ -64,6 +64,8 @@ export interface RecurringPlan {
   frequency: RecurringFrequency;
   /** 每月/每季/每年触发日（1~28，或周几 1~7 当 frequency=weekly） */
   dayOfCycle: number;
+  /** 季度/年度触发月份锚点（yearly 为 1~12，quarterly 为季内第 1~3 月；缺省时按 createdAt 推导或回退 1） */
+  monthOfCycle?: number | null;
   /** 基准金额（分）：固定支出金额 / 基准月薪；房贷自动按剩余本息计算；信用卡读取账户实时欠款 */
   amountCents: number;
   /** 关联账户 ID（支出扣款户 / 月薪入账户 / 房贷扣款户 / 信用卡负债账户） */

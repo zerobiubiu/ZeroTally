@@ -251,3 +251,24 @@ export function hitTestPressMenuOption(
   const index = Math.floor(relY / layout.itemHeight);
   return Math.max(0, Math.min(layout.count - 1, index));
 }
+
+/** 长按竖向滑选菜单的顶层浮层状态（下沉至纯规则层，避免 Hook 与 Overlay 循环依赖及 navigation 反向渗透） */
+export interface TransactionPressMenuState {
+  actions: RowAction[];
+  layout: PressMenuLayout;
+  /** 长按激活瞬间的手指屏幕坐标（锚点与静置门槛原点） */
+  originX: number;
+  originY: number;
+  activeIndex: number | null;
+  /** 长按未滑选直接松手后进入停留态，保留菜单供点选动作或点遮罩关闭 */
+  pinned: boolean;
+  onSelectAction: (index: number) => void;
+  onDismiss: () => void;
+}
+
+/** 行上长按 PanGesture 与浮层之间的控制通道 */
+export interface TransactionPressMenuControls {
+  open: (actions: RowAction[], originX: number, originY: number) => void;
+  update: (fingerX: number, fingerY: number) => void;
+  finish: (commit: boolean) => void;
+}

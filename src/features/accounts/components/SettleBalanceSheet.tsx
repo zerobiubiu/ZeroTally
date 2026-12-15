@@ -6,34 +6,40 @@
  * - 架构边界：纯 UI 组件，通过 renderCategoryPicker 插槽由页面注入分类选择器，不反向依赖 categories 或 transactions
  */
 import React, { useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  hapticLight,
-  hapticMedium,
   hapticSelection,
   hapticSuccess,
   hapticWarning,
 } from '../../../shared/haptics/haptics';
 import {
-  CURRENCY_SYMBOL,
   formatCentsPlain,
   formatCentsToYuan,
   MAX_AMOUNT_CENTS,
 } from '../../../shared/money/money';
-import { AppIcon } from '../../../shared/ui/AppIcon';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
-import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
-import { useTheme } from '../../../theme/theme-context';
-import type { Category } from '../../categories/types';
 import {
   applySettleAmountKey,
   centsToSettleExpression,
   evaluateSettleAmountExpression,
   hasPendingSettleOperation,
   type SettleAmountKey,
-} from '../settle-keypad-rules';
+} from '../rules/settle-keypad-rules';
 import type { Account } from '../types';
+import { SettleBalanceKeypad } from './SettleBalanceKeypad';
+import { SettleBalancePreview } from './SettleBalancePreview';
+
+/** 最小结构化分类项（避免 accounts 反向依赖 categories 模块） */
+export interface SettleCategoryOption {
+  id: string;
+  name: string;
+  type: 'income' | 'expense';
+  parentId: string | null;
+  icon: string;
+  color: string;
+  isArchived: boolean;
+}
 
 export interface SettleCategoryPickerRenderProps {
   type: 'income' | 'expense';
@@ -46,7 +52,7 @@ export interface SettleBalanceSheetProps {
   visible: boolean;
   account: Account;
   /** 全部启用中的一二级收支分类，用于在勾选生成平账记录时展示与回退默认分类 */
-  categories: readonly Category[];
+  categories: readonly SettleCategoryOption[];
   /** 持久化记住的上次平账收入分类 ID */
   rememberedIncomeCategoryId?: string | null;
   /** 持久化记住的上次平账支出分类 ID */
@@ -80,7 +86,6 @@ export function SettleBalanceSheet({
   onClose,
   onSubmit,
 }: SettleBalanceSheetProps): React.JSX.Element {
-  const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const sheetRef = useRef<BottomSheetHandle>(null);
 
@@ -338,68 +343,6 @@ export function SettleBalanceSheet({
     }
   };
 
-  const renderDigitKey = (digit: SettleAmountKey, label = digit) => (
-    <Pressable
-      key={digit}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      onPress={() => handlePressKey(digit)}
-      style={({ pressed }) => [
-        styles.keyCap,
-        theme.elevation.card,
-        {
-          backgroundColor: theme.colors.surfaceRaised,
-          borderRadius: theme.radius.md,
-        },
-        pressed && { opacity: theme.opacity.pressed },
-      ]}
-    >
-      <Text
-        style={[
-          styles.tabular,
-          {
-            color: theme.colors.text,
-            fontSize: theme.fontSize.xl,
-            fontWeight: theme.fontWeight.semibold,
-          },
-        ]}
-      >
-        {label}
-      </Text>
-    </Pressable>
-  );
-
-  const renderOperatorKey = (op: '+' | '-') => {
-    const active = trailingOp === op || (op === '-' && amountExpr === '-');
-    return (
-      <Pressable
-        key={op}
-        accessibilityRole="button"
-        accessibilityLabel={op === '+' ? '加' : '减'}
-        onPress={() => handlePressKey(op)}
-        style={({ pressed }) => [
-          styles.keyCap,
-          theme.elevation.card,
-          {
-            backgroundColor: active ? theme.colors.actionSubtle : theme.colors.surfaceRaised,
-            borderRadius: theme.radius.md,
-          },
-          pressed && { opacity: theme.opacity.pressed },
-        ]}
-      >
-        <Text
-          style={{
-            color: active ? theme.colors.actionTextOnSubtle : theme.colors.textSecondary,
-            fontSize: theme.fontSize.xxl,
-            fontWeight: theme.fontWeight.semibold,
-          }}
-        >
-          {op}
-        </Text>
-      </Pressable>
-    );
-  };
-
   const primaryDisabled = submitting || (!pendingOp && !canConfirm);
 
   return (
@@ -445,461 +388,43 @@ export function SettleBalanceSheet({
           onBack: () => setStep('main'),
         })
       ) : (
-      <View>
-        {/* 上方平账信息区（无 TextInput，绝不触发系统软键盘） */}
-        <View style={{ paddingHorizontal: theme.spacing.lg, paddingVertical: theme.spacing.md }}>
-          <View style={styles.fieldHeader}>
-            <Text
-              style={{
-                color: theme.colors.textSecondary,
-                fontSize: theme.fontSize.xs,
-                fontWeight: theme.fontWeight.semibold,
-              }}
-            >
-              {isLiability ? '实际待还欠款（元）' : '实际余额（元）'}
-            </Text>
-            {deltaCents !== null && deltaCents !== 0 ? (
-              <Text
-                style={[
-                  styles.tabular,
-                  {
-                    color: deltaCents > 0 ? theme.colors.income : theme.colors.expense,
-                    fontSize: theme.fontSize.xs,
-                    fontWeight: theme.fontWeight.semibold,
-                  },
-                ]}
-              >
-                {deltaCents > 0
-                  ? `${effectiveGenerateRecord ? '收入' : '调增'} +${formatCentsToYuan(deltaCents)}`
-                  : `${effectiveGenerateRecord ? '支出' : '调减'} -${formatCentsToYuan(Math.abs(deltaCents))}`}
-              </Text>
-            ) : null}
-          </View>
+        <View>
+          {/* 上方平账信息区（无 TextInput，绝不触发系统软键盘） */}
+          <SettleBalancePreview
+            isLiability={isLiability}
+            accountBalanceCents={account.balanceCents}
+            amountExpr={amountExpr}
+            currentPlaceholder={currentPlaceholder}
+            pendingOp={pendingOp}
+            evaluatedInputCents={evaluatedInputCents}
+            parsedTargetCents={parsedTargetCents}
+            deltaCents={deltaCents}
+            recordType={recordType}
+            isVirtualTransferOnly={isVirtualTransferOnly}
+            recordDisallowedByDirection={recordDisallowedByDirection}
+            effectiveGenerateRecord={effectiveGenerateRecord}
+            selectedCategoryIcon={selectedCategory?.icon}
+            selectedCategoryDisplayPath={selectedCategoryDisplayPath}
+            error={error}
+            onClear={handleClear}
+            onToggleGenerateRecord={() => setGenerateRecord((prev) => !prev)}
+            onOpenCategoryPicker={() => setStep('category')}
+          />
 
-          {/* 只读等宽金额展示框，由下方自制键盘直接输入 */}
-          <View
-            style={[
-              styles.amountBox,
-              {
-                backgroundColor: theme.colors.surface,
-                borderColor: error ? theme.colors.expense : theme.colors.action,
-                borderRadius: theme.radius.md,
-                marginTop: theme.spacing.sm,
-              },
-            ]}
-          >
-            <Text
-              style={{
-                color: amountExpr ? theme.colors.text : theme.colors.textMuted,
-                fontSize: theme.fontSize.xl,
-                fontWeight: theme.fontWeight.semibold,
-                marginRight: theme.spacing.xs,
-              }}
-            >
-              {CURRENCY_SYMBOL}
-            </Text>
-            <View style={styles.amountValueWrap}>
-              <Text
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.6}
-                style={[
-                  styles.tabular,
-                  {
-                    color: amountExpr ? theme.colors.text : theme.colors.placeholder,
-                    fontSize: theme.fontSize.xxl,
-                    fontWeight: theme.fontWeight.semibold,
-                  },
-                ]}
-              >
-                {amountExpr || currentPlaceholder}
-              </Text>
-              {pendingOp && evaluatedInputCents !== null ? (
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.tabular,
-                    {
-                      color:
-                        isLiability && evaluatedInputCents < 0
-                          ? theme.colors.expense
-                          : theme.colors.textMuted,
-                      fontSize: theme.fontSize.xs,
-                    },
-                  ]}
-                >
-                  = {formatCentsToYuan(evaluatedInputCents)}
-                </Text>
-              ) : null}
-            </View>
-            {amountExpr.length > 0 ? (
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="清空输入"
-                hitSlop={8}
-                onPress={handleClear}
-                style={({ pressed }) => [
-                  styles.clearBtn,
-                  pressed && { opacity: theme.opacity.pressed },
-                ]}
-              >
-                <AppIcon name="close-circle" size={18} color={theme.colors.textMuted} />
-              </Pressable>
-            ) : null}
-          </View>
-
-          {/* 可选生成平账记录（debt/lent 仅可转账不展示；investment 余额减少时禁选支出记录） */}
-          {!isVirtualTransferOnly ? (
-            <Pressable
-              accessibilityRole="checkbox"
-              accessibilityState={{
-                checked: effectiveGenerateRecord,
-                disabled: recordDisallowedByDirection,
-              }}
-              disabled={recordDisallowedByDirection}
-              onPress={() => {
-                hapticLight();
-                setGenerateRecord((prev) => !prev);
-              }}
-              style={({ pressed }) => [
-                styles.toggleRow,
-                { marginTop: theme.spacing.md },
-                recordDisallowedByDirection && { opacity: theme.opacity.disabled },
-                pressed && !recordDisallowedByDirection && { opacity: theme.opacity.pressed },
-              ]}
-            >
-              <AppIcon
-                name={effectiveGenerateRecord ? 'checkbox' : 'square-outline'}
-                size={20}
-                color={effectiveGenerateRecord ? theme.colors.action : theme.colors.textMuted}
-              />
-              <Text
-                style={{
-                  flex: 1,
-                  color: theme.colors.text,
-                  fontSize: theme.fontSize.sm,
-                  fontWeight: theme.fontWeight.regular,
-                  marginLeft: theme.spacing.sm,
-                }}
-              >
-                {recordDisallowedByDirection
-                  ? '投资理财不支持支出记录，本次仅调整余额'
-                  : '生成平账记录（计入明细收支）'}
-              </Text>
-            </Pressable>
-          ) : null}
-
-          {/* 勾选生成记录且存在差额时：点按进入记一笔同款二级分类选择视图并预览备注 */}
-          {effectiveGenerateRecord && recordType && parsedTargetCents !== null && deltaCents !== null ? (
-            <View
-              style={[
-                styles.previewCard,
-                {
-                  backgroundColor: theme.colors.surface,
-                  borderColor: theme.colors.border,
-                  borderWidth: theme.borderWidth.hairline,
-                  borderRadius: theme.radius.md,
-                  marginTop: theme.spacing.sm,
-                  paddingHorizontal: theme.spacing.md,
-                  paddingVertical: theme.spacing.sm,
-                },
-              ]}
-            >
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`选择平账${recordType === 'income' ? '收入' : '支出'}分类，当前${selectedCategoryDisplayPath}`}
-                onPress={() => {
-                  hapticLight();
-                  setStep('category');
-                }}
-                style={({ pressed }) => [
-                  styles.categoryPickerRow,
-                  pressed && { opacity: theme.opacity.pressed },
-                ]}
-              >
-                <View style={styles.categoryPickerLeft}>
-                  <View
-                    style={[
-                      styles.categoryIconDot,
-                      {
-                        backgroundColor: theme.colors.actionSubtle,
-                        borderRadius: theme.radius.full,
-                      },
-                    ]}
-                  >
-                    <AppIcon
-                      name={toCategoryLineIcon(selectedCategory?.icon ?? 'ellipsis-horizontal-outline')}
-                      size={14}
-                      color={theme.colors.actionTextOnSubtle}
-                    />
-                  </View>
-                  <Text
-                    style={{
-                      color: theme.colors.textMuted,
-                      fontSize: theme.fontSize.xs,
-                    }}
-                  >
-                    平账分类
-                  </Text>
-                </View>
-
-                <View style={styles.categoryPickerRight}>
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      color: theme.colors.text,
-                      fontSize: theme.fontSize.sm,
-                      fontWeight: theme.fontWeight.semibold,
-                      flexShrink: 1,
-                    }}
-                  >
-                    {selectedCategoryDisplayPath}
-                  </Text>
-                  <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
-                </View>
-              </Pressable>
-
-              <Text
-                numberOfLines={1}
-                style={{
-                  color: theme.colors.textMuted,
-                  fontSize: 11,
-                  marginTop: 6,
-                }}
-              >
-                备注：平账({formatCentsPlain(account.balanceCents)} ~ {formatCentsPlain(parsedTargetCents)})
-              </Text>
-            </View>
-          ) : null}
-
-          {error ? (
-            <View
-              style={[
-                styles.errorBox,
-                {
-                  backgroundColor: theme.colors.expenseSubtle,
-                  borderLeftColor: theme.colors.expense,
-                  borderRadius: theme.radius.sm,
-                  marginTop: theme.spacing.sm,
-                  paddingHorizontal: theme.spacing.sm,
-                  paddingVertical: theme.spacing.xs,
-                },
-              ]}
-            >
-              <AppIcon
-                name="alert-circle-outline"
-                size={15}
-                color={theme.colors.expenseTextOnSubtle}
-              />
-              <Text
-                style={{
-                  color: theme.colors.expenseTextOnSubtle,
-                  fontSize: theme.fontSize.xs,
-                  fontWeight: theme.fontWeight.semibold,
-                  marginLeft: theme.spacing.xs,
-                  flex: 1,
-                }}
-              >
-                {error}
-              </Text>
-            </View>
-          ) : null}
+          {/* 内置 4×4 数字计算键盘（与记一笔/还款键盘视觉与键位完全统一） */}
+          <SettleBalanceKeypad
+            amountExpr={amountExpr}
+            trailingOp={trailingOp}
+            pendingOp={pendingOp}
+            submitting={submitting}
+            primaryDisabled={primaryDisabled}
+            bottomInset={insets.bottom}
+            onPressKey={handlePressKey}
+            onClear={handleClear}
+            onPrimaryPress={handlePrimaryKey}
+          />
         </View>
-
-        {/* 内置 4×4 数字计算键盘（与记一笔/还款键盘视觉与键位完全统一） */}
-        <View
-          style={[
-            styles.keypadDock,
-            {
-              backgroundColor: theme.colors.surface,
-              borderTopColor: theme.colors.border,
-              borderTopWidth: theme.borderWidth.hairline,
-              paddingHorizontal: theme.spacing.sm,
-              paddingTop: theme.spacing.sm,
-              paddingBottom: Math.max(insets.bottom, theme.spacing.sm),
-              gap: theme.spacing.sm,
-            },
-          ]}
-        >
-          <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
-            {renderDigitKey('1')}
-            {renderDigitKey('2')}
-            {renderDigitKey('3')}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="退格，长按清空"
-              onPress={() => handlePressKey('backspace')}
-              onLongPress={() => {
-                hapticMedium();
-                handleClear();
-              }}
-              style={({ pressed }) => [
-                styles.keyCap,
-                theme.elevation.card,
-                {
-                  backgroundColor: theme.colors.surfaceRaised,
-                  borderRadius: theme.radius.md,
-                },
-                pressed && { opacity: theme.opacity.pressed },
-              ]}
-            >
-              <AppIcon name="backspace-outline" size={22} color={theme.colors.textSecondary} />
-            </Pressable>
-          </View>
-
-          <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
-            {renderDigitKey('4')}
-            {renderDigitKey('5')}
-            {renderDigitKey('6')}
-            {renderOperatorKey('-')}
-          </View>
-
-          <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
-            {renderDigitKey('7')}
-            {renderDigitKey('8')}
-            {renderDigitKey('9')}
-            {renderOperatorKey('+')}
-          </View>
-
-          <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="清空金额"
-              disabled={submitting}
-              onPress={handleClear}
-              style={({ pressed }) => [
-                styles.keyCap,
-                theme.elevation.card,
-                {
-                  backgroundColor: theme.colors.surfaceRaised,
-                  borderRadius: theme.radius.md,
-                  opacity: submitting ? theme.opacity.disabled : 1,
-                },
-                pressed && !submitting && { opacity: theme.opacity.pressed },
-              ]}
-            >
-              <Text
-                style={{
-                  color: theme.colors.textSecondary,
-                  fontSize: theme.fontSize.base,
-                  fontWeight: theme.fontWeight.semibold,
-                }}
-              >
-                清空
-              </Text>
-            </Pressable>
-
-            {renderDigitKey('0')}
-            {renderDigitKey('.', '.')}
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={pendingOp ? '计算结果' : '确认平账'}
-              disabled={primaryDisabled}
-              onPress={handlePrimaryKey}
-              style={({ pressed }) => [
-                styles.keyCap,
-                {
-                  backgroundColor: theme.colors.action,
-                  borderRadius: theme.radius.md,
-                  opacity: primaryDisabled ? theme.opacity.disabled : 1,
-                },
-                pressed && !primaryDisabled && { opacity: theme.opacity.pressed },
-              ]}
-            >
-              {submitting ? (
-                <ActivityIndicator size="small" color={theme.colors.onAction} />
-              ) : (
-                <Text
-                  style={{
-                    color: theme.colors.onAction,
-                    fontSize: pendingOp ? theme.fontSize.xxl : theme.fontSize.base,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  {pendingOp ? '=' : '确认'}
-                </Text>
-              )}
-            </Pressable>
-          </View>
-        </View>
-      </View>
       )}
     </BottomSheet>
   );
 }
-
-const styles = StyleSheet.create({
-  fieldHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  amountBox: {
-    minHeight: 56,
-    borderWidth: 1.5,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  amountValueWrap: {
-    flex: 1,
-    minWidth: 0,
-  },
-  clearBtn: {
-    paddingLeft: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 34,
-  },
-  previewCard: {},
-  categoryPickerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    minHeight: 34,
-    gap: 12,
-  },
-  categoryPickerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  categoryIconDot: {
-    width: 24,
-    height: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  categoryPickerRight: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 4,
-    minWidth: 0,
-  },
-  errorBox: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderLeftWidth: 3,
-  },
-  keypadDock: {},
-  keyRow: {
-    flexDirection: 'row',
-  },
-  keyCap: {
-    flex: 1,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tabular: {
-    fontVariant: ['tabular-nums'],
-  },
-});

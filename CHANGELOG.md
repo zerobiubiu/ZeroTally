@@ -2,6 +2,31 @@
 
 本文件记录「ZeroTally」的语义化版本变更。
 
+## [2.14.1] - 2026-12-15
+
+### 安全加固与问题修复
+
+- **应用锁与身份验证全面加固**：
+  - 锁屏覆层升级为顶层原生 `<Modal>` 并拦截 Android 硬件返回键，应用冷启动需先就绪安全状态后再挂载路由，通知点击跳转在未解锁时自动延后；
+  - PIN 密钥派生升级为纯 TypeScript 实现的 PBKDF2-HMAC-SHA256（30,000 次迭代，透明升级旧版 v1 哈希），并持久化防爆破阶梯锁定时长（5 次 30s / 8 次 120s / 10+ 次 300s）；
+  - 关闭启动锁、修改或移除 PIN 前强制校验当前 PIN 或系统生物识别；修复启用生物识别且输入 4-5 位 PIN 时退格键消失的界面缺陷；统一生物识别可用性判定为 `hasHardware && isEnrolled`。
+- **备份隔离、云同步与诊断日志加固**：
+  - 将 `cloud_backup_config` 与 `privacy_security_config_v1` 移出全量 JSON 备份导出/导入白名单（仅存本机），杜绝导入备份劫持云同步端点或静默关闭应用锁；补充 `category_recent_icons_v1` 白名单与配置值解析/体积校验；
+  - WebDAV 限制 `allowInsecureHttp` 仅允许局域网内网/`localhost`/`.local`，禁止跨站或协议降级重定向，修改服务器地址或账号后禁止沿用旧密码；Google Drive 增加单飞 Token 刷新锁与同账号重授权 `refreshToken` 保留；全量导入与云端下载统一 50 MiB 流式读取上限；
+  - 修复 `computeJsonChecksum` 中 `__proto__` 键被静默跳过的问题；诊断日志增加不可关闭硬上限（10,000 条 / 20 MiB）、`Basic` 与 OAuth 参数脱敏及串行互斥原子落盘。
+- **核心账务事务与数据一致性修复**：
+  - SQLite 迁移 `PRAGMA foreign_key_check` 移入事务提交前执行；账户编辑/归档/调额、周期计划增删、报销标记/取消标记统一补齐单事务包裹；
+  - 删账与级联删户同步对账 `reimbursement_records_v1` 并停用绑定周期计划；删除分类同步清理周期计划、预算、平账分类记忆与快捷模板引用，并始终校验 `migrateToCategoryId`；分类 `merge` 导入补齐树完整性门禁；
+  - 修复信用账期 `dueDateForBillingCycle` 短月提前到期缺陷、周期账单按周键改为标准 ISO-8601 周并支持季/年 `monthOfCycle`、移除房贷 `equal_principal` 错误分支、补齐平账超上限校验与自动备注 120 字截断。
+- **Android 原生安全插件与脚本/CI 加固**：
+  - 新增 `plugins/with-android-security-hardening.js` 禁用系统云备份（`android:allowBackup="false"`）、移除 `SYSTEM_ALERT_WINDOW` 权限并生成 `network_security_config.xml` 仅信任系统证书并放行应用层白名单管控的局域网 HTTP；
+  - 桌面小组件改用 `org.json.JSONObject` 严格解析并在隐藏金额或开启启动锁时自动遮罩，加固自定义刷新广播；Windows CMake 插件仅在 `win32` 生效；收紧 Keystore 生成、APK ABI 白名单、版本校验与 GitHub Actions 最小权限。
+- **隐私脱敏补齐、手势防卡死与架构模块化重构**：
+  - 资产变化趋势页补齐右上角「小眼睛」开关并修复增减符号泄露；全仓 20+ 页面/弹窗/键盘/菜单补齐 `amountsHidden` 敏感金额脱敏；
+  - 修复 6 处 `usePanGesture` 缺失 `onFinalize` 导致的手势异常中断卡位；修复搜索页翻页竞态、明细下拉刷新遗漏预算、详情页账户切换与多处计时器/卸载清理问题；消除 3 处元分浮点除法；统一剪贴板与版本号读取封装，`AppErrorBoundary` 适配深色模式；
+  - 消除 `transactions` 循环依赖并移除 8 个历史 `accounts/*-rules.ts` 兼容垫片，为全部 15 个特性模块补齐 `index.ts` 公开门面；拆分全仓 27 个超 550 有效行页面/组件/服务文件，扩展 ESLint `max-lines` 护栏覆盖 `app/` 与 `src/shared/ui/` 且实现全仓 0 错误 0 警告。
+- 版本 2.14.1 / Android versionCode 64。
+
 ## [2.14.0] - 2026-12-05
 
 ### 新增与优化

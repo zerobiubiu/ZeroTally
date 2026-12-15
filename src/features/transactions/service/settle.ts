@@ -2,7 +2,7 @@ import type { SqlExecutor } from '../../../db/types';
 import { traceWriteOperation } from '../../../shared/diagnostics/logger';
 import { getTodayIsoDate } from '../../../shared/date/date';
 import { createId } from '../../../shared/id/id';
-import { formatCentsPlain } from '../../../shared/money/money';
+import { formatCentsPlain, MAX_AMOUNT_CENTS } from '../../../shared/money/money';
 import { findAccountById, setAccountBalanceExact } from '../../accounts/repository';
 import { validateAccountBalanceCents } from '../../accounts/rules';
 import type { Account } from '../../accounts/types';
@@ -70,6 +70,11 @@ export async function settleAccountBalance(
 
         let record: Transaction | null = null;
         if (options?.generateRecord && deltaCents !== 0) {
+          if (Math.abs(deltaCents) > MAX_AMOUNT_CENTS) {
+            throw new Error(
+              '平账差额超出单笔交易金额上限，请取消勾选「生成平账记录」后直接调整余额'
+            );
+          }
           const type = deltaCents > 0 ? 'income' : 'expense';
           const restriction = checkAccountTransactionRestriction({
             templateType: existing.templateType,

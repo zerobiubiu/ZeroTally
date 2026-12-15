@@ -1,25 +1,19 @@
 /**
- * 约束简报（Workflow B / C）：
- * - 细粒度个性化隐私与安全中心：全部能力默认关闭、独立拆分可按需组合，不强加单一安全模式
- * - 统一复用 SurfaceCard / SectionHeader / SettingSwitchRow / SettingLinkRow / OptionChip / InlineNotice 原子组件
+ * 隐私与安全中心：
+ * - 全部能力默认关闭、按需组合
+ * - 关闭应用锁、修改密码或移除密码前强制执行当前身份二次验证（PIN 或生物识别）
  */
 import { Stack } from 'expo-router';
 import React, { useRef, useState } from 'react';
-import {
-  Keyboard,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  View,
-} from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { isValidPinFormat } from '../src/features/security/rules';
+import {
+  PinSetupSheet,
+  VerifyCurrentPinSheet,
+} from '../src/features/security/components/PinSecuritySheets';
 import { useSecurity } from '../src/features/security/security-context';
 import type { RelockTimeoutSeconds } from '../src/features/security/types';
 import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
-import { BottomSheet, type BottomSheetHandle } from '../src/shared/ui/BottomSheet';
-import { Button } from '../src/shared/ui/Button';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
 import { InlineNotice } from '../src/shared/ui/InlineNotice';
 import { OptionChip } from '../src/shared/ui/OptionChip';
@@ -43,37 +37,61 @@ export default function SecuritySettingsScreen(): React.JSX.Element {
     config,
     biometric,
     updateConfig,
-    unlockWithBiometric,
+    verifyIdentityWithBiometric,
+    verifyIdentityWithPin,
     configurePin,
     removePin,
   } = useSecurity();
 
-  const pinSheetRef = useRef<BottomSheetHandle>(null);
   const [pinSheetOpen, setPinSheetOpen] = useState(false);
   const [enableLockAfterPin, setEnableLockAfterPin] = useState(false);
-  const [pinFirst, setPinFirst] = useState('');
-  const [pinConfirm, setPinConfirm] = useState('');
-  const [pinError, setPinError] = useState<string | null>(null);
-  const [pinSaving, setPinSaving] = useState(false);
+  const [verifySheetOpen, setVerifySheetOpen] = useState(false);
+  const [verifyActionLabel, setVerifyActionLabel] = useState('继续操作');
+  const pendingVerifiedActionRef = useRef<(() => void | Promise<void>) | null>(null);
 
   const [removePinConfirmOpen, setRemovePinConfirmOpen] = useState(false);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
 
   const canUseBiometric = biometric.hasHardware && biometric.isEnrolled;
+  const biometricAuthorized = config.biometricEnabled && canUseBiometric;
 
   const openPinSetup = (autoEnableLock: boolean) => {
     setEnableLockAfterPin(autoEnableLock);
-    setPinFirst('');
-    setPinConfirm('');
-    setPinError(null);
     setPinSheetOpen(true);
+  };
+
+  /** 敏感安全变更前强制执行身份二次校验 */
+  const runWithIdentityCheck = async (
+    actionLabel: string,
+    onAuthorized: () => void | Promise<void>
+  ) => {
+    if (config.hasPin) {
+      pendingVerifiedActionRef.current = onAuthorized;
+      setVerifyActionLabel(actionLabel);
+      setVerifySheetOpen(true);
+      return;
+    }
+    if (biometricAuthorized) {
+      const res = await verifyIdentityWithBiometric(`验证身份以${actionLabel}`);
+      if (res.success) {
+        await onAuthorized();
+      } else if (res.error) {
+        hapticWarning();
+        setStatusNotice(res.error);
+      }
+      return;
+    }
+    await onAuthorized();
   };
 
   const handleToggleAppLock = async (nextValue: boolean) => {
     setStatusNotice(null);
     hapticLight();
     if (!nextValue) {
-      await updateConfig({ appLockEnabled: false });
+      await runWithIdentityCheck('关闭应用启动锁', async () => {
+        await updateConfig({ appLockEnabled: false });
+        setStatusNotice('已关闭应用启动锁');
+      });
       return;
     }
 
@@ -84,7 +102,7 @@ export default function SecuritySettingsScreen(): React.JSX.Element {
     }
 
     if (canUseBiometric) {
-      const res = await unlockWithBiometric();
+      const res = await verifyIdentityWithBiometric(`验证${biometric.label}以开启应用锁`);
       if (res.success) {
         await updateConfig({ appLockEnabled: true, biometricEnabled: true });
         hapticSuccess();
@@ -123,7 +141,7 @@ export default function SecuritySettingsScreen(): React.JSX.Element {
       return;
     }
 
-    const res = await unlockWithBiometric();
+    const res = await verifyIdentityWithBiometric(`验证${biometric.label}以开启解锁`);
     if (res.success) {
       await updateConfig({ biometricEnabled: true });
       hapticSuccess();
@@ -134,41 +152,18 @@ export default function SecuritySettingsScreen(): React.JSX.Element {
     }
   };
 
-  const handleSavePin = async () => {
-    if (pinSaving) {
-      return;
-    }
-    setPinError(null);
-    if (!isValidPinFormat(pinFirst)) {
-      hapticWarning();
-      setPinError('请输入 4~6 位纯数字密码');
-      return;
-    }
-    if (pinFirst !== pinConfirm) {
-      hapticWarning();
-      setPinError('两次输入的密码不一致');
-      return;
-    }
-    Keyboard.dismiss();
-    setPinSaving(true);
-    try {
-      await configurePin(pinFirst, { enableAppLock: enableLockAfterPin });
-      hapticSuccess();
-      setStatusNotice(enableLockAfterPin ? '已设置密码并开启应用启动锁' : '应用数字密码已保存');
-      pinSheetRef.current?.dismiss();
-    } catch (err) {
-      hapticWarning();
-      setPinError(err instanceof Error ? err.message : '保存密码失败');
-    } finally {
-      setPinSaving(false);
-    }
+  const handleSavePin = async (pin: string) => {
+    await configurePin(pin, { enableAppLock: enableLockAfterPin });
+    setStatusNotice(enableLockAfterPin ? '已设置密码并开启应用启动锁' : '应用数字密码已保存');
   };
 
   const handleConfirmRemovePin = async () => {
     setRemovePinConfirmOpen(false);
-    await removePin();
-    hapticLight();
-    setStatusNotice('已移除独立数字密码');
+    await runWithIdentityCheck('移除独立数字密码', async () => {
+      await removePin();
+      hapticLight();
+      setStatusNotice('已移除独立数字密码');
+    });
   };
 
   return (
@@ -185,7 +180,6 @@ export default function SecuritySettingsScreen(): React.JSX.Element {
           paddingBottom: Math.max(insets.bottom, 16) + 24,
         }}
       >
-        {/* 模块 1：应用启动锁与解锁方式 */}
         <SectionHeader title="应用启动锁" />
         <SurfaceCard>
           <SettingSwitchRow
@@ -221,7 +215,11 @@ export default function SecuritySettingsScreen(): React.JSX.Element {
             accessibilityLabel={config.hasPin ? '修改独立数字密码' : '设置独立数字密码'}
             onPress={() => {
               hapticLight();
-              openPinSetup(false);
+              if (config.hasPin) {
+                void runWithIdentityCheck('修改数字密码', () => openPinSetup(false));
+              } else {
+                openPinSetup(false);
+              }
             }}
             showDivider={config.hasPin || config.appLockEnabled}
           />
@@ -262,7 +260,6 @@ export default function SecuritySettingsScreen(): React.JSX.Element {
           ) : null}
         </SurfaceCard>
 
-        {/* 模块 2：隐私保护与金额脱敏显示 */}
         <SectionHeader title="隐私显示保护" style={{ marginTop: 18 }} />
         <SurfaceCard>
           <SettingSwitchRow
@@ -292,7 +289,7 @@ export default function SecuritySettingsScreen(): React.JSX.Element {
 
           <SettingSwitchRow
             title="总览卡快捷隐藏开关"
-            subtitle="在明细与资产总览卡右上角显示小眼睛图标一键切换"
+            subtitle="在明细、资产与趋势页顶栏显示小眼睛图标一键切换"
             value={config.showAmountPrivacyToggle}
             onValueChange={(v) => {
               hapticLight();
@@ -311,105 +308,47 @@ export default function SecuritySettingsScreen(): React.JSX.Element {
         ) : null}
       </ScrollView>
 
-      {/* 独立 4~6 位数字密码设置面板 */}
-      <BottomSheet
-        ref={pinSheetRef}
+      <PinSetupSheet
         visible={pinSheetOpen}
+        hasPin={config.hasPin}
         onClose={() => setPinSheetOpen(false)}
-        title={config.hasPin ? '修改数字密码' : '设置数字密码'}
-        subtitle="4~6 位数字，经加盐哈希后存入系统安全存储"
-        backdropLabel="关闭密码设置"
-        expandable={false}
-        avoidKeyboard
-        includeBottomInset={false}
-        footer={
-          <View
-            style={[
-              styles.sheetFooter,
-              {
-                borderTopColor: theme.colors.divider,
-                paddingBottom: Math.max(insets.bottom, 14),
-              },
-            ]}
-          >
-            <Button
-              label="取消"
-              variant="secondary"
-              onPress={() => pinSheetRef.current?.dismiss()}
-              disabled={pinSaving}
-              style={styles.flex}
-            />
-            <Button
-              label="保存密码"
-              onPress={() => void handleSavePin()}
-              loading={pinSaving}
-              style={styles.flex}
-            />
-          </View>
+        onSubmit={handleSavePin}
+      />
+
+      <VerifyCurrentPinSheet
+        visible={verifySheetOpen}
+        actionLabel={verifyActionLabel}
+        biometricLabel={biometricAuthorized ? biometric.label : undefined}
+        onClose={() => {
+          setVerifySheetOpen(false);
+          pendingVerifiedActionRef.current = null;
+        }}
+        onVerifyPin={verifyIdentityWithPin}
+        onVerifyBiometric={
+          biometricAuthorized
+            ? () => verifyIdentityWithBiometric(`验证身份以${verifyActionLabel}`)
+            : undefined
         }
-      >
-        <View style={{ padding: 16, gap: 12 }}>
-          <View>
-            <Text style={[styles.pinLabel, { color: theme.colors.textMuted }]}>输入密码</Text>
-            <TextInput
-              accessibilityLabel="输入数字密码"
-              value={pinFirst}
-              onChangeText={(t) => {
-                setPinFirst(t.replace(/\D/g, '').slice(0, 6));
-                setPinError(null);
-              }}
-              secureTextEntry
-              keyboardType="number-pad"
-              maxLength={6}
-              placeholder="输入 4~6 位数字"
-              placeholderTextColor={theme.colors.placeholder}
-              style={[
-                styles.pinInput,
-                styles.tabular,
-                { backgroundColor: theme.colors.surfaceGrouped, color: theme.colors.text },
-              ]}
-            />
-          </View>
-          <View>
-            <Text style={[styles.pinLabel, { color: theme.colors.textMuted }]}>再次确认</Text>
-            <TextInput
-              accessibilityLabel="再次确认数字密码"
-              value={pinConfirm}
-              onChangeText={(t) => {
-                setPinConfirm(t.replace(/\D/g, '').slice(0, 6));
-                setPinError(null);
-              }}
-              secureTextEntry
-              keyboardType="number-pad"
-              maxLength={6}
-              placeholder="再次输入相同数字"
-              placeholderTextColor={theme.colors.placeholder}
-              style={[
-                styles.pinInput,
-                styles.tabular,
-                { backgroundColor: theme.colors.surfaceGrouped, color: theme.colors.text },
-              ]}
-            />
-          </View>
-          {pinError ? (
-            <Text style={{ color: theme.colors.expense, fontSize: 12, fontWeight: '600' }}>
-              {pinError}
-            </Text>
-          ) : null}
-        </View>
-      </BottomSheet>
+        onVerified={() => {
+          const action = pendingVerifiedActionRef.current;
+          pendingVerifiedActionRef.current = null;
+          if (action) {
+            void action();
+          }
+        }}
+      />
 
       <ConfirmDialog
         visible={removePinConfirmOpen}
         title="移除数字密码"
         message={
-          config.biometricEnabled && canUseBiometric
-            ? '移除后仍可使用生物识别解锁应用。'
-            : '移除后将同步关闭应用启动锁，随时可重新开启。'
+          biometricAuthorized
+            ? '验证身份并移除后，仍可使用生物识别解锁应用。'
+            : '验证身份并移除后，将同步关闭应用启动锁。'
         }
         icon="key-outline"
         tone="warning"
-        confirmLabel="确认移除"
+        confirmLabel="验证并移除"
         onCancel={() => setRemovePinConfirmOpen(false)}
         onConfirm={() => void handleConfirmRemovePin()}
       />
@@ -432,27 +371,5 @@ const styles = StyleSheet.create({
   timeoutRow: {
     flexDirection: 'row',
     gap: 8,
-  },
-  pinLabel: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 6,
-  },
-  pinInput: {
-    height: 44,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    fontSize: 16,
-    letterSpacing: 4,
-  },
-  sheetFooter: {
-    flexDirection: 'row',
-    gap: 10,
-    borderTopWidth: 1,
-    paddingHorizontal: 16,
-    paddingTop: 12,
-  },
-  tabular: {
-    fontVariant: ['tabular-nums'],
   },
 });

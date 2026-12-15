@@ -4,7 +4,7 @@ import {
   centsToSettleExpression,
   evaluateSettleAmountExpression,
   hasPendingSettleOperation,
-} from './settle-keypad-rules';
+} from './rules/settle-keypad-rules';
 
 describe('settle-keypad-rules 平账内置键盘计算规则', () => {
   it('资产账户支持前导负号、0 与两位小数输入限制', () => {

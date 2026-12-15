@@ -14,7 +14,7 @@ import { isFullColorBrandIconName } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
 import { useSecurity } from '../../security/security-context';
-import { ACCOUNT_DRAG_ACTIVATE_AFTER_MS } from '../drag-sort-rules';
+import { ACCOUNT_DRAG_ACTIVATE_AFTER_MS } from '../rules/drag-sort-rules';
 import { describeAccountBalance, getAccountCategoryMeta } from '../rules';
 import type { Account } from '../types';
 

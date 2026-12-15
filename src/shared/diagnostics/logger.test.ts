@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_DIAGNOSTIC_MAX_BYTES,
+  HARD_MAX_DIAGNOSTIC_BYTES,
+  HARD_MAX_DIAGNOSTIC_ENTRIES,
   MAX_DIAGNOSTIC_ENTRIES,
   __resetDiagnosticsForTests,
   buildDiagnosticsExportArtifact,
@@ -342,5 +344,116 @@ describe('shared/diagnostics 本地诊断日志引擎', () => {
     expect(getDiagnosticRuntimeOptions().unlocked).toBe(true);
     expect(getDiagnosticRuntimeOptions().enabled).toBe(false);
     expect(getDiagnosticEntries()).toHaveLength(3);
+  });
+
+  it('增强脱敏：Basic 凭据、URL 敏感查询参数与新增敏感键均被遮罩', () => {
+    const sanitized = sanitizeDiagnosticData({
+      apiKey: 'sk-123',
+      api_key: 'sk-456',
+      apikey: 'sk-789',
+      passphrase: 'my phrase',
+      privateKey: '-----BEGIN KEY-----',
+      clientSecret: 'cs-secret',
+      codeVerifier: 'pkce-verifier',
+      code_verifier: 'pkce-verifier-2',
+      key: 'theme_preference',
+      authHeader: 'Basic dXNlcjpwYXNz==',
+      detail: 'Authorization: Basic dXNlcjpwYXNz== failed',
+      callback:
+        'com.keepaccounts.app:/cloud-backup?code=abc123&state=st999&access_token=at1&refresh_token=rt1&password=pw1&code_verifier=cv1&keep=ok',
+    });
+
+    expect(sanitized).toEqual({
+      apiKey: '[REDACTED]',
+      api_key: '[REDACTED]',
+      apikey: '[REDACTED]',
+      passphrase: '[REDACTED]',
+      privateKey: '[REDACTED]',
+      clientSecret: '[REDACTED]',
+      codeVerifier: '[REDACTED]',
+      code_verifier: '[REDACTED]',
+      key: 'theme_preference',
+      authHeader: '[REDACTED]',
+      detail: 'Authorization: Basic *** failed',
+      callback:
+        'com.keepaccounts.app:/cloud-backup?code=***&state=***&access_token=***&refresh_token=***&password=***&code_verifier=***&keep=ok',
+    });
+  });
+
+  it('不可关闭的硬上限熔断：配置 maxEntries=0 / maxBytes=0 时仍受 10000 条与 20 MiB 限制', () => {
+    expect(HARD_MAX_DIAGNOSTIC_ENTRIES).toBe(10_000);
+    expect(HARD_MAX_DIAGNOSTIC_BYTES).toBe(20 * 1024 * 1024);
+    setDiagnosticRuntimeOptions({ maxEntries: 0, maxBytes: 0, retentionDays: 0 });
+    for (let i = 0; i < HARD_MAX_DIAGNOSTIC_ENTRIES + 25; i += 1) {
+      logInfo('app', 'flood', `m${i}`);
+    }
+    const list = getDiagnosticEntries();
+    expect(list).toHaveLength(HARD_MAX_DIAGNOSTIC_ENTRIES);
+    expect(list[0]?.message).toBe('m25');
+    expect(list.at(-1)?.message).toBe(`m${HARD_MAX_DIAGNOSTIC_ENTRIES + 24}`);
+  });
+
+  it('原子临时文件落盘与清空互斥：并发落盘不会覆盖或复活已清空的磁盘日志', async () => {
+    vi.resetModules();
+    const files = new Map<string, string>();
+    const moveCalls: string[] = [];
+    vi.doMock('expo-file-system', () => ({
+      Paths: { document: '/doc' },
+      File: class MockFile {
+        private name: string;
+        constructor(_dir: unknown, name: string) {
+          this.name = name;
+        }
+        get exists(): boolean {
+          return files.has(this.name);
+        }
+        create(): void {
+          if (!files.has(this.name)) {
+            files.set(this.name, '');
+          }
+        }
+        async text(): Promise<string> {
+          return files.get(this.name) ?? '[]';
+        }
+        async write(content: string): Promise<void> {
+          await new Promise((r) => setTimeout(r, 15));
+          files.set(this.name, content);
+        }
+        writeSync(content: string): void {
+          files.set(this.name, content);
+        }
+        async move(dest: MockFile): Promise<void> {
+          moveCalls.push(`${this.name}->${dest.name}`);
+          files.set(dest.name, files.get(this.name) ?? '');
+          files.delete(this.name);
+        }
+        delete(): void {
+          files.delete(this.name);
+        }
+      },
+    }));
+    vi.stubEnv('VITEST', '');
+    vi.stubEnv('NODE_ENV', 'production');
+    try {
+      const fresh = await import('./logger');
+      fresh.logInfo('app', 'before_clear', '旧日志');
+      await vi.waitFor(() => expect(moveCalls.length).toBeGreaterThanOrEqual(1), { timeout: 3000 });
+      expect(moveCalls[0]).toBe('zerotally-diagnostics.json.tmp->zerotally-diagnostics.json');
+
+      fresh.logInfo('app', 'in_flight', '将要清空的日志');
+      await fresh.clearDiagnosticLogs();
+      await vi.waitFor(
+        () => {
+          const raw = files.get('zerotally-diagnostics.json');
+          expect(raw).toBeTruthy();
+          const parsed = JSON.parse(raw!) as { event: string }[];
+          expect(parsed.map((e) => e.event)).toEqual(['logs_cleared']);
+        },
+        { timeout: 3000 }
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.doUnmock('expo-file-system');
+    }
   });
 });

@@ -45,6 +45,12 @@ describe('cloud-backup rules', () => {
       expect(normalizeWebDavServerUrl('http://192.168.1.10:5005/dav?a=1#h', true)).toBe(
         'http://192.168.1.10:5005/dav/'
       );
+      expect(normalizeWebDavServerUrl('http://nas.local:8080/dav', true)).toBe(
+        'http://nas.local:8080/dav/'
+      );
+      expect(() => normalizeWebDavServerUrl('http://dav.example.com/dav', true)).toThrow(
+        /局域网或私网/
+      );
     });
 
     it('拒绝非 HTTP/HTTPS 协议及 URL 内嵌账号密码', () => {

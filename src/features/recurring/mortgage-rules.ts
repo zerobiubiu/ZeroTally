@@ -191,10 +191,9 @@ export function computeTotalRemainingInterestCents(params: {
 }
 
 /**
- * 估算在“缩短期限（保持原月供相近）”模式下的新剩余期数（月）。
+ * 反解等额本息在「缩短期限（保持原月供相近）」模式下的新剩余期数（月）。
  */
 function solveShortenedMonths(params: {
-  method: MortgageRepaymentMethod;
   newPrincipalCents: number;
   annualRateBps: number;
   targetPaymentCents: number;
@@ -206,16 +205,6 @@ function solveShortenedMonths(params: {
 
   if (P <= 0) {
     return 0;
-  }
-
-  if (params.method === 'equal_principal') {
-    // 等额本金缩短期限：保持原每月固定本金近似不变 -> 新期数 = ceil(新本金 / 原每期本金)
-    const oldPrincipalPerMonth = Math.max(
-      1,
-      Math.round((M - Math.round(P * r)) || P / Math.max(1, params.oldRemainingMonths))
-    );
-    const est = Math.ceil(P / oldPrincipalPerMonth);
-    return Math.max(1, Math.min(params.oldRemainingMonths, est));
   }
 
   if (r === 0) {
@@ -277,7 +266,6 @@ export function simulateMortgagePrepayment(params: {
       newRemainingMonths = Math.max(1, Math.min(currentN, Math.ceil(newRemainingPrincipalCents / oldPrincipalPerMonth)));
     } else {
       newRemainingMonths = solveShortenedMonths({
-        method: mortgage.method,
         newPrincipalCents: newRemainingPrincipalCents,
         annualRateBps: mortgage.annualRateBps,
         targetPaymentCents: beforeNext.paymentCents,

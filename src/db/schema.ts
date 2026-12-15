@@ -453,6 +453,33 @@ interface MigrationRow {
 }
 
 /**
+ * 在事务外临时关闭外键约束执行表重建，并在事务提交前运行 PRAGMA foreign_key_check，
+ * 若发现外键异常立即抛错回滚事务，避免提交损坏状态。
+ */
+async function runTableRebuildMigration(
+  db: SqlExecutor,
+  version: number,
+  rebuildSql: string
+): Promise<void> {
+  await db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    await db.withTransaction(async (tx) => {
+      await tx.exec(rebuildSql);
+      await tx.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [version, new Date().toISOString()]
+      );
+      const fkIssues = await tx.getAll<Record<string, unknown>>('PRAGMA foreign_key_check;');
+      if (fkIssues.length > 0) {
+        throw new Error(`Schema v${version} 迁移后外键校验失败（${fkIssues.length} 处异常）`);
+      }
+    });
+  } finally {
+    await db.exec('PRAGMA foreign_keys = ON;');
+  }
+}
+
+/**
  * 初始化数据库外键约束并执行版本迁移（幂等）
  */
 export async function initializeSchema(db: SqlExecutor): Promise<void> {
@@ -491,19 +518,7 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
   }
 
   if (currentVersion < 3) {
-    // SQLite 要求在事务外临时关闭外键检查以安全执行表重建
-    await db.exec('PRAGMA foreign_keys = OFF;');
-    try {
-      await db.withTransaction(async (tx) => {
-        await tx.exec(MIGRATION_V3_REBUILD_SQL);
-        await tx.run(
-          'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
-          [3, new Date().toISOString()]
-        );
-      });
-    } finally {
-      await db.exec('PRAGMA foreign_keys = ON;');
-    }
+    await runTableRebuildMigration(db, 3, MIGRATION_V3_REBUILD_SQL);
   }
 
   if (currentVersion < 4) {
@@ -537,40 +552,12 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
 
   if (currentVersion < 6) {
     logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 6 });
-    // SQLite 要求在事务外临时关闭外键检查以安全执行 transactions 表重建
-    await db.exec('PRAGMA foreign_keys = OFF;');
-    try {
-      await db.withTransaction(async (tx) => {
-        await tx.exec(MIGRATION_V6_REBUILD_SQL);
-        await tx.run(
-          'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
-          [6, new Date().toISOString()]
-        );
-      });
-    } finally {
-      await db.exec('PRAGMA foreign_keys = ON;');
-    }
+    await runTableRebuildMigration(db, 6, MIGRATION_V6_REBUILD_SQL);
   }
 
   if (currentVersion < 7) {
     logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 7 });
-    // SQLite 要求在事务外临时关闭外键检查以安全执行 accounts 表重建（CHECK 扩容）
-    await db.exec('PRAGMA foreign_keys = OFF;');
-    try {
-      await db.withTransaction(async (tx) => {
-        await tx.exec(MIGRATION_V7_REBUILD_SQL);
-        await tx.run(
-          'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
-          [7, new Date().toISOString()]
-        );
-      });
-    } finally {
-      await db.exec('PRAGMA foreign_keys = ON;');
-    }
-    const fkIssues = await db.getAll<Record<string, unknown>>('PRAGMA foreign_key_check;');
-    if (fkIssues.length > 0) {
-      throw new Error(`Schema v7 迁移后外键校验失败（${fkIssues.length} 处异常）`);
-    }
+    await runTableRebuildMigration(db, 7, MIGRATION_V7_REBUILD_SQL);
   }
 
   if (currentVersion < 8) {
@@ -586,23 +573,7 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
 
   if (currentVersion < 9) {
     logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 9 });
-    // SQLite 要求在事务外临时关闭外键检查以安全执行 transactions 表重建（CHECK 扩容）
-    await db.exec('PRAGMA foreign_keys = OFF;');
-    try {
-      await db.withTransaction(async (tx) => {
-        await tx.exec(MIGRATION_V9_REBUILD_SQL);
-        await tx.run(
-          'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
-          [9, new Date().toISOString()]
-        );
-      });
-    } finally {
-      await db.exec('PRAGMA foreign_keys = ON;');
-    }
-    const fkIssues = await db.getAll<Record<string, unknown>>('PRAGMA foreign_key_check;');
-    if (fkIssues.length > 0) {
-      throw new Error(`Schema v9 迁移后外键校验失败（${fkIssues.length} 处异常）`);
-    }
+    await runTableRebuildMigration(db, 9, MIGRATION_V9_REBUILD_SQL);
   }
 
   if (currentVersion < 10) {

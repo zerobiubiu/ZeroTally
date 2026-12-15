@@ -169,6 +169,16 @@ export function PeriodPickerSheet({
         }).start();
       }
     },
+    onFinalize: (event) => {
+      if (event.canceled) {
+        Animated.spring(slideX, {
+          toValue: 0,
+          useNativeDriver: true,
+          bounciness: 0,
+          speed: 24,
+        }).start();
+      }
+    },
   });
 
   const monthRows = useMemo(() => chunkIntoRows(MONTHS, 4), []);

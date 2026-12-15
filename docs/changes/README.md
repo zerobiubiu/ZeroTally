@@ -91,3 +91,5 @@
 | [0083-record-keypad-account-logos.md](0083-record-keypad-account-logos.md) | 变更记录 | 已执行 | v2.11.0 | 记一笔横向账户卡增加 22px logo，名称/余额两行不变、卡片高度 46；批量记账/快捷卡片同步 |
 | [0084-default-category-presets-v2.md](0084-default-category-presets-v2.md) | 变更记录 | 已执行 | v2.12.0 | 默认分类改为整理版：14 支出一级 + 5 收入一级、80 二级；保留稳定 ID，新增预设完整性测试 |
 | [0085-recurring-mortgage-schedule-undo-and-quick-post.md](0085-recurring-mortgage-schedule-undo-and-quick-post.md) | 变更记录 | 已执行 | v2.13.0 | 房贷完整还款计划查看、月供撤回（删除流水并恢复本金/期数）、入账前三类提醒（同月重复/逾期/已有同类支出）与主界面待入账快捷条 |
+| [0086-ledger-row-account-and-refund-states.md](0086-ledger-row-account-and-refund-states.md) | 变更记录 | 已执行 | v2.14.0 | 明细行重做为固定 60dp 两行 2×2，左下时间/补记/退款状态、右下动账账户，备注移入详情浮窗，含超额退款与追加退款动作 |
+| [0087-full-audit-remediation-and-modularization.md](0087-full-audit-remediation-and-modularization.md) | 变更记录 | 已执行 | v2.14.1 | 全仓问题审计整改：应用锁/PIN PBKDF2 与身份校验、备份隔离与云同步加固、Android 原生安全插件、SQLite 事务与对账修复、全仓隐私脱敏、架构边界收敛及超限页面组件拆分 |

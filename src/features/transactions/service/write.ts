@@ -90,7 +90,7 @@ export async function createTransaction(
 
 /**
  * 编辑既有支出、收入或转账：在同一事务内回滚原余额影响并应用新增量。
- * 若原支出已存在关联退款，则禁止切换类型、禁止将金额改小至已退总额以下，并同步更新关联退款的归属分类。
+ * 若原支出已存在关联退款，则禁止切换类型，并在修改分类时同步更新关联退款的归属分类。
  */
 export async function updateTransaction(
   db: SqlExecutor,

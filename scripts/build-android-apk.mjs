@@ -7,6 +7,8 @@ const rootDir = process.cwd();
 const androidDir = path.join(rootDir, 'android');
 const localSigningConfigPath = path.join(rootDir, 'signing.local.json');
 
+const VALID_ABIS_PATTERN = /^[a-z0-9_,-]+$/i;
+
 function parseArgs(argv) {
   let variant = 'release';
   let abis = 'arm64-v8a,x86_64';
@@ -14,10 +16,18 @@ function parseArgs(argv) {
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--variant' && argv[i + 1]) {
+    if (arg === '--variant') {
+      if (!argv[i + 1]) {
+        console.error('缺少 --variant 参数值，仅支持 release 或 debug');
+        process.exit(1);
+      }
       variant = argv[i + 1];
       i += 1;
-    } else if (arg === '--abis' && argv[i + 1]) {
+    } else if (arg === '--abis') {
+      if (!argv[i + 1]) {
+        console.error('缺少 --abis 参数值（示例：arm64-v8a,x86_64）');
+        process.exit(1);
+      }
       abis = argv[i + 1];
       i += 1;
     } else if (arg === '--allow-debug-signing') {
@@ -27,6 +37,17 @@ function parseArgs(argv) {
 
   if (variant !== 'release' && variant !== 'debug') {
     console.error(`不支持的 variant：${variant}，仅支持 release 或 debug`);
+    process.exit(1);
+  }
+
+  // 白名单校验 ABI 参数，防止异常元字符传入 cmd.exe / gradlew 命令串
+  if (
+    !VALID_ABIS_PATTERN.test(abis) ||
+    abis.split(',').some((item) => item.trim().length === 0)
+  ) {
+    console.error(
+      `非法的 --abis 参数：${abis}，仅允许逗号分隔的字母、数字、下划线与连字符（如 arm64-v8a,x86_64）。`
+    );
     process.exit(1);
   }
   return { variant, abis, allowDebugSigning };

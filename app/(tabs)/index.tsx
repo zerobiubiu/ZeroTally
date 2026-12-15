@@ -10,7 +10,7 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../src/db/database-context';
-import { getBudgetConfig } from '../../src/features/budgets/repository';
+import { getBudgetConfig } from '../../src/features/budgets';
 import { computeBudgetProgress, DEFAULT_BUDGET_CONFIG } from '../../src/features/budgets/rules';
 import type { BudgetConfig } from '../../src/features/budgets/types';
 import { useMainDrawer } from '../../src/features/navigation/drawer-context';
@@ -164,6 +164,10 @@ export default function LedgerScreen(): React.JSX.Element {
       setHasMore(page.hasMore);
       setLoadingMore(false);
     })();
+
+    return () => {
+      requestSeqRef.current += 1;
+    };
   }, [db, monthKey, periodMode, periodSignature, revision, year]);
 
   const loadNextPage = useCallback(() => {
@@ -225,19 +229,23 @@ export default function LedgerScreen(): React.JSX.Element {
     const seq = ++requestSeqRef.current;
     loadingMoreRef.current = false;
     try {
-      const page = await getPeriodLedgerPage(db, {
-        mode: periodMode,
-        monthKey,
-        year,
-        limit: DEFAULT_LEDGER_PAGE_SIZE,
-        offset: 0,
-      });
+      const [page, cfg] = await Promise.all([
+        getPeriodLedgerPage(db, {
+          mode: periodMode,
+          monthKey,
+          year,
+          limit: DEFAULT_LEDGER_PAGE_SIZE,
+          offset: 0,
+        }),
+        getBudgetConfig(db),
+      ]);
       if (requestSeqRef.current !== seq) {
         return;
       }
       loadedCountRef.current = page.items.length;
       hasMoreRef.current = page.hasMore;
       setSummary(page.summary);
+      setBudgetConfig(cfg);
       setItems(page.items);
       setHasMore(page.hasMore);
       setLoadingMore(false);

@@ -3,6 +3,10 @@ import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/lo
 import type { DiagnosticLevel } from '../../shared/diagnostics/types';
 import { createId } from '../../shared/id/id';
 import {
+  deleteTemplatesUnderCategory,
+  reconcileCategorySettingsOnDelete,
+} from './delete-reconcile';
+import {
   countActiveRootCategories,
   countCategoryTreeTransactions,
   deleteCategoryTreeRows,
@@ -24,12 +28,7 @@ import {
   normalizeCreateCategoryInput,
   normalizeUpdateCategoryInput,
 } from './rules';
-import type {
-  Category,
-  CategoryType,
-  CreateCategoryInput,
-  UpdateCategoryInput,
-} from './types';
+import type { Category, CategoryType, CreateCategoryInput, UpdateCategoryInput } from './types';
 
 /** 分类树快照：分类自身 + 全部子分类，供写操作前后状态对照 */
 async function snapshotCategoryTree(
@@ -37,20 +36,7 @@ async function snapshotCategoryTree(
   id: string
 ): Promise<Record<string, unknown> | null> {
   const category = await findCategoryById(db, id);
-  return category
-    ? { category: { ...category }, children: await findChildCategories(db, id) }
-    : null;
-}
-
-async function findTemplatesUnderCategory(
-  db: SqlExecutor,
-  id: string
-): Promise<Record<string, unknown>[]> {
-  return db.getAll<Record<string, unknown>>(
-    `SELECT * FROM quick_templates
-     WHERE category_id = ? OR category_id IN (SELECT id FROM categories WHERE parent_id = ?)`,
-    [id, id]
-  );
+  return category ? { category: { ...category }, children: await findChildCategories(db, id) } : null;
 }
 
 /** 分类写操作统一编排：单事务执行，聚合一条含前后分类树的日志，失败（含校验失败）同样留痕 */
@@ -339,8 +325,9 @@ export async function archiveCategory(db: SqlExecutor, id: string): Promise<Cate
 /**
  * 彻底删除分类（一级分类连带删除其全部二级分类），支持将历史账务原子迁移至指定的同类型可用分类：
  * - 每种类型至少保留 1 个启用的一级分类；
- * - 若该分类或其二级分类下存在历史账目，必须提供目标迁移分类 `migrateToCategoryId`（不能为自身或自身子分类、须同类型且已启用）；
- * - 在同一 SQLite 事务内先迁移关联账目与快捷模板，再物理删除原分类树。
+ * - 只要传入 `migrateToCategoryId` 即强制校验目标存在、已启用、同类型且不为自身或其子分类；
+ * - 若该分类树下存在历史账目则必须提供 `migrateToCategoryId`；
+ * - 在同一 SQLite 事务内同步处理账目、快捷模板、周期计划、分类预算与平账分类记忆，再物理删除原分类树。
  */
 export async function deleteCategoryWithMigration(
   db: SqlExecutor,
@@ -360,22 +347,19 @@ export async function deleteCategoryWithMigration(
       if (!existing) {
         throw new Error('分类不存在');
       }
-
       if (!existing.isArchived && existing.parentId === null) {
         const activeRoots = await countActiveRootCategories(tx, existing.type);
         if (activeRoots <= 1) {
-          throw new Error(`至少需要保留一个启用的${existing.type === 'expense' ? '支出' : '收入'}分类`);
+          throw new Error(
+            `至少需要保留一个启用的${existing.type === 'expense' ? '支出' : '收入'}分类`
+          );
         }
       }
 
       const txCount = await countCategoryTreeTransactions(tx, id);
-      let migratedCount = 0;
-
-      if (txCount > 0) {
-        if (!migrateToCategoryId) {
-          throw new Error('该分类下存在历史账目，请选择要迁移的目标分类');
-        }
-        const target = await findCategoryById(tx, migrateToCategoryId);
+      let target: Category | null = null;
+      if (migrateToCategoryId) {
+        target = await findCategoryById(tx, migrateToCategoryId);
         if (!target || target.isArchived) {
           throw new Error('所选迁移目标分类不存在或已停用');
         }
@@ -385,26 +369,27 @@ export async function deleteCategoryWithMigration(
         if (target.id === existing.id || target.parentId === existing.id) {
           throw new Error('不能迁移到待删除的分类或其子分类下');
         }
-        migratedCount = await migrateCategoryTreeReferences(tx, id, target.id, now);
-      } else if (migrateToCategoryId) {
-        // 无账目但若快捷模板引用到该分类，也同步迁走避免外键冲突
-        const target = await findCategoryById(tx, migrateToCategoryId);
-        if (target && !target.isArchived && target.type === existing.type && target.id !== id && target.parentId !== id) {
-          await migrateCategoryTreeReferences(tx, id, target.id, now);
-        }
-      } else {
-        // 无历史账目时清理可能指向待删分类树的快捷模板，防止外键约束失败
-        step('清理引用该分类的快捷模板', {
-          templates: await findTemplatesUnderCategory(tx, id),
-        });
-        await tx.run(
-          `DELETE FROM quick_templates
-           WHERE category_id = ?
-              OR category_id IN (SELECT id FROM categories WHERE parent_id = ?)`,
-          [id, id]
-        );
+      } else if (txCount > 0) {
+        throw new Error('该分类下存在历史账目，请选择要迁移的目标分类');
       }
 
+      const children = await findChildCategories(tx, id);
+      const removedCategoryIds = new Set<string>([id, ...children.map((c) => c.id)]);
+
+      let migratedCount = 0;
+      if (target) {
+        migratedCount = await migrateCategoryTreeReferences(tx, id, target.id, now);
+      } else {
+        await deleteTemplatesUnderCategory(tx, id, step);
+      }
+
+      await reconcileCategorySettingsOnDelete(tx, {
+        removedCategoryIds,
+        targetCategory: target,
+        sourceType: existing.type,
+        now,
+        mergeInto: step,
+      });
       await deleteCategoryTreeRows(tx, id);
       return { migratedCount };
     },
@@ -418,6 +403,7 @@ export async function removeOrArchiveCategory(
   db: SqlExecutor,
   id: string
 ): Promise<{ action: 'archived' | 'deleted' }> {
+  const now = new Date().toISOString();
   return traceCategoryChange(db, {
     event: 'category_removed',
     message: '删除或停用分类',
@@ -430,7 +416,6 @@ export async function removeOrArchiveCategory(
       if (!existing) {
         throw new Error('分类不存在');
       }
-
       if (!existing.isArchived && existing.parentId === null) {
         const activeRoots = await countActiveRootCategories(tx, existing.type);
         if (activeRoots <= 1) {
@@ -446,15 +431,16 @@ export async function removeOrArchiveCategory(
         return { action: 'archived' as const };
       }
 
-      step('清理引用该分类的快捷模板', {
-        templates: await findTemplatesUnderCategory(tx, id),
+      const children = await findChildCategories(tx, id);
+      const removedCategoryIds = new Set<string>([id, ...children.map((c) => c.id)]);
+      await deleteTemplatesUnderCategory(tx, id, step);
+      await reconcileCategorySettingsOnDelete(tx, {
+        removedCategoryIds,
+        targetCategory: null,
+        sourceType: existing.type,
+        now,
+        mergeInto: step,
       });
-      await tx.run(
-        `DELETE FROM quick_templates
-         WHERE category_id = ?
-            OR category_id IN (SELECT id FROM categories WHERE parent_id = ?)`,
-        [id, id]
-      );
       await deleteCategoryTreeRows(tx, id);
       return { action: 'deleted' as const };
     },

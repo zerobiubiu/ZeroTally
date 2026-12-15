@@ -9,6 +9,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useDatabase } from '../../../db/database-context';
 import { getTodayIsoDate } from '../../../shared/date/date';
 import { formatCentsToYuan } from '../../../shared/money/money';
+import { maskSensitiveAmount } from '../../security/rules';
+import { useSecurity } from '../../security/security-context';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
 import { computeNextMortgageInstallment } from '../mortgage-rules';
@@ -20,6 +22,7 @@ import { RecurringPostingWarningDialog } from './RecurringPostingWarningDialog';
 
 export function RecurringQuickStrip(): React.JSX.Element | null {
   const { theme } = useTheme();
+  const { amountsHidden } = useSecurity();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
   const todayIso = getTodayIsoDate();
@@ -114,7 +117,7 @@ export function RecurringQuickStrip(): React.JSX.Element | null {
                       ? `房贷月供 · 剩 ${plan.mortgage?.remainingMonths ?? 0} 期`
                       : `固定支出 · 每月 ${plan.dayOfCycle} 日`}
                     {' · '}
-                    {formatCentsToYuan(amountCents)}
+                    {maskSensitiveAmount(formatCentsToYuan(amountCents), amountsHidden)}
                   </Text>
                 </View>
                 <Pressable

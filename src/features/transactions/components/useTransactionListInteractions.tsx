@@ -12,8 +12,9 @@ import { hapticLight, hapticMedium, hapticSelection } from '../../../shared/hapt
 import {
   computePressMenuLayout,
   hitTestPressMenuOption,
-  type PressMenuLayout,
   type RowAction,
+  type TransactionPressMenuControls,
+  type TransactionPressMenuState,
 } from '../row-actions-rules';
 import { deleteTransaction } from '../service';
 import type { TransactionListItem } from '../types';
@@ -22,26 +23,7 @@ import { RefundSheet, type RefundSheetTarget } from './RefundSheet';
 import { TransactionDetailSheet } from './TransactionDetailSheet';
 import { TransactionPressMenuOverlay } from './TransactionPressMenuOverlay';
 
-/** 长按竖向滑选菜单的顶层浮层状态（状态存于 Hook 而非行内，FlatList 回收不影响） */
-export interface TransactionPressMenuState {
-  actions: RowAction[];
-  layout: PressMenuLayout;
-  /** 长按激活瞬间的手指屏幕坐标（锚点与静置门槛原点） */
-  originX: number;
-  originY: number;
-  activeIndex: number | null;
-  /** 长按未滑选直接松手后进入停留态，保留菜单供点选动作或点遮罩关闭 */
-  pinned: boolean;
-  onSelectAction: (index: number) => void;
-  onDismiss: () => void;
-}
-
-/** 行上长按 PanGesture 与浮层之间的控制通道 */
-export interface TransactionPressMenuControls {
-  open: (actions: RowAction[], originX: number, originY: number) => void;
-  update: (fingerX: number, fingerY: number) => void;
-  finish: (commit: boolean) => void;
-}
+export type { TransactionPressMenuControls, TransactionPressMenuState };
 
 export interface TransactionListInteractions {
   openSwipeId: string | null;
