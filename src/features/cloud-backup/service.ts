@@ -5,6 +5,7 @@
 export {
   __resetAutoBackupStateForTests,
   clearAutoBackupPending,
+  getAutoBackupGeneration,
   hasAutoBackupPending,
   markAutoBackupPending,
   runAutoCloudBackupIfNeeded,

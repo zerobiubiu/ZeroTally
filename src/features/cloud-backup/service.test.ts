@@ -17,6 +17,7 @@ import {
   backupToCloudEndpoint,
   deleteCloudSnapshot,
   downloadAndValidateCloudSnapshot,
+  getAutoBackupGeneration,
   getCloudBackupOverview,
   hasAutoBackupPending,
   listCloudSnapshots,
@@ -338,6 +339,62 @@ describe('cloud-backup service（多备份点同步、默认自动滚动、无�
     expect(epAState?.lastStatus).toBe('success');
     expect(epBState?.lastStatus).toBe('error');
     expect(epBState?.lastError).toContain('401');
+  });
+
+  it('自动备份概览等待期间的新变更：旧代际任务不得误删新待备份令牌', async () => {
+    const server = createMockWebDavServer();
+    const baseCredentials = createMemoryCredentialStore();
+    await saveWebDavEndpoint(
+      db,
+      {
+        name: '并发测试盘',
+        serverUrl: 'https://dav.jianguoyun.com/dav',
+        username: 'demo@example.com',
+        password: 'app-secret-123',
+        remoteDirectory: '/ZeroTally',
+        allowInsecureHttp: false,
+      },
+      { credentials: baseCredentials, fetchFn: server.fetchFn }
+    );
+
+    await markAutoBackupPending(db);
+    const staleGeneration = getAutoBackupGeneration();
+    let mutated = false;
+    const racingCredentials = {
+      ...baseCredentials,
+      async getWebDavPassword(endpointId: string) {
+        const password = await baseCredentials.getWebDavPassword(endpointId);
+        if (!mutated) {
+          mutated = true;
+          // 模拟概览读取凭据期间用户又产生新变更
+          await markAutoBackupPending(db);
+        }
+        return password;
+      },
+    };
+
+    const staleOutcome = await runAutoCloudBackupIfNeeded(db, {
+      credentials: racingCredentials,
+      fetchFn: server.fetchFn,
+      generation: staleGeneration,
+      now: () => new Date('2026-11-29T08:00:00.000Z'),
+    });
+    expect(staleOutcome).toEqual({ results: [], retryAfterMs: null });
+    expect(server.files.size).toBe(0);
+    expect(await hasAutoBackupPending(db)).toBe(true);
+
+    const freshGeneration = getAutoBackupGeneration();
+    expect(freshGeneration).toBeGreaterThan(staleGeneration);
+    const freshOutcome = await runAutoCloudBackupIfNeeded(db, {
+      credentials: racingCredentials,
+      fetchFn: server.fetchFn,
+      generation: freshGeneration,
+      now: () => new Date('2026-11-29T08:00:10.000Z'),
+    });
+    expect(freshOutcome.results).toHaveLength(1);
+    expect(freshOutcome.results[0]?.ok).toBe(true);
+    expect(await hasAutoBackupPending(db)).toBe(false);
+    expect(server.files.has('ZeroTally-auto.json')).toBe(true);
   });
 
   it('旧版单槽位配置无缝自动迁移为多备份点列表并承接旧凭据', async () => {

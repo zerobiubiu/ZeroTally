@@ -136,22 +136,39 @@ export default function RecurringPlansScreen(): React.JSX.Element {
         options={{
           title: '周期账单',
           headerRight: () => (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="新增周期计划"
-              hitSlop={10}
-              onPress={() => {
-                hapticLight();
-                setEditingPlan(null);
-                setEditorOpen(true);
-              }}
-              style={({ pressed }) => [
-                styles.headerBtn,
-                pressed && { opacity: theme.opacity.pressed },
-              ]}
-            >
-              <AppIcon name="add" size={24} color={theme.colors.action} />
-            </Pressable>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="现金流与订阅"
+                hitSlop={10}
+                onPress={() => {
+                  hapticLight();
+                  router.push('/cashflow');
+                }}
+                style={({ pressed }) => [
+                  styles.headerBtn,
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
+              >
+                <AppIcon name="trending-up-outline" size={22} color={theme.colors.action} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="新增周期计划"
+                hitSlop={10}
+                onPress={() => {
+                  hapticLight();
+                  setEditingPlan(null);
+                  setEditorOpen(true);
+                }}
+                style={({ pressed }) => [
+                  styles.headerBtn,
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
+              >
+                <AppIcon name="add" size={24} color={theme.colors.action} />
+              </Pressable>
+            </View>
           ),
         }}
       />

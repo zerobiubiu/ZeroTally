@@ -56,7 +56,8 @@ export default function AboutScreen(): React.JSX.Element {
     {
       icon: 'shield-checkmark-outline',
       title: '本地优先，主权归己',
-      subtitle: '账本默认存于本机 SQLite 无需注册；仅在主动配置 WebDAV 或 Google Drive 后同步至自有网盘',
+      subtitle:
+        '账本默认存于本机 SQLite 无需注册；仅主动配置 WebDAV / Google Drive 后同步至自有网盘，敏感配置只存本机',
     },
     {
       icon: 'calculator-outline',
@@ -66,7 +67,20 @@ export default function AboutScreen(): React.JSX.Element {
     {
       icon: 'code-working-outline',
       title: '开放 JSON 格式无锁定',
-      subtitle: '支持完整备份与分类配置导入导出，数据完全归你掌控',
+      subtitle:
+        'Schema v8 完整 JSON 备份与分类配置导入导出，可选独立备份密码加密及覆盖前本机回滚点保护',
+    },
+    {
+      icon: 'document-attach-outline',
+      title: '本地账单导入与账户对账',
+      subtitle:
+        '本地解析微信 / 支付宝 / 银行流水，支持查重、分类建议与批次撤销；账户对账定位差额并保留历史',
+    },
+    {
+      icon: 'trending-up-outline',
+      title: '预算、现金流与资产洞察',
+      subtitle:
+        '二级分类预算与每日可用、未来 12 个月现金流预测、订阅管理、房贷分段利率与净资产增长归因',
     },
   ];
 

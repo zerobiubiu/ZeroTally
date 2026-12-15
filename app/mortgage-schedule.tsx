@@ -8,9 +8,13 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import { MortgageRatePanel } from '../src/features/recurring/components/MortgageRatePanel';
 import {
   buildMortgageSchedule,
+  normalizeMortgageRateAdjustments,
+  resolveMortgageAnnualRateBps,
   resolveMortgageScheduleStartIso,
+  summarizeMortgageSchedule,
 } from '../src/features/recurring/mortgage-rules';
 import { listRecurringPlans } from '../src/features/recurring/service';
 import type { RecurringPlan } from '../src/features/recurring/types';
@@ -67,22 +71,11 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
         todayIso,
         dayOfCycle: plan.dayOfCycle,
       }),
+      rateAdjustments: normalizeMortgageRateAdjustments(plan.mortgage.rateAdjustments),
     });
   }, [plan, todayIso]);
 
-  const totals = useMemo(() => {
-    let paymentCents = 0;
-    let interestCents = 0;
-    for (const item of schedule) {
-      paymentCents += item.paymentCents;
-      interestCents += item.interestCents;
-    }
-    return {
-      paymentCents,
-      interestCents,
-      lastDueOn: schedule.length > 0 ? schedule[schedule.length - 1]!.dueOn : null,
-    };
-  }, [schedule]);
+  const totals = useMemo(() => summarizeMortgageSchedule(schedule), [schedule]);
 
   return (
     <SafeScreen edges={['left', 'right']} style={{ backgroundColor: theme.colors.surfaceGrouped }}>
@@ -128,7 +121,12 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
                 </Text>
                 <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
                   {plan.mortgage.method === 'equal_installment' ? '等额本息' : '等额本金'} · 年利率{' '}
-                  {(plan.mortgage.annualRateBps / 100).toFixed(2)}% · 每月 {plan.dayOfCycle} 日
+                  {(resolveMortgageAnnualRateBps(
+                    plan.mortgage.annualRateBps,
+                    normalizeMortgageRateAdjustments(plan.mortgage.rateAdjustments),
+                    todayIso.slice(0, 7)
+                  ) / 100).toFixed(2)}
+                  % · 每月 {plan.dayOfCycle} 日
                 </Text>
                 <View style={[styles.metricRow, { marginTop: 8 }]}>
                   <Metric
@@ -140,11 +138,11 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
                 <View style={[styles.metricRow, { marginTop: 6 }]}>
                   <Metric
                     label="剩余总还款"
-                    value={maskSensitiveAmount(formatCentsToYuan(totals.paymentCents), amountsHidden)}
+                    value={maskSensitiveAmount(formatCentsToYuan(totals.totalPaymentCents), amountsHidden)}
                   />
                   <Metric
                     label="其中利息"
-                    value={maskSensitiveAmount(formatCentsToYuan(totals.interestCents), amountsHidden)}
+                    value={maskSensitiveAmount(formatCentsToYuan(totals.totalInterestCents), amountsHidden)}
                   />
                 </View>
                 {totals.lastDueOn ? (
@@ -153,8 +151,10 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
                   </Text>
                 ) : null}
               </View>
+              <MortgageRatePanel plan={plan} todayIso={todayIso} />
+
               <Text style={{ color: theme.colors.textMuted, fontSize: 11, lineHeight: 16 }}>
-                本表按当前剩余本金、利率与期数静态推算，实际金额以银行账单为准；若本期已过还款日仍未入账，首期即本期应还，已入账则从下期开始。提前还款、利率调整后请以最新计划复核。
+                本表按当前剩余本金、分段利率与期数推算，实际金额以银行账单为准；若本期已过还款日仍未入账，首期即本期应还，已入账则从下期开始。实际入账与提前还款也使用对应到期月份的执行利率。
               </Text>
             </View>
           }

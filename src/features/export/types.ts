@@ -165,6 +165,8 @@ export interface GeneratedExportArtifact {
   filename: string;
   mimeType: 'application/json';
   content: string;
+  /** 内容是否为 AES-256-GCM 加密信封；开启备份保护时为 true */
+  encrypted: boolean;
   transactionCount: number;
   accountCount: number;
   categoryCount: number;

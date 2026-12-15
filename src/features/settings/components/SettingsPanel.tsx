@@ -27,10 +27,14 @@ const THEME_OPTIONS: readonly { value: ThemePreference; label: string }[] = [
 type SettingsRoutePath =
   | '/search'
   | '/categories'
+  | '/statement-import'
+  | '/reconciliation'
   | '/recurring'
+  | '/cashflow'
   | '/budgets'
   | '/reimbursements'
   | '/cloud-backup'
+  | '/backup-protection'
   | '/security'
   | '/reminders'
   | '/gestures-guide'
@@ -102,13 +106,32 @@ export function SettingsPanel({
   const primaryGroup: readonly { key: string; label: string; icon: string; path: SettingsRoutePath }[] = [
     { key: 'search', label: '搜索账单', icon: 'search-outline', path: '/search' },
     { key: 'categories', label: '分类管理', icon: 'pricetags-outline', path: '/categories' },
+    {
+      key: 'statement-import',
+      label: '账单导入',
+      icon: 'document-attach-outline',
+      path: '/statement-import',
+    },
+    {
+      key: 'reconciliation',
+      label: '账户对账',
+      icon: 'checkmark-done-outline',
+      path: '/reconciliation',
+    },
     { key: 'recurring', label: '周期账单', icon: 'repeat-outline', path: '/recurring' },
+    { key: 'cashflow', label: '现金流与订阅', icon: 'trending-up-outline', path: '/cashflow' },
     { key: 'budgets', label: '预算管理', icon: 'pie-chart-outline', path: '/budgets' },
     { key: 'reimbursements', label: '报销追踪', icon: 'receipt-outline', path: '/reimbursements' },
   ];
 
   const systemGroup: readonly { key: string; label: string; icon: string; path: SettingsRoutePath }[] = [
     { key: 'cloud-backup', label: '云备份', icon: 'cloud-upload-outline', path: '/cloud-backup' },
+    {
+      key: 'backup-protection',
+      label: '备份保护',
+      icon: 'lock-closed-outline',
+      path: '/backup-protection',
+    },
     { key: 'security', label: '隐私与安全', icon: 'shield-checkmark-outline', path: '/security' },
     { key: 'reminders', label: '提醒与小组件', icon: 'notifications-outline', path: '/reminders' },
     { key: 'gestures-guide', label: '手势与快捷技巧', icon: 'hand-left-outline', path: '/gestures-guide' },

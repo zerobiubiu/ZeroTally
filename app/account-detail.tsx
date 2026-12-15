@@ -210,6 +210,24 @@ export default function AccountDetailScreen(): React.JSX.Element {
             <View style={styles.headerActions}>
               <Pressable
                 accessibilityRole="button"
+                accessibilityLabel="账户对账"
+                hitSlop={8}
+                onPress={() => {
+                  hapticLight();
+                  router.push({
+                    pathname: '/reconciliation',
+                    params: { accountId: account.id },
+                  });
+                }}
+                style={({ pressed }) => [
+                  styles.headerBtn,
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
+              >
+                <AppIcon name="scale-outline" size={22} color={theme.colors.action} />
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
                 accessibilityLabel="账户看板"
                 hitSlop={8}
                 onPress={() => {

@@ -19,6 +19,11 @@ import {
   serializeLedgerToJson,
   validateLedgerImportJson,
 } from './formatter';
+import { isEncryptedBackupText, openBackup, protectBackup } from './protection';
+import {
+  readLedgerRollbackPayload,
+  saveLedgerRollbackSnapshot,
+} from './rollback';
 import type { GeneratedExportArtifact, LedgerExportPayload, ValidatedLedgerImport } from './types';
 
 /**
@@ -62,6 +67,7 @@ export async function generateLedgerExport(
       });
       step('构建导出产物');
 
+      const protectedContent = await protectBackup(db, serializeLedgerToJson(payload));
       counts = {
         accountCount: payload.accounts.length,
         categoryCount: payload.categories.length,
@@ -72,7 +78,8 @@ export async function generateLedgerExport(
       return {
         filename: buildExportFilename(now),
         mimeType: 'application/json',
-        content: serializeLedgerToJson(payload),
+        content: protectedContent,
+        encrypted: isEncryptedBackupText(protectedContent),
         transactionCount: payload.transactions.length,
         accountCount: payload.accounts.length,
         categoryCount: payload.categories.length,
@@ -87,6 +94,19 @@ export async function generateLedgerExport(
  */
 export function parseAndValidateFullBackup(rawText: string): ValidatedLedgerImport {
   return validateLedgerImportJson(rawText);
+}
+
+/**
+ * 读取本地或云端备份文本：兼容旧版明文与加密信封，加密文件使用显式密码或本机设备密钥解锁。
+ * 通过后执行完整结构、外键与校验指纹验证，不修改本地数据库。
+ */
+export async function readLedgerBackup(
+  db: SqlExecutor,
+  content: string,
+  password?: string
+): Promise<ValidatedLedgerImport> {
+  const plainText = await openBackup(db, content, password);
+  return parseAndValidateFullBackup(plainText);
 }
 
 /**
@@ -132,6 +152,8 @@ export async function importFullLedgerBackup(
     }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
+        const rollback = await saveLedgerRollbackSnapshot(tx, new Date(now));
+        step('保存覆盖前本机回滚点', { saved: rollback.saved });
         const [localAccounts, localCategories, localTransactions, localTemplates] =
           await Promise.all([
             findAllAccounts(tx, true),
@@ -294,4 +316,24 @@ export async function importFullLedgerBackup(
     quickTemplateCount: payload.quickTemplates.length,
     transactionCount: payload.transactions.length,
   };
+}
+
+/**
+ * 一键恢复“上一次覆盖前”的本机回滚点。恢复前会把当前账本再保存为新的回滚点，便于来回切换。
+ */
+export async function restoreLedgerRollback(db: SqlExecutor): Promise<{
+  themePreference: ThemePreference;
+  accountCount: number;
+  categoryCount: number;
+  quickTemplateCount: number;
+  transactionCount: number;
+}> {
+  const raw = await readLedgerRollbackPayload(db);
+  if (!raw) {
+    throw new Error('没有可恢复的本机回滚点');
+  }
+  const validated = parseAndValidateFullBackup(raw);
+  return importFullLedgerBackup(db, validated.payload, {
+    source: { channel: 'local', filename: '覆盖前本机回滚点.json' },
+  });
 }

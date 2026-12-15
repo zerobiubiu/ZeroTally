@@ -6,11 +6,8 @@ import {
   traceWriteOperation,
 } from '../../../shared/diagnostics/logger';
 import type { ThemePreference } from '../../../theme/theme-context';
-import {
-  generateLedgerExport,
-  importFullLedgerBackup,
-  parseAndValidateFullBackup,
-} from '../../export/service';
+import { assertBackupSize } from '../../export/limits';
+import { generateLedgerExport, importFullLedgerBackup, readLedgerBackup } from '../../export/service';
 import type { ValidatedLedgerImport } from '../../export/types';
 import { getCloudBackupConfig, saveCloudBackupConfig } from '../config-repository';
 import {
@@ -34,7 +31,7 @@ import {
   listWebDavSnapshots,
   uploadWebDavSnapshot,
 } from '../webdav-provider';
-import { clearAutoBackupPending } from './pending-state';
+import { getAutoBackupGeneration } from './pending-state';
 import { getCloudBackupOverview } from './endpoints';
 import {
   findEndpointOrThrow,
@@ -84,6 +81,7 @@ async function uploadArtifactToEndpoint(
   };
 
   try {
+    assertBackupSize(artifact.content, '云端备份文件');
     let updatedFolderId: string | undefined;
 
     if (endpoint.provider === 'webdav') {
@@ -257,7 +255,8 @@ export async function backupToCloudEndpoint(
 export async function backupToAllEnabledEndpoints(
   db: SqlExecutor,
   deps?: CloudBackupDeps,
-  mode: CloudBackupMode = 'manual'
+  mode: CloudBackupMode = 'manual',
+  options?: { generation?: number }
 ): Promise<CloudBackupRunResult[]> {
   const overview = await getCloudBackupOverview(db, deps);
   if (overview.readyEndpoints.length === 0) {
@@ -272,6 +271,12 @@ export async function backupToAllEnabledEndpoints(
       exportSteps.push({ step: name, ok: true, ...(detail ?? {}) });
     },
   });
+  if (
+    options?.generation !== undefined &&
+    options.generation !== getAutoBackupGeneration()
+  ) {
+    return [];
+  }
   const filename =
     mode === 'auto' ? AUTO_CLOUD_SNAPSHOT_FILENAME : buildCloudSnapshotFilename(now);
 
@@ -337,7 +342,8 @@ export async function downloadAndValidateCloudSnapshot(
   db: SqlExecutor,
   endpointId: string,
   snapshot: CloudSnapshotItem,
-  deps?: CloudBackupDeps
+  deps?: CloudBackupDeps,
+  password?: string
 ): Promise<ValidatedLedgerImport> {
   return traceWriteOperation({
     module: 'cloud-backup',
@@ -363,15 +369,15 @@ export async function downloadAndValidateCloudSnapshot(
       }
       step('下载快照正文', { bytes: rawText.length });
 
-      const validated = parseAndValidateFullBackup(rawText);
-      step('校验备份结构与指纹', { checksumMatched: validated.checksumMatched });
+      const validated = await readLedgerBackup(db, rawText, password);
+      step('校验备份结构、加密状态与指纹', { checksumMatched: validated.checksumMatched });
       return validated;
     },
   });
 }
 
 /**
- * 使用已通过校验的云端快照原子覆盖恢复本地账本，并清理待备份令牌避免立即回传覆盖云端。
+ * 使用已通过校验的云端快照原子覆盖恢复本地账本；调用方在事务前抑制自动备份并在成功后清除待备份令牌。
  */
 export async function restoreCloudSnapshot(
   db: SqlExecutor,
@@ -384,7 +390,6 @@ export async function restoreCloudSnapshot(
   quickTemplateCount: number;
   transactionCount: number;
 }> {
-  await clearAutoBackupPending(db);
   return importFullLedgerBackup(db, validated.payload, {
     source: source
       ? { channel: source.provider, filename: source.filename }

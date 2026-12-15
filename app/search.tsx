@@ -26,6 +26,7 @@ import { useTransactionListInteractions } from '../src/features/transactions/com
 import {
   countActiveAdvancedFilters,
   DEFAULT_SEARCH_PAGE_SIZE,
+  findMatchedNoteSnippet,
   hasAnySearchCondition,
 } from '../src/features/transactions/search-rules';
 import { searchTransactions } from '../src/features/transactions/service';
@@ -107,6 +108,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
   const [totalCount, setTotalCount] = useState(0);
   const [totalExpenseCents, setTotalExpenseCents] = useState(0);
   const [totalIncomeCents, setTotalIncomeCents] = useState(0);
+  const [totalRefundCents, setTotalRefundCents] = useState(0);
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -191,6 +193,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
         setTotalCount(page.totalCount);
         setTotalExpenseCents(page.totalExpenseCents);
         setTotalIncomeCents(page.totalIncomeCents);
+        setTotalRefundCents(page.totalRefundCents);
         setHasMore(page.hasMore);
         setLoadingMore(false);
       } finally {
@@ -357,13 +360,38 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
 
       {!loading && totalCount > 0 ? (
         <View style={[styles.summaryBar, { backgroundColor: theme.colors.surfaceGrouped }]}>
-          <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
-            共 {totalCount} 笔
-          </Text>
+          <View style={styles.summaryRow}>
+            <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
+              共 {totalCount} 笔
+            </Text>
+            {totalRefundCents > 0 ? (
+              <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
+                退款 {maskSensitiveAmount(formatCentsToYuan(totalRefundCents), amountsHidden)}
+              </Text>
+            ) : null}
+          </View>
           <View style={styles.summaryRight}>
             {totalExpenseCents > 0 ? (
               <Text style={[styles.tabular, { color: theme.colors.textSecondary, fontSize: 12 }]}>
                 支出 {maskSensitiveAmount(formatCentsToYuan(totalExpenseCents), amountsHidden)}
+              </Text>
+            ) : null}
+            {totalRefundCents > 0 ? (
+              <Text
+                style={[
+                  styles.tabular,
+                  {
+                    color: theme.colors.text,
+                    fontSize: 12,
+                    fontWeight: theme.fontWeight.semibold,
+                  },
+                ]}
+              >
+                净支出{' '}
+                {maskSensitiveAmount(
+                  formatCentsToYuan(totalExpenseCents - totalRefundCents),
+                  amountsHidden
+                )}
               </Text>
             ) : null}
             {totalIncomeCents > 0 ? (
@@ -409,6 +437,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
                 </Text>
               );
             }
+            const noteSnippet = findMatchedNoteSnippet(row.item.note, debouncedKeyword);
             return (
               <View
                 style={[
@@ -433,8 +462,23 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
                   onSwipeOpen={interactions.handleSwipeOpen}
                   onSwipeClose={interactions.handleSwipeClose}
                   pressMenuControls={interactions.pressMenuControls}
-                  showDivider={!row.isLastInDay}
+                  showDivider={!row.isLastInDay || Boolean(noteSnippet)}
                 />
+                {noteSnippet ? (
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.noteMatch,
+                      {
+                        color: theme.colors.textMuted,
+                        paddingHorizontal: 16,
+                        paddingBottom: 6,
+                      },
+                    ]}
+                  >
+                    备注命中：{noteSnippet}
+                  </Text>
+                ) : null}
               </View>
             );
           }}
@@ -468,14 +512,19 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
 
 const styles = StyleSheet.create({
   summaryBar: {
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 4,
+    gap: 4,
+  },
+  summaryRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 4,
+    gap: 12,
   },
-  summaryRight: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  summaryRight: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 12 },
+  noteMatch: { fontSize: 12 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   dayHeader: {
     fontSize: 12,

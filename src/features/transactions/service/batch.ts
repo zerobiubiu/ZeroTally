@@ -1,5 +1,5 @@
 import type { SqlExecutor } from '../../../db/types';
-import { traceWriteOperation } from '../../../shared/diagnostics/logger';
+import { traceWriteOperation, type TraceStep } from '../../../shared/diagnostics/logger';
 import { createId } from '../../../shared/id/id';
 import { applyAccountBalanceDelta } from '../../accounts/repository';
 import { insertTransactionRow } from '../repository';
@@ -16,7 +16,8 @@ import {
  */
 export async function createTransactionsBatch(
   db: SqlExecutor,
-  rawInputs: readonly CreateTransactionInput[]
+  rawInputs: readonly CreateTransactionInput[],
+  options?: { mergeInto?: TraceStep }
 ): Promise<Transaction[]> {
   const now = new Date().toISOString();
   let records: Transaction[] = [];
@@ -28,6 +29,7 @@ export async function createTransactionsBatch(
     module: 'transactions',
     event: 'transactions_batched',
     message: '批量记账',
+    mergeInto: options?.mergeInto,
     context: () => ({
       input: rawInputs,
       count: committed ? records.length : 0,

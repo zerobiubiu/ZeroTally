@@ -32,6 +32,8 @@ export const EXPORTABLE_SETTING_KEYS: readonly string[] = [
   'categories_seeded_version',
   SETTLE_CATEGORY_MEMORY_KEY,
   'category_recent_icons_v1',
+  'statement_batches_v1',
+  'reconciliation_history_v1',
 ];
 
 const EXPORTABLE_SETTING_KEY_SET = new Set(EXPORTABLE_SETTING_KEYS);
@@ -47,6 +49,8 @@ const JSON_OBJECT_OR_ARRAY_SETTING_KEYS = new Set<string>([
   'onboarding_tips_seen_v1',
   SETTLE_CATEGORY_MEMORY_KEY,
   'category_recent_icons_v1',
+  'statement_batches_v1',
+  'reconciliation_history_v1',
 ]);
 
 /** 单条可导入配置值长度硬上限（8 MiB），兼顾长周期大量报销/周期配置完整往返并阻断畸形超大文本 */
@@ -62,6 +66,8 @@ export const LEDGER_REFERENCING_SETTING_KEYS: readonly string[] = [
   'reimbursement_config_v1',
   'reimbursement_records_v1',
   SETTLE_CATEGORY_MEMORY_KEY,
+  'statement_batches_v1',
+  'reconciliation_history_v1',
 ];
 
 /**

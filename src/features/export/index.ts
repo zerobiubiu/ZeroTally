@@ -5,3 +5,5 @@ export * from './types';
 export * from './formatter';
 export * from './service';
 export * from './native-io';
+export * from './protection';
+export * from './rollback';

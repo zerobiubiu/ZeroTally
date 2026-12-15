@@ -85,6 +85,8 @@ describe('settings 配置写入单事件聚合日志（真实 SQLite）', () => 
       enabled: true,
       monthlyTotalCents: 300000,
       categoryBudgetsCents: { cat_exp_food: 100000 },
+      subCategoryBudgetsCents: {},
+      monthlyPlans: {},
       warningPercent: 80,
     });
     await saveDailyReminderConfig(db, {

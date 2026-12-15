@@ -10,8 +10,9 @@ import React, { useEffect, useMemo, useRef, useState, type ComponentRef } from '
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
-import type { AssetTrendRange, AssetTrendSeries } from '../src/features/analytics/asset-trend-rules';
+import type { AssetTrendRange, AssetTrendReport } from '../src/features/analytics/asset-trend-rules';
 import { getAssetTrendReport } from '../src/features/analytics/service';
+import { AssetTrendInsightsCard } from '../src/features/analytics/components/AssetTrendInsightsCard';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
 import { formatMonthTitle } from '../src/shared/date/date';
@@ -34,6 +35,10 @@ const RANGE_OPTIONS: readonly SlidingSegmentOption<AssetTrendRange>[] = [
 
 const CHART_BAR_MAX_HEIGHT = 96;
 
+function formatPercent(value: number): string {
+  return `${value > 0 ? '+' : ''}${value.toFixed(1)}%`;
+}
+
 export default function AssetTrendScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
@@ -41,7 +46,7 @@ export default function AssetTrendScreen(): React.JSX.Element {
   const { amountsHidden, toggleAmountsHidden } = useSecurity();
 
   const [range, setRange] = useState<AssetTrendRange>('12m');
-  const [series, setSeries] = useState<AssetTrendSeries | null>(null);
+  const [series, setSeries] = useState<AssetTrendReport | null>(null);
   const [selectedMonthKey, setSelectedMonthKey] = useState<string | null>(null);
   const chartScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
@@ -81,21 +86,16 @@ export default function AssetTrendScreen(): React.JSX.Element {
     };
   }, [points]);
 
-  // 选中月环比：在下方明细卡展示选中月相对其前一月的变化
-  const selectedMonthOverMonth = useMemo(() => {
-    if (!selectedPoint || points.length === 0) {
-      return null;
-    }
-    const idx = points.findIndex((p) => p.monthKey === selectedPoint.monthKey);
-    if (idx <= 0) {
-      return null;
-    }
-    const prev = points[idx - 1]!;
-    return {
-      deltaCents: selectedPoint.netWorthCents - prev.netWorthCents,
-      prevLabel: formatMonthTitle(prev.monthKey),
-    };
-  }, [points, selectedPoint]);
+  const currentGrowthPercent = useMemo(() => {
+    if (points.length < 2) return null;
+    const latestKey = points[points.length - 1]!.monthKey;
+    return series?.insights.months[latestKey]?.growthPercent ?? null;
+  }, [points, series]);
+
+  const selectedInsights = useMemo(() => {
+    if (!selectedPoint) return null;
+    return series?.insights.months[selectedPoint.monthKey] ?? null;
+  }, [selectedPoint, series]);
 
   // 柱高映射：以 0 为基线按绝对值比例缩放（颜色区分正负净资产），避免全负净资产区间出现负债越深柱越矮的倒置现象
   const maxAbsCents = useMemo(() => {
@@ -236,6 +236,9 @@ export default function AssetTrendScreen(): React.JSX.Element {
                   `${currentMonthOverMonth.deltaCents >= 0 ? '+' : '-'}${formatCentsToYuan(Math.abs(currentMonthOverMonth.deltaCents))}`,
                   amountsHidden
                 )}
+                {currentGrowthPercent !== null
+                  ? ` · 增长率 ${formatPercent(currentGrowthPercent)}`
+                  : ''}
               </Text>
             </View>
           ) : null}
@@ -343,128 +346,12 @@ export default function AssetTrendScreen(): React.JSX.Element {
           )}
         </View>
 
-        {/* 选中月三项明细 */}
         {selectedPoint ? (
-          <View
-            style={[
-              styles.card,
-              {
-                backgroundColor: theme.colors.surfaceRaised,
-                borderRadius: 14,
-                padding: theme.spacing.lg,
-                marginTop: theme.spacing.lg,
-              },
-            ]}
-          >
-            <View style={styles.sectionHeader}>
-              <Text
-                style={{
-                  color: theme.colors.text,
-                  fontSize: theme.fontSize.sm,
-                  fontWeight: theme.fontWeight.semibold,
-                }}
-              >
-                {formatMonthTitle(selectedPoint.monthKey)}
-                {selectedPoint.isCurrent ? '（至今）' : '末'}
-              </Text>
-              {selectedMonthOverMonth ? (
-                <Text
-                  style={[
-                    styles.tabular,
-                    {
-                      color:
-                        selectedMonthOverMonth.deltaCents >= 0
-                          ? theme.colors.income
-                          : theme.colors.expense,
-                      fontSize: theme.fontSize.xs,
-                      fontWeight: theme.fontWeight.semibold,
-                    },
-                  ]}
-                >
-                  环比{' '}
-                  {maskSensitiveAmount(
-                    `${selectedMonthOverMonth.deltaCents >= 0 ? '+' : '-'}${formatCentsToYuan(Math.abs(selectedMonthOverMonth.deltaCents))}`,
-                    amountsHidden
-                  )}
-                </Text>
-              ) : null}
-            </View>
-            <View style={[styles.kpiGrid, { marginTop: theme.spacing.md }]}>
-              <View style={styles.kpiItem}>
-                <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                  净资产
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={[
-                    styles.tabular,
-                    {
-                      color:
-                        selectedPoint.netWorthCents < 0 ? theme.colors.expense : theme.colors.text,
-                      fontSize: theme.fontSize.lg,
-                      fontWeight: theme.fontWeight.semibold,
-                      marginTop: theme.spacing.xs,
-                    },
-                  ]}
-                >
-                  {maskSensitiveAmount(
-                    formatCentsToYuan(selectedPoint.netWorthCents),
-                    amountsHidden
-                  )}
-                </Text>
-              </View>
-              <View style={styles.kpiItem}>
-                <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                  总资产
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={[
-                    styles.tabular,
-                    {
-                      color: theme.colors.text,
-                      fontSize: theme.fontSize.lg,
-                      fontWeight: theme.fontWeight.semibold,
-                      marginTop: theme.spacing.xs,
-                    },
-                  ]}
-                >
-                  {maskSensitiveAmount(
-                    formatCentsToYuan(selectedPoint.totalAssetsCents),
-                    amountsHidden
-                  )}
-                </Text>
-              </View>
-              <View style={styles.kpiItem}>
-                <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                  总负债
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={[
-                    styles.tabular,
-                    {
-                      color:
-                        selectedPoint.totalLiabilitiesCents > 0
-                          ? theme.colors.expense
-                          : theme.colors.text,
-                      fontSize: theme.fontSize.lg,
-                      fontWeight: theme.fontWeight.semibold,
-                      marginTop: theme.spacing.xs,
-                    },
-                  ]}
-                >
-                  {maskSensitiveAmount(
-                    formatCentsToYuan(selectedPoint.totalLiabilitiesCents),
-                    amountsHidden
-                  )}
-                </Text>
-              </View>
-            </View>
-          </View>
+          <AssetTrendInsightsCard
+            point={selectedPoint}
+            insights={selectedInsights}
+            amountsHidden={amountsHidden}
+          />
         ) : null}
 
         {/* 口径说明 */}
@@ -522,13 +409,5 @@ const styles = StyleSheet.create({
   },
   bar: {
     borderRadius: 3,
-  },
-  kpiGrid: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  kpiItem: {
-    flex: 1,
-    alignItems: 'center',
   },
 });

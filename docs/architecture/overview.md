@@ -2,7 +2,7 @@
 
 - **状态**：参考
 - **影响范围**：全项目（`app/`、`src/`）
-- **生效版本**：v2.14.1
+- **生效版本**：v2.15.0
 
 ## 结论概览
 
@@ -31,6 +31,18 @@
 | `src/db/` | 本地数据库基础设施 | `SqlExecutor` 契约、Schema v10 迁移（含 `app_settings`、`quick_templates`、账户三开关/账户信息/六模板类型/v10 信用账期 `statement_day_rule` 列与账期/利息/存款/提醒可空列及 `repayment`/`fee_of_id`/`cycle_statement_date`/`counterparty`/`adjustment` 调账四列与表级 `CHECK` 约束）、带 `categories_seeded_version` 防重放标记的幂等默认钱包与分类种子、Expo/Node 适配器、变更通知上下文（支持 `skipAutoBackup` 与到期提醒同步） | 业务领域校验与汇总计算 | `app/`、`src/features/*` |
 | `src/shared/` | 跨职责通用底层原语 | 金额「分」解析格式化与正数输入规整、日期月份工具、FNV-1a 校验指纹、剪贴板统一封装（`shared/clipboard/`）、版本号单一读取门面（`shared/version/`）、分层 Haptics 震动封装、本地脱敏诊断日志环形缓冲（`src/shared/diagnostics/`，含硬上限熔断与原子落盘）、15 大内置矢量图库与 333 项双模式矢量账户图标引擎（分类 13 组 700+ 项）、异形屏 `SafeScreen`、统一可拖拽 `BottomSheet`、`SlidingSegmentedControl`、支持深色模式的全局 `AppErrorBoundary` 及原子 UI 组件 | 任何记账或资产业务规则 | 全项目 |
 | `src/theme/` | 设计令牌与主题系统 | 浅色/深色语义配色、排版、间距、圆角、阴影与主题偏好（`system`/`light`/`dark`）持久化跟随；图标全彩/线框为逐图标选择（分类恒线框），无全局风格开关 | 业务逻辑与数据读写 | `app/`、`src/features/*`、`src/shared/ui/` |
+
+### v2.15.0 新增与扩展职责
+
+| 目录 / 模块 | 职责与关键口径 | 公开接口 / 实现位置 |
+| --- | --- | --- |
+| `src/features/statement-import/` | 微信支付 / 支付宝 / 银行 XLSX、CSV 账单本地解析（UTF-8/GB18030 回退、日期与金额规范化）、分类推荐、文件内与账本指纹查重、单事务批量入账与批次安全撤销（已编辑或关联退款/手续费/报销/周期账目整体拒绝） | `app/statement-import.tsx`、`service.ts`、`parse.ts`、`xlsx.ts`、`rules.ts` |
+| `src/features/accounts/reconciliation/` | 账户对账中心：账面/实际余额差额计算与历史持久化、上次对账后新增或修改流水过滤、差额定位（仅存本机配置不改余额） | `app/reconciliation.tsx`、`service.ts`、`rules.ts`、`components/ReconciliationRecordsSection.tsx` |
+| `src/features/export/protection/` 与 `rollback.ts` | 可选独立备份密码保护：PBKDF2-HMAC-SHA256 (100,000 次) 派生密钥、gzip + AES-256-GCM 加密信封、设备密钥失败关闭、明文历史兼容；覆盖导入/清空前本机回滚点及来回恢复 | `app/backup-protection.tsx`、`service.ts`、`rollback.ts` |
+| `src/features/analytics/` 扩展 | 资产趋势洞察：净资产增长率（基期非正不计算）、资产负债率（总资产为 0 不计算）、月度变化来源归因与口径残差；净值归因与月度快照汇总对齐 | `asset-trend-rules.ts`、`components/AssetTrendInsightsCard.tsx` |
+| `src/features/budgets/` 扩展 | 二级分类预算、剩余每日可用金额、最近 24 个月预算方案快照与近 6 月复盘；分类删除时同步清理或合并预算与历史快照 | `repository.ts`、`rules.ts`、`components/BudgetTotalCard.tsx` |
+| `src/features/recurring/` 扩展 | 房贷分段利率调整（按生效月解析、最多 24 条）与历史版本对照（最多 12 条）；`forecast/` 提供订阅管理与未来 12 个月现金流预测、当前自然年固定支出构成 | `service/mortgage-rate.ts`、`forecast/rules.ts`、`forecast/components/CashflowForecastSections.tsx`、`app/cashflow.tsx` |
+| `src/features/cloud-backup/` 与 `settings/` 扩展 | 恢复/清空后通过自动备份代际令牌与抑制窗口阻止旧定时任务或空账本回传；备份保护入口、本机回滚点恢复与更新后的设置侧栏入口 | `cloud-backup/service/pending-state.ts`、`settings/components/AdvancedBackupSection.tsx`、`SettingsPanel.tsx` |
 
 ## 依赖方向约束
 
@@ -61,7 +73,7 @@ flowchart TD
 
 ## Feature 内部结构与公共 API
 
-- 全部 15 个 feature 均提供 `index.ts` 公共门面导出公开类型、规则与服务接口；`app/` 页面层通过公开门面或 `service.ts` 调用，不直连内部 `repository.ts`。
+- 全部 16 个 feature 均提供 `index.ts` 公共门面导出公开类型、规则与服务接口；`app/` 页面层通过公开门面或 `service.ts` 调用，不直连内部 `repository.ts`。`statement-import` 为 v2.15.0 新增的独立职责目录；对账、备份保护、现金流预测分别归属 `accounts/reconciliation`、`export/protection` 与 `recurring/forecast`，不形成跨职责循环依赖。
 - `transactions`：`service.ts` 仅作为 barrel，用例实现按 `write` / `refund` / `repayment` / `batch` / `delete` / `settle` / `queries` 拆分在 `service/` 下，跨用例共用辅助集中在 `service/shared.ts`；长按菜单类型 `TransactionPressMenuState` 归属 `row-actions-rules.ts`，消除与 `navigation` 的循环依赖。
 - `accounts`：规则全部收敛到 `accounts/rules/`（已移除旧根目录兼容垫片），由 `rules/index.ts` 统一出口。
 - `cloud-backup` 与 `recurring`：服务层按子职责分别拆分为 `service/{shared,pending-state,endpoints,sync,auto-backup}.ts` 与 `service/{store,plans,posting}.ts`，根目录 `service.ts` 保持向后兼容 barrel。
@@ -114,6 +126,12 @@ flowchart TD
 | UC-18 单账户统计看板（累计流入/流出/净流水 KPI、近 30 天/12 月流入流出趋势、支出分类 Top 5 与近 6 月收支对照） | `app/account-dashboard.tsx` | `analytics/service.ts` (`getAccountDashboardReport`) | `analytics/account-dashboard-rules.ts` | `analytics/account-dashboard-rules.test.ts`、`analytics/service.test.ts` |
 | UC-19 欠款 / 借出账户按对方拆分子账（一户多人、同名跨户合计） | `app/record.tsx`、`app/account-detail.tsx` | `transactions/service.ts` (`getCounterpartyBreakdown` / `getMergedCounterpartyBreakdown`)、`CounterpartyField.tsx` | `transactions/rules.ts` (`splitBalanceByCounterparty`) | `features/ledger-integrity.test.ts` |
 | UC-20 周期账单、房贷完整还款计划、月供撤回与首页待入账快捷条 | `app/recurring.tsx`、`app/mortgage-schedule.tsx`、`app/(tabs)/index.tsx` | `recurring/service.ts`、`recurring/use-recurring-posting.ts` | `recurring/rules.ts`、`recurring/mortgage-rules.ts`、`recurring/mortgage-schedule-rules.ts` | `recurring/rules.test.ts`、`recurring/mortgage-rules.test.ts`、`recurring/mortgage-schedule-rules.test.ts` |
+
+| UC-21 外部账单本地导入（微信/支付宝/银行 CSV/XLSX）、分类推荐、查重与导入批次安全撤销 | `app/statement-import.tsx` | `statement-import/service.ts`、`parse.ts`、`xlsx.ts` | `statement-import/rules.ts`、`csv.ts` | `statement-import/statement-import.test.ts` |
+| UC-22 账户对账中心（带符号实际余额、差额、历史与对账后变化流水） | `app/reconciliation.tsx`、`app/account-detail.tsx` | `accounts/reconciliation/service.ts` | `accounts/reconciliation/rules.ts` | `accounts/reconciliation/reconciliation.test.ts` |
+| UC-23 备份保护（独立密码 AES-256-GCM）、加密导入解锁与本机回滚点恢复 | `app/backup-protection.tsx`、`app/advanced-settings.tsx`、`app/cloud-backup.tsx` | `export/protection/index.ts`、`export/service.ts`、`export/rollback.ts` | `export/protection/envelope.ts`、`cloud-backup/service/pending-state.ts` | `export/protection/protection.test.ts`、`export/backup-safety.test.ts` |
+| UC-24 现金流与订阅管理（未来 12 个月预测与年度固定支出汇总） | `app/cashflow.tsx` | `recurring/forecast/service.ts`、`recurring/service/plans.ts` | `recurring/forecast/rules.ts` | `recurring/forecast/forecast.test.ts` |
+| UC-25 房贷分段利率调整与历史对照、二级预算与每日可用、资产趋势洞察 | `app/mortgage-schedule.tsx`、`app/budgets.tsx`、`app/asset-trend.tsx` | `recurring/service/mortgage-rate.ts`、`budgets/repository.ts`、`analytics/asset-trend-rules.ts` | `recurring/mortgage-rules.ts`、`budgets/rules.ts` | `recurring/mortgage-rate.test.ts`、`budgets/repository-extra.test.ts`、`analytics/asset-trend-insights.test.ts` |
 
 ## 变更场景模拟验证
 

@@ -5,25 +5,30 @@
  */
 import { Stack, useRouter } from 'expo-router';
 import React, { useEffect, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import { getDatabaseStats, resetDatabase, type DatabaseStats } from '../src/db/seed';
 import { syncDailyReminderSchedule } from '../src/features/reminders/native-reminder';
 import { getDailyReminderConfig } from '../src/features/reminders';
-import { clearAutoBackupPending } from '../src/features/cloud-backup/service';
-import { EXPORT_SCHEMA_VERSION } from '../src/features/export/formatter';
+import { clearAutoBackupPending, suppressAutoCloudBackup } from '../src/features/cloud-backup/service';
+import { BackupPasswordDialog } from '../src/features/export/components/BackupPasswordDialog';
 import {
+  BackupPasswordRequiredError,
+  EXPORT_SCHEMA_VERSION,
+  generateLedgerExport,
+  getLedgerRollbackInfo,
+  importFullLedgerBackup,
   pickJsonFileText,
+  readLedgerBackup,
+  restoreLedgerRollback,
   saveExportArtifactToDirectory,
   shareExportArtifact,
-} from '../src/features/export/native-io';
-import {
-  generateLedgerExport,
-  importFullLedgerBackup,
-  parseAndValidateFullBackup,
-} from '../src/features/export/service';
-import type { ValidatedLedgerImport } from '../src/features/export/types';
+  type LedgerRollbackInfo,
+  type ValidatedLedgerImport,
+} from '../src/features/export';
+import { AdvancedBackupActionSheets } from '../src/features/settings/components/AdvancedBackupActionSheets';
+import { AdvancedBackupSection } from '../src/features/settings/components/AdvancedBackupSection';
 import { ClearLedgerDialog } from '../src/features/settings/components/ClearLedgerDialog';
 import { getDiagnosticConfig } from '../src/features/settings';
 import { logWarn } from '../src/shared/diagnostics/logger';
@@ -33,7 +38,6 @@ import {
   hapticSuccess,
   hapticWarning,
 } from '../src/shared/haptics/haptics';
-import { ActionSheet } from '../src/shared/ui/ActionSheet';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SectionHeader } from '../src/shared/ui/SectionHeader';
@@ -70,6 +74,18 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
   const [clearing, setClearing] = useState(false);
   const [clearError, setClearError] = useState<string | null>(null);
 
+  const [rollbackInfo, setRollbackInfo] = useState<LedgerRollbackInfo | null>(null);
+  const [restoreRollbackConfirmOpen, setRestoreRollbackConfirmOpen] = useState(false);
+  const [restoringRollback, setRestoringRollback] = useState(false);
+  const [rollbackError, setRollbackError] = useState<string | null>(null);
+
+  const [passwordRequest, setPasswordRequest] = useState<{
+    filename: string;
+    content: string;
+  } | null>(null);
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+
   const [noticeDialog, setNoticeDialog] = useState<{
     title: string;
     message: string;
@@ -80,13 +96,15 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
   useEffect(() => {
     let active = true;
     void (async () => {
-      const [data, diagCfg] = await Promise.all([
+      const [data, diagCfg, rollback] = await Promise.all([
         getDatabaseStats(db),
         getDiagnosticConfig(db),
+        getLedgerRollbackInfo(db).catch(() => null),
       ]);
       if (active) {
         setStats(data);
         setDiagnosticsUnlocked(diagCfg.unlocked);
+        setRollbackInfo(rollback);
       }
     })();
     return () => {
@@ -104,7 +122,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
           hapticSuccess();
           setNoticeDialog({
             title: '导出成功',
-            message: `${artifact.filename}（含 ${artifact.transactionCount} 笔账目、${artifact.accountCount} 个账户、${artifact.categoryCount} 个分类及全部应用设置，v${EXPORT_SCHEMA_VERSION} 格式并附完整性校验）。`,
+            message: `${artifact.filename}（含 ${artifact.transactionCount} 笔账目、${artifact.accountCount} 个账户、${artifact.categoryCount} 个分类及全部应用设置，v${EXPORT_SCHEMA_VERSION} 格式并附完整性校验，${artifact.encrypted ? '已使用备份密码加密' : '当前为明文 JSON'}）。`,
             tone: 'primary',
             icon: 'checkmark-circle-outline',
           });
@@ -150,13 +168,21 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
     }
 
     try {
-      const validated = parseAndValidateFullBackup(res.content);
+      const validated = await readLedgerBackup(db, res.content);
       setImportError(null);
       setPendingImport({
         filename: res.filename ?? 'backup.json',
         validated,
       });
     } catch (err) {
+      if (err instanceof BackupPasswordRequiredError) {
+        setPasswordError(null);
+        setPasswordRequest({
+          filename: res.filename ?? 'backup.json',
+          content: res.content,
+        });
+        return;
+      }
       hapticWarning();
       const message = err instanceof Error ? err.message : '无法解析所选文件';
       logWarn('export', 'ledger_import_validate_failed', '本地 JSON 备份校验失败', {
@@ -171,17 +197,46 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
     }
   };
 
+  const handleImportPasswordSubmit = async (password: string) => {
+    if (!passwordRequest || passwordBusy) return;
+    setPasswordBusy(true);
+    setPasswordError(null);
+    try {
+      const validated = await readLedgerBackup(db, passwordRequest.content, password);
+      setImportError(null);
+      setPendingImport({ filename: passwordRequest.filename, validated });
+      setPasswordRequest(null);
+    } catch (err) {
+      if (err instanceof BackupPasswordRequiredError) {
+        setPasswordError(err.message);
+      } else {
+        hapticWarning();
+        setPasswordRequest(null);
+        setNoticeDialog({
+          title: 'JSON 校验未通过',
+          message: err instanceof Error ? err.message : '无法解析所选文件',
+          tone: 'destructive',
+          icon: 'alert-circle-outline',
+        });
+      }
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
+
   const handleConfirmImport = async () => {
     if (!pendingImport || importing) {
       return;
     }
     setImporting(true);
     setImportError(null);
+    suppressAutoCloudBackup();
     try {
       const summary = await importFullLedgerBackup(db, pendingImport.validated.payload, {
         source: { channel: 'local', filename: pendingImport.filename },
       });
       await clearAutoBackupPending(db);
+      suppressAutoCloudBackup();
       setPreference(summary.themePreference);
       await syncDailyReminderSchedule(await getDailyReminderConfig(db)).catch(() => undefined);
       setPendingImport(null);
@@ -189,7 +244,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
       hapticSuccess();
       setNoticeDialog({
         title: '导入恢复成功',
-        message: `已恢复 ${summary.transactionCount} 笔账目、${summary.accountCount} 个账户、${summary.categoryCount} 个分类与全部应用设置。`,
+        message: `已恢复 ${summary.transactionCount} 笔账目、${summary.accountCount} 个账户、${summary.categoryCount} 个分类与全部应用设置；覆盖前的账本已保存在本机回滚点。`,
         tone: 'primary',
         icon: 'checkmark-circle-outline',
       });
@@ -214,15 +269,18 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
     }
     setClearing(true);
     setClearError(null);
+    suppressAutoCloudBackup();
     try {
       await resetDatabase(db);
       await clearAutoBackupPending(db);
+      suppressAutoCloudBackup();
       setClearConfirmSheetOpen(false);
       notifyChange({ skipAutoBackup: true });
       hapticSuccess();
       setNoticeDialog({
         title: '账本已清空',
-        message: '已删除全部明细与快捷模板，账户已重置为「钱包（¥0.00）」，分类已恢复默认设置。',
+        message:
+          '已删除全部明细与快捷模板，账户已重置为「钱包（¥0.00）」，分类已恢复默认设置；清空前账本已保存在本机回滚点。',
         tone: 'primary',
         icon: 'checkmark-circle-outline',
       });
@@ -236,6 +294,34 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
       });
     } finally {
       setClearing(false);
+    }
+  };
+
+  const handleConfirmRestoreRollback = async () => {
+    if (restoringRollback) return;
+    setRestoringRollback(true);
+    setRollbackError(null);
+    suppressAutoCloudBackup();
+    try {
+      const summary = await restoreLedgerRollback(db);
+      await clearAutoBackupPending(db);
+      suppressAutoCloudBackup();
+      setPreference(summary.themePreference);
+      await syncDailyReminderSchedule(await getDailyReminderConfig(db)).catch(() => undefined);
+      setRestoreRollbackConfirmOpen(false);
+      notifyChange({ skipAutoBackup: true });
+      hapticSuccess();
+      setNoticeDialog({
+        title: '已恢复覆盖前账本',
+        message: `已恢复 ${summary.transactionCount} 笔账目、${summary.accountCount} 个账户、${summary.categoryCount} 个分类与对应应用设置；恢复前的账本也已保存为新的回滚点。`,
+        tone: 'primary',
+        icon: 'checkmark-circle-outline',
+      });
+    } catch (err) {
+      hapticWarning();
+      setRollbackError(err instanceof Error ? err.message : '恢复覆盖前账本失败');
+    } finally {
+      setRestoringRollback(false);
     }
   };
 
@@ -253,36 +339,25 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
       >
         <View>
           <SectionHeader title="本地备份与恢复" />
-          <SurfaceCard>
-            <SettingLinkRow
-              title="导出数据与配置（JSON）"
-              subtitle="完整导出账目、账户、分类、快捷模板与全部应用设置（含预算 / 周期 / 报销 / 提醒 / 安全），附校验指纹"
-              icon="download-outline"
-              iconTone="action"
-              accessibilityLabel="导出完整备份 JSON"
-              disabled={exporting}
-              onPress={() => {
-                hapticLight();
-                setExportSheetOpen(true);
-              }}
-              rightAccessory={
-                exporting ? (
-                  <ActivityIndicator size="small" color={theme.colors.action} />
-                ) : undefined
-              }
-              showDivider
-            />
-
-            <SettingLinkRow
-              title="导入并恢复（JSON）"
-              subtitle="校验完整性与外键后完整覆盖恢复账本与配置"
-              icon="push-outline"
-              iconTone="transfer"
-              accessibilityLabel="导入恢复备份 JSON"
-              disabled={importing}
-              onPress={() => void handlePickImportFile()}
-            />
-          </SurfaceCard>
+          <AdvancedBackupSection
+            exporting={exporting}
+            importing={importing}
+            rollbackInfo={rollbackInfo}
+            onOpenExport={() => {
+              hapticLight();
+              setExportSheetOpen(true);
+            }}
+            onImport={() => void handlePickImportFile()}
+            onOpenProtection={() => {
+              hapticLight();
+              router.push('/backup-protection');
+            }}
+            onRestoreRollback={() => {
+              hapticLight();
+              setRollbackError(null);
+              setRestoreRollbackConfirmOpen(true);
+            }}
+          />
         </View>
 
         <View>
@@ -324,27 +399,20 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
         ) : null}
       </ScrollView>
 
-      <ActionSheet
-        visible={exportSheetOpen}
-        title="导出完整 JSON 备份"
-        subtitle="包含账目、账户、分类、快捷模板与全部应用设置"
-        onClose={() => setExportSheetOpen(false)}
-        options={[
-          {
-            key: 'save',
-            label: '保存到本地文件夹',
-            subtitle: '写入设备目录，方便长期离线留存或迁移',
-            icon: 'folder-open-outline',
-            onPress: () => void handleExportJson('save'),
-          },
-          {
-            key: 'share',
-            label: '通过系统分享',
-            subtitle: '发送到其他应用或跨设备传输',
-            icon: 'share-social-outline',
-            onPress: () => void handleExportJson('share'),
-          },
-        ]}
+      <AdvancedBackupActionSheets
+        exportSheetOpen={exportSheetOpen}
+        onCloseExport={() => setExportSheetOpen(false)}
+        onExportSave={() => void handleExportJson('save')}
+        onExportShare={() => void handleExportJson('share')}
+        clearConfirmSheetOpen={clearConfirmSheetOpen}
+        clearing={clearing}
+        transactionCount={stats.transactionCount}
+        onCloseClearConfirm={() => setClearConfirmSheetOpen(false)}
+        onExportFirst={() => {
+          setClearConfirmSheetOpen(false);
+          setExportSheetOpen(true);
+        }}
+        onConfirmClear={() => void handleConfirmClear()}
       />
 
       <ConfirmDialog
@@ -433,37 +501,44 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
         onConfirm={handlePassVerificationCode}
       />
 
-      {/* 验证码通过后的最终二次确认菜单，杜绝误清空 */}
-      <ActionSheet
-        visible={clearConfirmSheetOpen}
-        title="确认立即清空账本？"
-        subtitle={`将永久删除全部 ${stats.transactionCount} 笔明细与快捷模板，账户重置为「钱包（¥0.00）」且不可恢复`}
-        onClose={() => {
-          if (!clearing) {
-            setClearConfirmSheetOpen(false);
+      <ConfirmDialog
+        visible={restoreRollbackConfirmOpen}
+        title="恢复覆盖前的本机账本？"
+        message={
+          rollbackInfo
+            ? `将用 ${rollbackInfo.exportedAt.slice(0, 16).replace('T', ' ')} 保留的本机快照替换当前账本与全部应用设置；当前账本会同时保存为新的回滚点，可再次恢复。`
+            : ''
+        }
+        icon="refresh-outline"
+        tone="warning"
+        confirmLabel="确认恢复"
+        loading={restoringRollback}
+        error={rollbackError}
+        onCancel={() => {
+          if (!restoringRollback) {
+            setRestoreRollbackConfirmOpen(false);
+            setRollbackError(null);
           }
         }}
-        options={[
-          {
-            key: 'export-first',
-            label: '先去导出 JSON 备份',
-            subtitle: '暂不清空，先保存当前账本与配置副本',
-            icon: 'download-outline',
-            onPress: () => {
-              setClearConfirmSheetOpen(false);
-              setExportSheetOpen(true);
-            },
-          },
-          {
-            key: 'confirm-clear',
-            label: '确认永久清空账本',
-            subtitle: '我已确认备份无误，立即清空并重置',
-            icon: 'trash-outline',
-            tone: 'destructive',
-            onPress: () => void handleConfirmClear(),
-          },
-        ]}
+        onConfirm={() => void handleConfirmRestoreRollback()}
       />
+
+      {passwordRequest ? (
+        <BackupPasswordDialog
+          visible
+          title="此备份已加密"
+          message={`文件「${passwordRequest.filename}」使用独立备份密码加密，当前设备没有可用密钥或密钥不匹配。请输入生成该备份时的备份密码；忘记密码将无法恢复。`}
+          loading={passwordBusy}
+          error={passwordError}
+          onCancel={() => {
+            if (!passwordBusy) {
+              setPasswordRequest(null);
+              setPasswordError(null);
+            }
+          }}
+          onSubmit={(password) => void handleImportPasswordSubmit(password)}
+        />
+      ) : null}
 
       <ConfirmDialog
         visible={noticeDialog !== null}

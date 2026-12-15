@@ -230,6 +230,9 @@ export async function uploadGoogleDriveSnapshot(params: {
   if (!isCloudSnapshotFilename(params.filename)) {
     throw new Error('云快照文件名不合法');
   }
+  if (utf8ByteLength(params.content) > MAX_CLOUD_BACKUP_BYTES) {
+    throw new Error('云端备份文件体积超出安全上限（50 MB），未执行上传');
+  }
   const safeFolderId = assertValidDriveId(params.folderId, '目录 ID');
 
   if (params.replaceExisting) {

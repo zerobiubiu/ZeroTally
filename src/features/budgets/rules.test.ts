@@ -27,6 +27,8 @@ describe('budgets 可选预算管理纯规则', () => {
       monthlyTotalCents: 300_000,
       warningPercent: 85,
       categoryBudgetsCents: { cat_exp_food: 100_000 },
+      subCategoryBudgetsCents: {},
+      monthlyPlans: {},
     });
   });
 

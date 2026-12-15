@@ -1,7 +1,10 @@
+import { MAX_BACKUP_BYTES, utf8ByteLength } from '../export/limits';
 import type {
   CloudSnapshotItem,
   WebDavPreset,
 } from './types';
+
+export { utf8ByteLength };
 
 /** 与 app.json 中注册的包名自定义 scheme 对齐，确保回调直达 /cloud-backup 不触发未匹配路由 */
 export const GOOGLE_DRIVE_REDIRECT_URI = 'com.keepaccounts.app:/cloud-backup';
@@ -11,8 +14,8 @@ export const GOOGLE_OAUTH_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/
 export const GOOGLE_OAUTH_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_OAUTH_REVOKE_ENDPOINT = 'https://oauth2.googleapis.com/revoke';
 
-/** 云备份单文件下载体积上限（50 MiB），防止恶意或异常远端大文件触发 OOM */
-export const MAX_CLOUD_BACKUP_BYTES = 50 * 1024 * 1024;
+/** 与本地导入/导出共用同一 50 MiB 单文件上限，防止上传成功却无法恢复 */
+export const MAX_CLOUD_BACKUP_BYTES = MAX_BACKUP_BYTES;
 
 export const MAX_ENDPOINT_NAME_LENGTH = 32;
 
@@ -167,28 +170,7 @@ export function encodeBasicAuthHeader(username: string, password: string): strin
 }
 
 /** 零数组分配计算 UTF-8 字节长度，用于大文本体积保护避免额外内存峰值 */
-export function utf8ByteLength(input: string): number {
-  let bytes = 0;
-  for (let i = 0; i < input.length; i += 1) {
-    const code = input.charCodeAt(i);
-    if (code < 0x80) {
-      bytes += 1;
-    } else if (code < 0x800) {
-      bytes += 2;
-    } else if (code >= 0xd800 && code <= 0xdbff && i + 1 < input.length) {
-      const next = input.charCodeAt(i + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        bytes += 4;
-        i += 1;
-      } else {
-        bytes += 3;
-      }
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
-}
+
 
 /** 校验主机名是否属于 RFC1918 私网 / 回环 / .local 局域网地址（明文 HTTP 唯一放行范围） */
 export function isPrivateOrLanHostname(rawHostname: string): boolean {

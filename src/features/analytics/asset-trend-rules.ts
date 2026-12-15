@@ -50,6 +50,39 @@ export interface AssetTrendSeries {
   earliestMonthKey: string | null;
 }
 
+/** 单月净资产变化原因拆解：各项均为对净资产的带符号贡献（分）。 */
+export interface AssetMonthAttribution {
+  deltaCents: number;
+  incomeCents: number;
+  expenseCents: number;
+  refundCents: number;
+  transferCents: number;
+  adjustmentCents: number;
+  otherCents: number;
+  /** 实际月末变化减去已归因贡献的剩余差异（如余额调整未生成流水） */
+  residualCents: number;
+}
+
+export interface AssetTrendMonthInsights {
+  monthKey: string;
+  /** 相对上月的净资产变化（首月或口径不足为 null） */
+  deltaCents: number | null;
+  /** 相对上月的净资产增长率（%，基期净资产非正时为 null） */
+  growthPercent: number | null;
+  /** 资产负债率（%，总资产非正时为 null） */
+  debtRatioPercent: number | null;
+  /** 相对上月的净资产变化来源拆解（首月为 null） */
+  attribution: AssetMonthAttribution | null;
+}
+
+export interface AssetTrendInsights {
+  months: Record<string, AssetTrendMonthInsights>;
+}
+
+export interface AssetTrendReport extends AssetTrendSeries {
+  insights: AssetTrendInsights;
+}
+
 interface TrendAccountAnchor {
   id: string;
   balanceCents: number;
@@ -208,5 +241,131 @@ export function computeAssetTrendSeries(params: {
     };
   });
 
-  return { points, current, earliestMonthKey };
+  return {
+    points,
+    current,
+    earliestMonthKey,
+  };
+}
+
+/**
+ * 计算指定月份的净资产变化归因：只统计参与净资产口径（未归档且 includeInNetWorth）的账户增量，
+ * 用与趋势回放相同的 computeBalanceDeltas，确保收入/支出/退款/转账/调账贡献可核对。
+ */
+export function computeAssetMonthAttributions(params: {
+  accounts: readonly Account[];
+  transactions: readonly AssetTrendTransaction[];
+  monthKeys: readonly string[];
+}): Record<string, AssetMonthAttribution> {
+  const anchors = filterTrendAccounts(params.accounts);
+  const netWorthAccountIds = new Set(
+    anchors.filter((anchor) => anchor.includeInNetWorth).map((anchor) => anchor.id)
+  );
+  const targetMonths = new Set(params.monthKeys);
+  const out: Record<string, AssetMonthAttribution> = {};
+  for (const monthKey of params.monthKeys) {
+    out[monthKey] = {
+      deltaCents: 0,
+      incomeCents: 0,
+      expenseCents: 0,
+      refundCents: 0,
+      transferCents: 0,
+      adjustmentCents: 0,
+      otherCents: 0,
+      residualCents: 0,
+    };
+  }
+
+  for (const tx of params.transactions) {
+    const monthKey = tx.occurredOn.slice(0, 7);
+    if (!targetMonths.has(monthKey)) continue;
+    let deltas: BalanceDelta[];
+    try {
+      deltas = computeBalanceDeltas(tx);
+    } catch {
+      continue;
+    }
+    let contribution = 0;
+    for (const delta of deltas) {
+      if (netWorthAccountIds.has(delta.accountId)) {
+        contribution += delta.deltaCents;
+      }
+    }
+    if (contribution === 0) continue;
+    const bucket = out[monthKey]!;
+    bucket.deltaCents += contribution;
+    switch (tx.type) {
+      case 'income':
+        bucket.incomeCents += contribution;
+        break;
+      case 'expense':
+        bucket.expenseCents += contribution;
+        break;
+      case 'refund':
+        bucket.refundCents += contribution;
+        break;
+      case 'transfer':
+      case 'repayment':
+        bucket.transferCents += contribution;
+        break;
+      case 'adjustment':
+        bucket.adjustmentCents += contribution;
+        break;
+      default:
+        bucket.otherCents += contribution;
+        break;
+    }
+  }
+  return out;
+}
+
+/**
+ * 生成各月洞察：环比变化、净资产增长率（基期非正不计算）、资产负债率与变化来源及残差。
+ */
+export function buildAssetTrendInsights(params: {
+  points: readonly AssetTrendPoint[];
+  accounts: readonly Account[];
+  transactions: readonly AssetTrendTransaction[];
+}): AssetTrendInsights {
+  const monthKeys = params.points.map((point) => point.monthKey);
+  const attributions = computeAssetMonthAttributions({
+    accounts: params.accounts,
+    transactions: params.transactions,
+    monthKeys,
+  });
+  const months: Record<string, AssetTrendMonthInsights> = {};
+  for (let i = 0; i < params.points.length; i += 1) {
+    const point = params.points[i]!;
+    const prev = i > 0 ? params.points[i - 1]! : null;
+    const deltaCents = prev ? point.netWorthCents - prev.netWorthCents : null;
+    const growthPercent =
+      prev && prev.netWorthCents > 0
+        ? Math.round(((point.netWorthCents - prev.netWorthCents) / prev.netWorthCents) * 1000) /
+          10
+        : null;
+    const debtRatioPercent =
+      point.totalAssetsCents > 0
+        ? Math.round((point.totalLiabilitiesCents / point.totalAssetsCents) * 1000) / 10
+        : null;
+    let attribution: AssetMonthAttribution | null = null;
+    if (deltaCents !== null) {
+      const base = attributions[point.monthKey]!;
+      const explained =
+        base.incomeCents +
+        base.expenseCents +
+        base.refundCents +
+        base.transferCents +
+        base.adjustmentCents +
+        base.otherCents;
+      attribution = { ...base, deltaCents, residualCents: deltaCents - explained };
+    }
+    months[point.monthKey] = {
+      monthKey: point.monthKey,
+      deltaCents,
+      growthPercent,
+      debtRatioPercent,
+      attribution,
+    };
+  }
+  return { months };
 }

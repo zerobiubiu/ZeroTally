@@ -1,5 +1,6 @@
 import type { AccountCategory, AccountKind } from '../features/accounts/types';
 import { PRESET_CATEGORIES } from '../features/categories/presets';
+import { saveLedgerRollbackSnapshot } from '../features/export/rollback';
 import { LEDGER_REFERENCING_SETTING_KEYS } from '../features/settings/repository';
 import { logInfo, traceWriteOperation, type TraceStep } from '../shared/diagnostics/logger';
 import { LEGACY_V2_BACKFILL_PENDING_KEY } from './schema';
@@ -200,6 +201,7 @@ export async function resetDatabase(db: SqlExecutor): Promise<void> {
     context: () => ({ before, after }),
     run: async (step) =>
       db.withTransaction(async (tx) => {
+        await saveLedgerRollbackSnapshot(tx, new Date(), { allowSkipOversize: true });
         before = await getDatabaseStats(tx);
         await tx.run('DELETE FROM transactions');
         await tx.run('DELETE FROM quick_templates');

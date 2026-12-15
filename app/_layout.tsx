@@ -6,6 +6,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 import { DatabaseProvider, useDatabaseContext } from '../src/db/database-context';
 import {
+  getAutoBackupGeneration,
   hasAutoBackupPending,
   markAutoBackupPending,
   runAutoCloudBackupIfNeeded,
@@ -120,26 +121,28 @@ function RootNavigator(): React.JSX.Element {
     };
   }, [db, isReady, revision, setPreference]);
 
-  /** 安排一次自动备份；未备份完的变更按返回的间隔继续重试 */
+  /** 安排一次自动备份；定时任务携带代际，恢复/清空或更新的变更会让旧任务自动失效 */
   const scheduleAutoBackup = useCallback(
     (delayMs: number, options?: { bypassCooldown?: boolean }) => {
       if (!db) {
         return;
       }
-      const arm = (ms: number, bypassCooldown: boolean): void => {
-        if (autoBackupTimerRef.current !== null) {
-          clearTimeout(autoBackupTimerRef.current);
-        }
+      const arm = (ms: number, bypassCooldown: boolean, generation: number): void => {
+        clearTimeout(autoBackupTimerRef.current ?? undefined);
         autoBackupTimerRef.current = setTimeout(() => {
           autoBackupTimerRef.current = null;
-          void runAutoCloudBackupIfNeeded(db, { bypassCooldown }).then((outcome) => {
-            if (outcome.retryAfterMs !== null && autoBackupTimerRef.current === null) {
-              arm(outcome.retryAfterMs, false);
+          void runAutoCloudBackupIfNeeded(db, { bypassCooldown, generation }).then((outcome) => {
+            if (
+              outcome.retryAfterMs !== null &&
+              autoBackupTimerRef.current === null &&
+              getAutoBackupGeneration() === generation
+            ) {
+              arm(outcome.retryAfterMs, false, generation);
             }
           });
         }, ms);
       };
-      arm(delayMs, Boolean(options?.bypassCooldown));
+      arm(delayMs, Boolean(options?.bypassCooldown), getAutoBackupGeneration());
     },
     [db]
   );
@@ -155,8 +158,11 @@ function RootNavigator(): React.JSX.Element {
       return;
     }
     lastObservedAutoBackupRevisionRef.current = autoBackupRevision;
-    void markAutoBackupPending(db).catch(() => {});
-    scheduleAutoBackup(AUTO_CLOUD_BACKUP_DEBOUNCE_MS);
+    void markAutoBackupPending(db)
+      .then(() => {
+        scheduleAutoBackup(AUTO_CLOUD_BACKUP_DEBOUNCE_MS);
+      })
+      .catch(() => {});
   }, [autoBackupRevision, db, isReady, scheduleAutoBackup]);
 
   // 启动与回前台时补传未完成的自动备份；退到后台时立即尝试并绕过冷却
@@ -336,6 +342,30 @@ function RootNavigator(): React.JSX.Element {
           name="cloud-backup"
           options={{
             title: '云备份',
+          }}
+        />
+        <Stack.Screen
+          name="backup-protection"
+          options={{
+            title: '备份保护',
+          }}
+        />
+        <Stack.Screen
+          name="statement-import"
+          options={{
+            title: '账单导入',
+          }}
+        />
+        <Stack.Screen
+          name="reconciliation"
+          options={{
+            title: '账户对账',
+          }}
+        />
+        <Stack.Screen
+          name="cashflow"
+          options={{
+            title: '现金流与订阅',
           }}
         />
         <Stack.Screen

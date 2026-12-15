@@ -18,11 +18,12 @@ import {
   CloudBackupModals,
   type ActiveCloudModal,
 } from '../src/features/cloud-backup/components/CloudBackupModals';
+import { CloudBackupOverviewCard } from '../src/features/cloud-backup/components/CloudBackupOverviewCard';
 import { CloudEndpointCard } from '../src/features/cloud-backup/components/CloudEndpointCard';
-import { formatCloudTimestamp } from '../src/features/cloud-backup/rules';
 import {
   backupToAllEnabledEndpoints,
   backupToCloudEndpoint,
+  clearAutoBackupPending,
   connectGoogleDriveEndpoint,
   deleteCloudSnapshot,
   downloadAndValidateCloudSnapshot,
@@ -32,7 +33,10 @@ import {
   restoreCloudSnapshot,
   saveWebDavEndpoint,
   setCloudEndpointEnabled,
+  suppressAutoCloudBackup,
 } from '../src/features/cloud-backup/service';
+import { BackupPasswordDialog } from '../src/features/export/components/BackupPasswordDialog';
+import { BackupPasswordRequiredError } from '../src/features/export/protection';
 import type {
   CloudBackupEndpoint,
   CloudBackupOverview,
@@ -44,7 +48,6 @@ import { getDailyReminderConfig } from '../src/features/reminders';
 import { syncDailyReminderSchedule } from '../src/features/reminders/native-reminder';
 import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
 import { AppIcon } from '../src/shared/ui/AppIcon';
-import { Button } from '../src/shared/ui/Button';
 import { EmptyState } from '../src/shared/ui/EmptyState';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SectionHeader } from '../src/shared/ui/SectionHeader';
@@ -67,6 +70,13 @@ export default function CloudBackupScreen(): React.JSX.Element {
   const [snapshots, setSnapshots] = useState<CloudSnapshotItem[]>([]);
   const [snapshotsLoading, setSnapshotsLoading] = useState(false);
   const [snapshotsError, setSnapshotsError] = useState<string | null>(null);
+
+  const [passwordRequest, setPasswordRequest] = useState<{
+    endpoint: CloudBackupEndpoint;
+    snapshot: CloudSnapshotItem;
+  } | null>(null);
+  const [passwordBusy, setPasswordBusy] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
 
   const reloadOverview = useCallback(async () => {
     try {
@@ -198,18 +208,37 @@ export default function CloudBackupScreen(): React.JSX.Element {
     }
   };
 
-  const handleRequestRestoreSnapshot = async (
+  const downloadSnapshotForRestore = async (
     endpoint: CloudBackupEndpoint,
     snapshot: CloudSnapshotItem,
-  ) => {
+    password?: string
+  ): Promise<void> => {
     setActiveModal({ kind: 'none' });
     setDownloadingText(`正在从 ${endpoint.name} 下载并校验快照…`);
     try {
-      const validated = await downloadAndValidateCloudSnapshot(db, endpoint.id, snapshot);
+      const validated = await downloadAndValidateCloudSnapshot(
+        db,
+        endpoint.id,
+        snapshot,
+        undefined,
+        password
+      );
       setModalError(null);
+      setPasswordRequest(null);
+      setPasswordError(null);
       setActiveModal({ kind: 'confirm-restore', endpoint, snapshot, validated });
     } catch (err) {
+      if (err instanceof BackupPasswordRequiredError) {
+        if (password) {
+          setPasswordError(err.message);
+        } else {
+          setPasswordError(null);
+        }
+        setPasswordRequest({ endpoint, snapshot });
+        return;
+      }
       hapticWarning();
+      setPasswordRequest(null);
       setActiveModal({
         kind: 'notice',
         title: '快照下载或校验失败',
@@ -222,15 +251,36 @@ export default function CloudBackupScreen(): React.JSX.Element {
     }
   };
 
+  const handleRequestRestoreSnapshot = (
+    endpoint: CloudBackupEndpoint,
+    snapshot: CloudSnapshotItem
+  ) => {
+    void downloadSnapshotForRestore(endpoint, snapshot);
+  };
+
+  const handlePasswordSubmit = async (password: string) => {
+    if (!passwordRequest || passwordBusy) return;
+    setPasswordBusy(true);
+    setPasswordError(null);
+    try {
+      await downloadSnapshotForRestore(passwordRequest.endpoint, passwordRequest.snapshot, password);
+    } finally {
+      setPasswordBusy(false);
+    }
+  };
+
   const handleConfirmRestore = async () => {
     if (activeModal.kind !== 'confirm-restore' || modalBusy) return;
     setModalBusy(true);
     setModalError(null);
+    suppressAutoCloudBackup();
     try {
       const summary = await restoreCloudSnapshot(db, activeModal.validated, {
         provider: activeModal.endpoint.provider,
         filename: activeModal.snapshot.filename,
       });
+      await clearAutoBackupPending(db);
+      suppressAutoCloudBackup();
       setPreference(summary.themePreference);
       await syncDailyReminderSchedule(await getDailyReminderConfig(db)).catch(() => undefined);
       notifyChange({ skipAutoBackup: true });
@@ -239,7 +289,7 @@ export default function CloudBackupScreen(): React.JSX.Element {
       setActiveModal({
         kind: 'notice',
         title: '云端快照已恢复',
-        message: `已恢复 ${summary.transactionCount} 笔账目、${summary.accountCount} 个账户、${summary.categoryCount} 个分类与全部应用设置。`,
+        message: `已恢复 ${summary.transactionCount} 笔账目、${summary.accountCount} 个账户、${summary.categoryCount} 个分类与全部应用设置；覆盖前账本已保存在本机回滚点。`,
         tone: 'primary',
         icon: 'checkmark-circle-outline',
       });
@@ -332,93 +382,13 @@ export default function CloudBackupScreen(): React.JSX.Element {
             gap: theme.spacing.md,
           }}
         >
-          <View
-            style={[
-              theme.elevation.card,
-              {
-                backgroundColor: theme.colors.surfaceRaised,
-                borderRadius: theme.radius.lg,
-                padding: theme.spacing.lg,
-                gap: theme.spacing.md,
-              },
-            ]}
-          >
-            <View style={styles.overviewHeader}>
-              <View
-                style={[
-                  styles.heroIconWrap,
-                  {
-                    backgroundColor:
-                      readyCount > 0 ? theme.colors.actionSubtle : theme.colors.surfaceSunken,
-                    borderRadius: theme.radius.full,
-                  },
-                ]}
-              >
-                <AppIcon
-                  name={readyCount > 0 ? 'cloud-done-outline' : 'cloud-upload-outline'}
-                  size={22}
-                  color={
-                    readyCount > 0 ? theme.colors.actionTextOnSubtle : theme.colors.textMuted
-                  }
-                />
-              </View>
-              <View style={styles.flexBody}>
-                <Text
-                  style={{
-                    color: theme.colors.text,
-                    fontSize: theme.fontSize.lg,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  {readyCount > 0 ? `已启用 ${readyCount} 个备份点` : '添加云备份点'}
-                </Text>
-                <Text
-                  style={{
-                    color: theme.colors.textMuted,
-                    fontSize: theme.fontSize.xs,
-                    marginTop: 2,
-                  }}
-                >
-                  {latestSyncAt
-                    ? `最近同步：${formatCloudTimestamp(latestSyncAt)} · 自动滚动单文件`
-                    : '账本变动默认自动滚动同步，手动备份创建独立快照'}
-                </Text>
-              </View>
-            </View>
-
-            {downloadingText ? (
-              <View
-                style={[
-                  styles.downloadingRow,
-                  {
-                    backgroundColor: theme.colors.actionSubtle,
-                    borderRadius: theme.radius.md,
-                    paddingHorizontal: theme.spacing.md,
-                    paddingVertical: theme.spacing.sm,
-                  },
-                ]}
-              >
-                <ActivityIndicator size="small" color={theme.colors.actionTextOnSubtle} />
-                <Text
-                  style={{
-                    color: theme.colors.actionTextOnSubtle,
-                    fontSize: theme.fontSize.xs,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  {downloadingText}
-                </Text>
-              </View>
-            ) : null}
-
-            <Button
-              label={readyCount > 1 ? `立即同步全部 ${readyCount} 个备份点` : '立即备份'}
-              variant="primary"
-              disabled={readyCount === 0 || backingUpTarget !== null || downloadingText !== null}
-              loading={backingUpTarget === 'all'}
-              onPress={() => void handleBackupAll()}
-            />
-          </View>
+          <CloudBackupOverviewCard
+            readyCount={readyCount}
+            latestSyncAt={latestSyncAt}
+            downloadingText={downloadingText}
+            backingUpTarget={backingUpTarget}
+            onBackupAll={() => void handleBackupAll()}
+          />
 
           <View style={{ gap: theme.spacing.sm }}>
             <SectionHeader
@@ -544,6 +514,23 @@ export default function CloudBackupScreen(): React.JSX.Element {
         onConfirmDeleteSnapshot={() => void handleConfirmDeleteSnapshot()}
         onConfirmRemove={() => void handleConfirmRemove()}
       />
+
+      {passwordRequest ? (
+        <BackupPasswordDialog
+          visible
+          title="此云端快照已加密"
+          message={`「${passwordRequest.snapshot.filename}」使用独立备份密码加密；当前设备密钥不可用或与该备份不匹配。请输入生成该备份时的备份密码，仅用于本次解锁，不会保存。`}
+          loading={passwordBusy}
+          error={passwordError}
+          onCancel={() => {
+            if (!passwordBusy) {
+              setPasswordRequest(null);
+              setPasswordError(null);
+            }
+          }}
+          onSubmit={(password) => void handlePasswordSubmit(password)}
+        />
+      ) : null}
     </SafeScreen>
   );
 }
@@ -551,9 +538,6 @@ export default function CloudBackupScreen(): React.JSX.Element {
 const styles = StyleSheet.create({
   flex: { flex: 1 },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  overviewHeader: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  heroIconWrap: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  downloadingRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   addRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   addPill: {
     flexDirection: 'row',
@@ -562,5 +546,4 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
   },
-  flexBody: { flex: 1, minWidth: 0 },
 });

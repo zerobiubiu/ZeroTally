@@ -9,6 +9,8 @@ expo-env.d.ts
 # 原生构建产物
 /android
 /ios
+/modules/*/android/build/
+/modules/*/android/.gradle/
 /.c
 *.apk
 *.aab

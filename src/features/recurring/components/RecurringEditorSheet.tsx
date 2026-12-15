@@ -243,6 +243,8 @@ export function RecurringEditorSheet({
         totalMonths: editingPlan?.mortgage?.totalMonths ?? parsedMonths,
         remainingMonths: parsedMonths,
         lastPaymentDate: editingPlan?.mortgage?.lastPaymentDate,
+        rateAdjustments: editingPlan?.mortgage?.rateAdjustments,
+        planHistory: editingPlan?.mortgage?.planHistory,
       };
     } else if (kind === 'credit_card') {
       const st = Number.parseInt(statementDayText, 10);

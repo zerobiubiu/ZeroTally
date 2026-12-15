@@ -25,7 +25,8 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'menu-outline',
     title: '打开设置侧栏与搜索',
     gesture: '点顶部标题 / 右滑',
-    summary: '在明细或资产页点击顶部大标题，或在明细页主体向右轻滑即可拉出设置侧栏；多维账单搜索已收纳至侧栏顶部。',
+    summary:
+      '在明细或资产页点击顶部大标题，或在明细页主体向右轻滑即可拉出设置侧栏；账单搜索、账单导入、账户对账、现金流与订阅、备份保护等入口均收纳于侧栏。',
   },
   {
     id: 'swipe-tabs',
@@ -50,7 +51,8 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'trending-up-outline',
     title: '资产变化趋势',
     gesture: '点按净资产卡',
-    summary: '点击资产页净资产总览卡任意位置，查看近 6 月 / 近 12 月 / 全部历史的净资产走势与逐月环比（右上角小眼睛独立控制金额隐藏）。',
+    summary:
+      '点击资产页净资产总览卡任意位置，查看近 6 月 / 近 12 月 / 全部历史的净资产走势、环比与增长率、资产负债率及当月变化来源拆解（右上角小眼睛独立控制金额隐藏）。',
   },
   {
     id: 'account-icon-groups',
@@ -66,7 +68,8 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'shield-checkmark-outline',
     title: '隐私隐藏与隐藏诊断日志',
     gesture: '连点版本号 5 次',
-    summary: '可在隐私与安全开启金额隐藏、防截屏与启动锁（更改安全锁与 PIN 需先校验当前身份，应用锁与云备份配置仅存本机不随备份迁移）；在设置底部或关于页连点版本号 5 次可直达诊断日志排查问题。',
+    summary:
+      '可在隐私与安全开启金额隐藏、防截屏与启动锁（更改安全锁与 PIN 需先校验当前身份，应用锁与云备份配置仅存本机不随备份迁移）；备份保护支持独立密码加密导出与云端备份；在设置底部或关于页连点版本号 5 次可直达诊断日志排查问题。',
   },
   {
     id: 'pull-quick-sheet',
@@ -136,7 +139,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     title: '房贷还款计划与月供撤回',
     gesture: '点「还款计划 ›」/ 撤回图标',
     summary:
-      '房贷卡片可查看剩余全部期数的还款计划；记本期月供时若同月重复或已过还款日会先提醒，入账后可从卡片撤回图标或 Toast 撤回，流水、账户余额与剩余本金/期数一并恢复。',
+      '房贷卡片可查看剩余全部期数的还款计划并设置分段利率调整（保存前后月供与总利息历史对照）；记本期月供时若同月重复或已过还款日会先提醒，入账后可从卡片撤回图标或 Toast 撤回，流水、账户余额与剩余本金/期数一并恢复。',
   },
   {
     id: 'unified-ledger-adjustments',
@@ -212,6 +215,42 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     title: '内置键盘实时加减计算',
     gesture: '输入「+ / -」表达式',
     summary: '记账、批量记账、还款与平账均内置整数「分」精度加减计算键盘，多笔合并无需切换系统计算器。',
+  },
+  {
+    id: 'statement-import',
+    group: 'ledger',
+    icon: 'document-attach-outline',
+    title: '外部账单本地导入与批次撤销',
+    gesture: '设置 › 账单导入',
+    summary:
+      '在设置侧栏进入「账单导入」，本地解析微信支付 / 支付宝 / 银行 XLSX 与 CSV 流水，自动推荐分类并标记疑似重复；逐笔核对勾选后批量入账，导入批次可在历史中安全撤销（已编辑或关联退款/报销/周期的账目会拒绝整体撤销）。',
+  },
+  {
+    id: 'account-reconciliation',
+    group: 'ledger',
+    icon: 'scale-outline',
+    title: '账户对账与差额定位',
+    gesture: '账户详情右上角对账图标',
+    summary:
+      '在账户详情右上角或设置「账户对账」录入实际余额/欠款（带正负号），对照账面余额计算差额，并列出上次对账后新增或修改的流水帮助定位差异；对账记录保留历史且不直接改动余额，可一键前往账户详情「平账」。',
+  },
+  {
+    id: 'cashflow-forecast',
+    group: 'navigation',
+    icon: 'trending-up-outline',
+    title: '现金流与订阅预测',
+    gesture: '设置 › 现金流与订阅',
+    summary:
+      '在「现金流与订阅」集中管理月度 / 季度 / 年度订阅续费，查看未来 12 个月预计收支与累计净现金流、展开每月明细，并按当前自然年汇总固定支出构成（含订阅与房贷，自动跳过已入账周期）。',
+  },
+  {
+    id: 'backup-protection-rollback',
+    group: 'navigation',
+    icon: 'lock-closed-outline',
+    title: '备份加密与本机回滚点',
+    gesture: '设置 › 备份保护 / 高级设置',
+    summary:
+      '开启备份保护后本地导出与云端备份自动使用独立密码加密（AES-256-GCM，历史加密备份仍可用旧密码解锁）；覆盖恢复导入或清空账本前自动保存仅存本机的回滚点，可在高级设置一键恢复并来回切换。',
   },
 ];
 

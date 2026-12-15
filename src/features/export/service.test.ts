@@ -205,6 +205,7 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
     expect(
       (importEntries[0]!.data?.steps as { step: string }[]).map((s) => s.step)
     ).toEqual([
+      '保存覆盖前本机回滚点',
       '读取本地账本快照',
       '清空本地账本',
       '写入账户',

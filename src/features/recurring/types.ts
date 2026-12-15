@@ -32,6 +32,31 @@ export type MortgageRepaymentMethod = 'equal_installment' | 'equal_principal';
 
 export type MortgagePrepaymentMode = 'reduce_payment' | 'shorten_term';
 
+/** 房贷利率调整记录：自指定自然月起按新年利率计息 */
+export interface MortgageRateAdjustment {
+  id: string;
+  /** 生效月份（YYYY-MM），该月及以后到期的期次使用新利率 */
+  effectiveFrom: string;
+  /** 年利率（万分比 bps，如 3.85% = 385） */
+  annualRateBps: number;
+  note: string;
+}
+
+/** 房贷计划历史版本摘要：用于对照调整前后的下期月供与剩余总利息 */
+export interface MortgagePlanVersion {
+  id: string;
+  /** 快照记录时间（ISO 时间戳） */
+  capturedAt: string;
+  /** 记录时所用利率的月份口径（YYYY-MM） */
+  effectiveFrom: string;
+  annualRateBps: number;
+  remainingPrincipalCents: number;
+  remainingMonths: number;
+  nextPaymentCents: number;
+  totalInterestCents: number;
+  reason: string;
+}
+
 export interface MortgageDetails {
   /** 还款模式：equal_installment（等额本息）| equal_principal（等额本金） */
   method: MortgageRepaymentMethod;
@@ -47,6 +72,10 @@ export interface MortgageDetails {
   remainingMonths: number;
   /** 上次还款/计息基准日期（YYYY-MM-DD，用于提前还款按日计算应结利息） */
   lastPaymentDate?: string;
+  /** 未来/历史分段利率调整（按生效月份排序，最多 24 项） */
+  rateAdjustments?: MortgageRateAdjustment[];
+  /** 历史计划版本摘要（最多 12 条，最新在前） */
+  planHistory?: MortgagePlanVersion[];
 }
 
 export interface CreditCardCycleDetails {
@@ -85,6 +114,8 @@ export interface RecurringPlan {
   creditCard?: CreditCardCycleDetails;
   /** 最近一次入账快照，用于撤回误操作；无则不可撤回 */
   lastPosting?: RecurringPostingSnapshot;
+  /** 固定支出中的订阅标记：仅用于“现金流与订阅”页筛选，不改变周期入账规则 */
+  isSubscription?: boolean;
   createdAt: string;
   updatedAt: string;
 }

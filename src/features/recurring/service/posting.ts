@@ -8,6 +8,8 @@ import { deleteTransaction } from '../../transactions/service';
 import type { Transaction } from '../../transactions/types';
 import {
   computeNextMortgageInstallment,
+  normalizeMortgageRateAdjustments,
+  resolveMortgageAnnualRateBps,
   simulateMortgagePrepayment,
 } from '../mortgage-rules';
 import {
@@ -129,7 +131,11 @@ export async function postMortgageInstallment(
       const preview = computeNextMortgageInstallment({
         method: plan.mortgage.method,
         remainingPrincipalCents: plan.mortgage.remainingPrincipalCents,
-        annualRateBps: plan.mortgage.annualRateBps,
+        annualRateBps: resolveMortgageAnnualRateBps(
+          plan.mortgage.annualRateBps,
+          normalizeMortgageRateAdjustments(plan.mortgage.rateAdjustments),
+          occurredOn.slice(0, 7)
+        ),
         remainingMonths: plan.mortgage.remainingMonths,
       });
       return {
@@ -261,8 +267,13 @@ export async function executeMortgagePrepayment(
       if (params.prepayPrincipalCents <= 0) {
         throw new Error('提前还本金额须大于 0');
       }
+      const effectiveRateBps = resolveMortgageAnnualRateBps(
+        plan.mortgage.annualRateBps,
+        normalizeMortgageRateAdjustments(plan.mortgage.rateAdjustments),
+        params.occurredOn.slice(0, 7)
+      );
       const sim = simulateMortgagePrepayment({
-        mortgage: plan.mortgage,
+        mortgage: { ...plan.mortgage, annualRateBps: effectiveRateBps },
         prepayPrincipalCents: params.prepayPrincipalCents,
         interestDays: params.interestDays,
         mode: params.mode,

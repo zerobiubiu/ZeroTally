@@ -274,6 +274,9 @@ export async function uploadWebDavSnapshot(
   if (!isCloudSnapshotFilename(filename)) {
     throw new Error('云快照文件名不合法');
   }
+  if (utf8ByteLength(content) > MAX_CLOUD_BACKUP_BYTES) {
+    throw new Error('云端备份文件体积超出安全上限（50 MB），未执行上传');
+  }
   const { serverUrl, remoteDirectory, authHeader } = validateWebDavParams(params);
   await ensureWebDavDirectory(params, fetchFn);
 

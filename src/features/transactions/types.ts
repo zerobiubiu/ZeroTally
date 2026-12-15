@@ -222,9 +222,10 @@ export interface TransactionSearchFilter {
 export interface TransactionSearchPage {
   items: TransactionListItem[];
   totalCount: number;
-  /** 命中范围内支出总额（分，已按命中退款抵扣？否：展示原始支出与净收入便于核对） */
+  /** 命中范围内原始支出总额（分，未扣退款；净支出 = 原始支出 − 退款） */
   totalExpenseCents: number;
   totalIncomeCents: number;
+  /** 命中范围内退款总额（分，用于计算净支出） */
   totalRefundCents: number;
   hasMore: boolean;
 }

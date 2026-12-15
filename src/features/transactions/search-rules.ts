@@ -123,6 +123,26 @@ export function countActiveAdvancedFilters(filter: TransactionSearchFilter): num
   return count;
 }
 
+/**
+ * 返回关键词命中备注的短片段（含上下文省略号），无关键词或未命中返回 null。
+ */
+export function findMatchedNoteSnippet(
+  note: string,
+  keyword: string,
+  maxLength = 28
+): string | null {
+  const kw = keyword.trim();
+  const text = note.trim();
+  if (!kw || !text) return null;
+  const index = text.toLowerCase().indexOf(kw.toLowerCase());
+  if (index < 0) return null;
+  if (text.length <= maxLength) return text;
+  const radius = Math.max(0, Math.floor((maxLength - kw.length) / 2));
+  const start = Math.max(0, index - radius);
+  const end = Math.min(text.length, start + maxLength);
+  return `${start > 0 ? '…' : ''}${text.slice(start, end)}${end < text.length ? '…' : ''}`;
+}
+
 /** 判断当前是否存在任意搜索或筛选条件 */
 export function hasAnySearchCondition(filter: TransactionSearchFilter): boolean {
   if ((filter.keyword ?? '').trim().length > 0) return true;

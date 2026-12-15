@@ -34,9 +34,10 @@ import {
   type AccountDashboardReport,
 } from './account-dashboard-rules';
 import {
+  buildAssetTrendInsights,
   computeAssetTrendSeries,
   type AssetTrendRange,
-  type AssetTrendSeries,
+  type AssetTrendReport,
 } from './asset-trend-rules';
 import type {
   AnalyticsScope,
@@ -220,17 +221,25 @@ export async function getAssetTrendReport(
   db: SqlExecutor,
   range: AssetTrendRange,
   todayIso: string = getTodayIsoDate()
-): Promise<AssetTrendSeries> {
+): Promise<AssetTrendReport> {
   const [accounts, transactions] = await Promise.all([
     findAllAccounts(db, true),
     findAllTransactionsForExport(db),
   ]);
-  return computeAssetTrendSeries({
+  const series = computeAssetTrendSeries({
     accounts,
     transactions,
     currentMonthKey: todayIso.slice(0, 7),
     range,
   });
+  return {
+    ...series,
+    insights: buildAssetTrendInsights({
+      points: series.points,
+      accounts,
+      transactions,
+    }),
+  };
 }
 
 /** 单账户看板完整数据（账户身份 + 只读流水聚合报告） */

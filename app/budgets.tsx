@@ -1,13 +1,13 @@
 /**
- * 约束简报（Workflow B / C）：
- * - 可选预算管理页：默认关闭，仅用户手动在设置中开启后生效；开启后可设月度总预算、预警阈值与一级分类预算，并实时对照当月净支出
- * - 视觉语言对齐无描边浅灰画布（surfaceGrouped）+ 纯白 14px 卡片
+ * 可选预算管理页：
+ * - 默认关闭由用户手动开启；含月度总预算、二级分类预算、剩余日均可用与近 6 月预算复盘；
+ * - 预算限额按自然月写入快照，后续调整不追溯改写历史月份。
  */
 import { Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Keyboard,
-  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -18,42 +18,49 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import {
   getBudgetConfig,
-  getMonthlyRootCategoryExpenses,
+  getMonthlyCategoryExpenses,
   saveBudgetConfig,
 } from '../src/features/budgets';
-import { computeBudgetProgress, DEFAULT_BUDGET_CONFIG } from '../src/features/budgets/rules';
+import { BudgetCategoryBudgetList } from '../src/features/budgets/components/BudgetCategoryBudgetList';
+import {
+  BudgetMonthlyReview,
+  type BudgetReviewItem,
+} from '../src/features/budgets/components/BudgetMonthlyReview';
+import { BudgetTotalCard } from '../src/features/budgets/components/BudgetTotalCard';
+import {
+  computeBudgetProgress,
+  computeDailyBudgetAllowance,
+  DEFAULT_BUDGET_CONFIG,
+  withBudgetMonthSnapshot,
+} from '../src/features/budgets/rules';
 import type { BudgetConfig } from '../src/features/budgets/types';
 import { listCategories } from '../src/features/categories/service';
 import type { Category } from '../src/features/categories/types';
-import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
 import { getDateRangeSummary } from '../src/features/transactions';
-import { formatMonthTitle, getCurrentMonthKey, getMonthDateRange } from '../src/shared/date/date';
+import {
+  getCurrentMonthKey,
+  getMonthDateRange,
+  getTodayIsoDate,
+} from '../src/shared/date/date';
 import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
 import {
   centsToInputString,
   CURRENCY_SYMBOL,
-  formatCentsToYuan,
   parseYuanToCents,
   truncateExcessDecimalsInput,
 } from '../src/shared/money/money';
-import { AppIcon } from '../src/shared/ui/AppIcon';
-import { toCategoryLineIcon } from '../src/shared/ui/brand-icons';
 import { BottomSheet, type BottomSheetHandle } from '../src/shared/ui/BottomSheet';
 import { Button } from '../src/shared/ui/Button';
-import { InsetDivider } from '../src/shared/ui/InsetDivider';
-import { OptionChip } from '../src/shared/ui/OptionChip';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SectionHeader } from '../src/shared/ui/SectionHeader';
 import { SettingSwitchRow } from '../src/shared/ui/SettingRow';
 import { SurfaceCard } from '../src/shared/ui/SurfaceCard';
 import { useTheme } from '../src/theme/theme-context';
 
-const WARN_OPTIONS = [70, 80, 90] as const;
-
 type EditBudgetTarget =
   | { kind: 'total'; title: string; currentCents: number }
-  | { kind: 'category'; categoryId: string; title: string; currentCents: number };
+  | { kind: 'category' | 'sub'; categoryId: string; title: string; currentCents: number };
 
 export default function BudgetsScreen(): React.JSX.Element {
   const { theme } = useTheme();
@@ -62,10 +69,15 @@ export default function BudgetsScreen(): React.JSX.Element {
   const { amountsHidden } = useSecurity();
 
   const monthKey = getCurrentMonthKey();
+  const todayIso = getTodayIsoDate();
+  const [loaded, setLoaded] = useState(false);
   const [config, setConfig] = useState<BudgetConfig>(DEFAULT_BUDGET_CONFIG);
   const [monthSpentCents, setMonthSpentCents] = useState(0);
-  const [categorySpentMap, setCategorySpentMap] = useState<Record<string, number>>({});
+  const [rootSpentMap, setRootSpentMap] = useState<Record<string, number>>({});
+  const [childSpentMap, setChildSpentMap] = useState<Record<string, number>>({});
   const [expenseCategories, setExpenseCategories] = useState<Category[]>([]);
+  const [reviewItems, setReviewItems] = useState<BudgetReviewItem[]>([]);
+  const [pageError, setPageError] = useState<string | null>(null);
 
   const sheetRef = useRef<BottomSheetHandle>(null);
   const [editTarget, setEditTarget] = useState<EditBudgetTarget | null>(null);
@@ -75,20 +87,42 @@ export default function BudgetsScreen(): React.JSX.Element {
   useEffect(() => {
     let active = true;
     void (async () => {
-      const { start, end } = getMonthDateRange(monthKey);
-      const [cfg, summary, catExpenses, cats] = await Promise.all([
-        getBudgetConfig(db),
-        getDateRangeSummary(db, start, end),
-        getMonthlyRootCategoryExpenses(db, monthKey),
-        listCategories(db),
-      ]);
-      if (active) {
-        setConfig(cfg);
+      try {
+        const { start, end } = getMonthDateRange(monthKey);
+        const [cfg, summary, expenses, cats] = await Promise.all([
+          getBudgetConfig(db),
+          getDateRangeSummary(db, start, end),
+          getMonthlyCategoryExpenses(db, monthKey),
+          listCategories(db),
+        ]);
+        let resolved = cfg;
+        if (cfg.enabled) {
+          resolved = withBudgetMonthSnapshot(cfg, monthKey);
+          if (resolved.monthlyPlans[monthKey] !== cfg.monthlyPlans[monthKey]) {
+            await saveBudgetConfig(db, resolved);
+          }
+        }
+        if (!active) return;
+        setConfig(resolved);
         setMonthSpentCents(Math.max(0, summary.expenseCents));
-        setCategorySpentMap(catExpenses);
+        setRootSpentMap(expenses.byRoot);
+        setChildSpentMap(expenses.byCategory);
         setExpenseCategories(
-          cats.filter((c) => !c.isArchived && c.type === 'expense' && c.parentId === null)
+          cats.filter((c) => !c.isArchived && c.type === 'expense').sort((a, b) => {
+            const aParent = a.parentId ?? a.id;
+            const bParent = b.parentId ?? b.id;
+            if (aParent !== bParent) return aParent.localeCompare(bParent);
+            if (a.parentId === null && b.parentId !== null) return -1;
+            if (a.parentId !== null && b.parentId === null) return 1;
+            return a.sortOrder - b.sortOrder;
+          })
         );
+      } catch (err) {
+        if (active) {
+          setPageError(err instanceof Error ? err.message : '读取预算数据失败');
+        }
+      } finally {
+        if (active) setLoaded(true);
       }
     })();
     return () => {
@@ -96,14 +130,72 @@ export default function BudgetsScreen(): React.JSX.Element {
     };
   }, [db, monthKey, revision]);
 
+  useEffect(() => {
+    let active = true;
+    const planKeys = Object.keys(config.monthlyPlans)
+      .filter((key) => key < monthKey)
+      .sort()
+      .reverse()
+      .slice(0, 6);
+    void (async () => {
+      await Promise.resolve();
+      if (!config.enabled || planKeys.length === 0) {
+        if (active) setReviewItems([]);
+        return;
+      }
+      try {
+        const items = await Promise.all(
+          planKeys.map(async (key) => {
+            const plan = config.monthlyPlans[key]!;
+            const { start, end } = getMonthDateRange(key);
+            const summary = await getDateRangeSummary(db, start, end);
+            return {
+              monthKey: key,
+              plan,
+              spentCents: Math.max(0, summary.expenseCents),
+            } satisfies BudgetReviewItem;
+          })
+        );
+        if (active) setReviewItems(items);
+      } catch {
+        if (active) setReviewItems([]);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [config.enabled, config.monthlyPlans, db, monthKey, revision]);
+
   const persist = useCallback(
     async (next: BudgetConfig) => {
-      setConfig(next);
-      await saveBudgetConfig(db, next);
-      notifyChange();
+      setPageError(null);
+      const withSnapshot = withBudgetMonthSnapshot(next, monthKey);
+      try {
+        await saveBudgetConfig(db, withSnapshot);
+        setConfig(withSnapshot);
+        notifyChange();
+      } catch (err) {
+        hapticWarning();
+        setPageError(err instanceof Error ? err.message : '保存预算失败');
+      }
     },
-    [db, notifyChange]
+    [db, monthKey, notifyChange]
   );
+
+  const roots = useMemo(
+    () => expenseCategories.filter((cat) => cat.parentId === null),
+    [expenseCategories]
+  );
+  const childrenByRoot = useMemo(() => {
+    const map: Record<string, Category[]> = {};
+    for (const cat of expenseCategories) {
+      if (cat.parentId) {
+        const list = map[cat.parentId] ?? (map[cat.parentId] = []);
+        list.push(cat);
+      }
+    }
+    return map;
+  }, [expenseCategories]);
 
   const totalProgress = useMemo(
     () =>
@@ -115,6 +207,19 @@ export default function BudgetsScreen(): React.JSX.Element {
     [config.monthlyTotalCents, config.warningPercent, monthSpentCents]
   );
 
+  const dailyAllowance = useMemo(
+    () =>
+      config.enabled
+        ? computeDailyBudgetAllowance({
+            budgetCents: config.monthlyTotalCents,
+            spentCents: monthSpentCents,
+            monthKey,
+            todayIso,
+          })
+        : null,
+    [config.enabled, config.monthlyTotalCents, monthKey, monthSpentCents, todayIso]
+  );
+
   const openEditor = (target: EditBudgetTarget) => {
     hapticLight();
     setEditTarget(target);
@@ -123,9 +228,7 @@ export default function BudgetsScreen(): React.JSX.Element {
   };
 
   const handleSaveAmount = async () => {
-    if (!editTarget) {
-      return;
-    }
+    if (!editTarget) return;
     const trimmed = amountInput.trim();
     let nextCents = 0;
     if (trimmed.length > 0) {
@@ -139,27 +242,24 @@ export default function BudgetsScreen(): React.JSX.Element {
     }
     Keyboard.dismiss();
 
+    let next: BudgetConfig;
     if (editTarget.kind === 'total') {
-      await persist({ ...config, monthlyTotalCents: nextCents });
-    } else {
+      next = { ...config, monthlyTotalCents: nextCents };
+    } else if (editTarget.kind === 'category') {
       const nextMap = { ...config.categoryBudgetsCents };
-      if (nextCents > 0) {
-        nextMap[editTarget.categoryId] = nextCents;
-      } else {
-        delete nextMap[editTarget.categoryId];
-      }
-      await persist({ ...config, categoryBudgetsCents: nextMap });
+      if (nextCents > 0) nextMap[editTarget.categoryId] = nextCents;
+      else delete nextMap[editTarget.categoryId];
+      next = { ...config, categoryBudgetsCents: nextMap };
+    } else {
+      const nextMap = { ...config.subCategoryBudgetsCents };
+      if (nextCents > 0) nextMap[editTarget.categoryId] = nextCents;
+      else delete nextMap[editTarget.categoryId];
+      next = { ...config, subCategoryBudgetsCents: nextMap };
     }
+    await persist(next);
     hapticSuccess();
     sheetRef.current?.dismiss();
   };
-
-  const statusColor = (status: 'safe' | 'warning' | 'exceeded') =>
-    status === 'exceeded'
-      ? theme.colors.expense
-      : status === 'warning'
-        ? theme.colors.warning
-        : theme.colors.action;
 
   return (
     <SafeScreen
@@ -175,241 +275,97 @@ export default function BudgetsScreen(): React.JSX.Element {
           paddingBottom: Math.max(insets.bottom, 16) + 24,
         }}
       >
-        {/* 顶部总开关（默认关闭，开启后仅作轻量补充展示） */}
-        <SurfaceCard>
-          <SettingSwitchRow
-            title="启用月度预算"
-            subtitle="关闭时主界面零干扰；开启后在明细月度卡片底部展示轻量进度"
-            value={config.enabled}
-            onValueChange={(v) => {
-              hapticLight();
-              void persist({ ...config, enabled: v });
-            }}
-          />
-        </SurfaceCard>
-
-        {config.enabled ? (
+        {!loaded ? (
+          <View style={styles.center}>
+            <ActivityIndicator color={theme.colors.action} />
+          </View>
+        ) : (
           <>
-            {/* 本月总预算卡片 */}
-            <SectionHeader title={`${formatMonthTitle(monthKey)}总预算`} style={{ marginTop: 16 }} />
             <SurfaceCard>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="设置月度总预算"
-                onPress={() =>
-                  openEditor({
-                    kind: 'total',
-                    title: '月度总预算',
-                    currentCents: config.monthlyTotalCents,
-                  })
-                }
-                style={({ pressed }) => [
-                  styles.totalBlock,
-                  pressed && { opacity: theme.opacity.pressed },
-                ]}
-              >
-                <View style={styles.betweenRow}>
-                  <Text style={{ color: theme.colors.textSecondary, fontSize: 14 }}>
-                    月度总预算
-                  </Text>
-                  <View style={styles.editHintRow}>
-                    <Text
-                      style={[
-                        styles.tabular,
-                        {
-                          color:
-                            config.monthlyTotalCents > 0
-                              ? theme.colors.text
-                              : theme.colors.placeholder,
-                          fontSize: 18,
-                          fontWeight: theme.fontWeight.semibold,
-                        },
-                      ]}
-                    >
-                      {config.monthlyTotalCents > 0
-                        ? maskSensitiveAmount(formatCentsToYuan(config.monthlyTotalCents), amountsHidden)
-                        : '点击设置'}
-                    </Text>
-                    <AppIcon name="chevron-forward" size={16} color={theme.colors.placeholder} />
-                  </View>
-                </View>
-
-                {totalProgress ? (
-                  <View style={{ marginTop: 12 }}>
-                    <View
-                      style={[
-                        styles.progressTrack,
-                        { backgroundColor: theme.colors.chipInactive },
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.progressFill,
-                          {
-                            width: `${Math.min(100, totalProgress.usedPercent)}%`,
-                            backgroundColor: statusColor(totalProgress.status),
-                          },
-                        ]}
-                      />
-                    </View>
-                    <View style={[styles.betweenRow, { marginTop: 8 }]}>
-                      <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
-                        已用 {maskSensitiveAmount(formatCentsToYuan(totalProgress.spentCents), amountsHidden)}（{totalProgress.usedPercent}%）
-                      </Text>
-                      <Text
-                        style={[
-                          styles.tabular,
-                          {
-                            color: statusColor(totalProgress.status),
-                            fontSize: 12,
-                            fontWeight: theme.fontWeight.semibold,
-                          },
-                        ]}
-                      >
-                        {totalProgress.remainingCents >= 0
-                          ? `剩余 ${maskSensitiveAmount(formatCentsToYuan(totalProgress.remainingCents), amountsHidden)}`
-                          : `超支 ${maskSensitiveAmount(formatCentsToYuan(Math.abs(totalProgress.remainingCents)), amountsHidden)}`}
-                      </Text>
-                    </View>
-                  </View>
-                ) : null}
-              </Pressable>
-
-              <InsetDivider />
-
-              <View style={styles.warnRow}>
-                <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>预警阈值</Text>
-                <View style={styles.warnChips}>
-                  {WARN_OPTIONS.map((pct) => (
-                    <OptionChip
-                      key={pct}
-                      label={`${pct}%`}
-                      selected={config.warningPercent === pct}
-                      tabular
-                      onPress={() => {
-                        hapticLight();
-                        void persist({ ...config, warningPercent: pct });
-                      }}
-                    />
-                  ))}
-                </View>
-              </View>
+              <SettingSwitchRow
+                title="启用月度预算"
+                subtitle="关闭时主界面零干扰；开启后对照当月净支出、二级预算与每日可用金额"
+                value={config.enabled}
+                onValueChange={(v) => {
+                  hapticLight();
+                  void persist({ ...config, enabled: v });
+                }}
+              />
             </SurfaceCard>
 
-            {/* 分类月度预算（可选，按需设置） */}
-            <SectionHeader title="分类预算 · 选填" style={{ marginTop: 16 }} />
-            <SurfaceCard>
-              {expenseCategories.map((cat, idx) => {
-                const budgetCents = config.categoryBudgetsCents[cat.id] ?? 0;
-                const spentCents = categorySpentMap[cat.id] ?? 0;
-                const prog = computeBudgetProgress({
-                  budgetCents,
-                  spentCents,
-                  warningPercent: config.warningPercent,
-                });
+            {pageError ? (
+              <Text style={{ color: theme.colors.expense, fontSize: 12, marginTop: 10 }}>
+                {pageError}
+              </Text>
+            ) : null}
 
-                return (
-                  <View key={cat.id}>
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`设置${cat.name}预算`}
-                      onPress={() =>
+            {config.enabled ? (
+              <>
+                <BudgetTotalCard
+                  monthKey={monthKey}
+                  config={config}
+                  totalProgress={totalProgress}
+                  dailyAllowance={dailyAllowance}
+                  amountsHidden={amountsHidden}
+                  onEditTotal={() =>
+                    openEditor({
+                      kind: 'total',
+                      title: '月度总预算',
+                      currentCents: config.monthlyTotalCents,
+                    })
+                  }
+                  onChangeWarning={(pct) => {
+                    hapticLight();
+                    void persist({ ...config, warningPercent: pct });
+                  }}
+                />
+
+                <SectionHeader title="分类预算 · 选填" style={{ marginTop: 16 }} />
+                <SurfaceCard>
+                  {roots.length === 0 ? (
+                    <Text
+                      style={{
+                        color: theme.colors.textMuted,
+                        fontSize: 13,
+                        padding: 16,
+                      }}
+                    >
+                      暂无支出分类
+                    </Text>
+                  ) : (
+                    <BudgetCategoryBudgetList
+                      roots={roots}
+                      childrenByRoot={childrenByRoot}
+                      categoryBudgetsCents={config.categoryBudgetsCents}
+                      subCategoryBudgetsCents={config.subCategoryBudgetsCents}
+                      rootSpentMap={rootSpentMap}
+                      childSpentMap={childSpentMap}
+                      warningPercent={config.warningPercent}
+                      onEditBudget={(cat, kind) =>
                         openEditor({
-                          kind: 'category',
+                          kind,
                           categoryId: cat.id,
                           title: `${cat.name}月预算`,
-                          currentCents: budgetCents,
+                          currentCents:
+                            (kind === 'sub'
+                              ? config.subCategoryBudgetsCents[cat.id]
+                              : config.categoryBudgetsCents[cat.id]) ?? 0,
                         })
                       }
-                      style={({ pressed }) => [
-                        styles.catRow,
-                        pressed && { opacity: theme.opacity.pressed },
-                      ]}
-                    >
-                      <View style={styles.betweenRow}>
-                        <View style={styles.catLeft}>
-                          <View
-                            style={[
-                              styles.catIcon,
-                              { backgroundColor: theme.colors.chipInactive, borderRadius: 10 },
-                            ]}
-                          >
-                            <AppIcon name={toCategoryLineIcon(cat.icon)} size={17} color={cat.color} />
-                          </View>
-                          <View>
-                            <Text
-                              style={{
-                                color: theme.colors.text,
-                                fontSize: 14,
-                                fontWeight: theme.fontWeight.semibold,
-                              }}
-                            >
-                              {cat.name}
-                            </Text>
-                            <Text
-                              style={[
-                                styles.tabular,
-                                { color: theme.colors.textMuted, fontSize: 12, marginTop: 1 },
-                              ]}
-                            >
-                              本月已用 {maskSensitiveAmount(formatCentsToYuan(spentCents), amountsHidden)}
-                            </Text>
-                          </View>
-                        </View>
+                    />
+                  )}
+                </SurfaceCard>
 
-                        <View style={styles.editHintRow}>
-                          <Text
-                            style={[
-                              styles.tabular,
-                              {
-                                color:
-                                  budgetCents > 0 ? theme.colors.text : theme.colors.placeholder,
-                                fontSize: 14,
-                                fontWeight:
-                                  budgetCents > 0
-                                    ? theme.fontWeight.semibold
-                                    : theme.fontWeight.regular,
-                              },
-                            ]}
-                          >
-                            {budgetCents > 0 ? maskSensitiveAmount(formatCentsToYuan(budgetCents), amountsHidden) : '未设置'}
-                          </Text>
-                          <AppIcon
-                            name="chevron-forward"
-                            size={15}
-                            color={theme.colors.placeholder}
-                          />
-                        </View>
-                      </View>
-
-                      {prog ? (
-                        <View style={{ marginTop: 8 }}>
-                          <View
-                            style={[
-                              styles.progressTrackThin,
-                              { backgroundColor: theme.colors.chipInactive },
-                            ]}
-                          >
-                            <View
-                              style={[
-                                styles.progressFill,
-                                {
-                                  width: `${Math.min(100, prog.usedPercent)}%`,
-                                  backgroundColor: statusColor(prog.status),
-                                },
-                              ]}
-                            />
-                          </View>
-                        </View>
-                      ) : null}
-                    </Pressable>
-                    {idx < expenseCategories.length - 1 ? <InsetDivider /> : null}
-                  </View>
-                );
-              })}
-            </SurfaceCard>
+                {reviewItems.length > 0 ? (
+                  <>
+                    <SectionHeader title="月度复盘 · 最近 6 个月" style={{ marginTop: 16 }} />
+                    <BudgetMonthlyReview items={reviewItems} />
+                  </>
+                ) : null}
+              </>
+            ) : null}
           </>
-        ) : null}
+        )}
       </ScrollView>
 
       <BottomSheet
@@ -455,8 +411,8 @@ export default function BudgetsScreen(): React.JSX.Element {
             <TextInput
               accessibilityLabel="预算金额"
               value={amountInput}
-              onChangeText={(t) => {
-                setAmountInput(truncateExcessDecimalsInput(t));
+              onChangeText={(text) => {
+                setAmountInput(truncateExcessDecimalsInput(text));
                 setInputError(null);
               }}
               inputMode="decimal"
@@ -482,59 +438,9 @@ const styles = StyleSheet.create({
   flex: {
     flex: 1,
   },
-  totalBlock: {
-    padding: 16,
-  },
-  betweenRow: {
-    flexDirection: 'row',
+  center: {
+    paddingVertical: 36,
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  editHintRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  progressTrack: {
-    height: 7,
-    borderRadius: 9999,
-    overflow: 'hidden',
-  },
-  progressTrackThin: {
-    height: 5,
-    borderRadius: 9999,
-    overflow: 'hidden',
-  },
-  progressFill: {
-    height: '100%',
-    borderRadius: 9999,
-  },
-  warnRow: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  warnChips: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  catRow: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  catLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  catIcon: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   amountRow: {
     height: 50,

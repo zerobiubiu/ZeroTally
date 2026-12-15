@@ -3,9 +3,124 @@ import type {
   MortgageInstallmentPreview,
   MortgagePrepaymentMode,
   MortgagePrepaymentSimulation,
+  MortgageRateAdjustment,
   MortgageRepaymentMethod,
   MortgageScheduleItem,
 } from './types';
+
+export const MAX_MORTGAGE_RATE_BP = 10_000;
+export const MAX_MORTGAGE_RATE_ADJUSTMENTS = 24;
+export const MAX_MORTGAGE_PLAN_HISTORY = 12;
+const MONTH_KEY_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+/** 宽松规范化已持久化的利率调整：过滤损坏项、按生效月去重并升序排列。 */
+export function normalizeMortgageRateAdjustments(
+  raw: unknown
+): MortgageRateAdjustment[] {
+  if (!Array.isArray(raw)) return [];
+  const byMonth = new Map<string, MortgageRateAdjustment>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const effectiveFrom = typeof obj.effectiveFrom === 'string' ? obj.effectiveFrom.trim() : '';
+    const rate = obj.annualRateBps;
+    if (
+      !MONTH_KEY_PATTERN.test(effectiveFrom) ||
+      typeof rate !== 'number' ||
+      !Number.isInteger(rate) ||
+      rate < 0 ||
+      rate > MAX_MORTGAGE_RATE_BP
+    ) {
+      continue;
+    }
+    const id =
+      typeof obj.id === 'string' && obj.id.trim()
+        ? obj.id.trim().slice(0, 80)
+        : `rate_${effectiveFrom}`;
+    const note = typeof obj.note === 'string' ? obj.note.trim().slice(0, 40) : '';
+    byMonth.set(effectiveFrom, { id, effectiveFrom, annualRateBps: rate, note });
+  }
+  return Array.from(byMonth.values())
+    .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom))
+    .slice(-MAX_MORTGAGE_RATE_ADJUSTMENTS);
+}
+
+/** 严格校验待保存的利率调整：发现非法参数、重复月份或超量时抛出中文错误。 */
+export function validateMortgageRateAdjustmentsForSave(
+  raw: readonly MortgageRateAdjustment[]
+): MortgageRateAdjustment[] {
+  if (raw.length > MAX_MORTGAGE_RATE_ADJUSTMENTS) {
+    throw new Error(`最多可设置 ${MAX_MORTGAGE_RATE_ADJUSTMENTS} 条利率调整`);
+  }
+  const seenMonths = new Set<string>();
+  const seenIds = new Set<string>();
+  const normalized: MortgageRateAdjustment[] = [];
+  for (const item of raw) {
+    const effectiveFrom = item.effectiveFrom.trim();
+    if (!MONTH_KEY_PATTERN.test(effectiveFrom)) {
+      throw new Error('利率调整生效月份格式应为 YYYY-MM（如 2027-01）');
+    }
+    if (seenMonths.has(effectiveFrom)) {
+      throw new Error(`生效月份 ${effectiveFrom} 存在重复的利率调整`);
+    }
+    seenMonths.add(effectiveFrom);
+    const id = item.id.trim();
+    if (!id || id.length > 80 || seenIds.has(id)) {
+      throw new Error('利率调整标识无效或重复');
+    }
+    seenIds.add(id);
+    if (
+      !Number.isInteger(item.annualRateBps) ||
+      item.annualRateBps < 0 ||
+      item.annualRateBps > MAX_MORTGAGE_RATE_BP
+    ) {
+      throw new Error('年利率须在 0% ~ 100% 之间');
+    }
+    const note = item.note.trim();
+    if (note.length > 40) {
+      throw new Error('利率调整备注不能超过 40 个字符');
+    }
+    normalized.push({ id, effectiveFrom, annualRateBps: item.annualRateBps, note });
+  }
+  return normalized.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom));
+}
+
+/** 计算指定自然月的执行年利率：取生效月不晚于该月的最后一条调整，否则用基础利率。 */
+export function resolveMortgageAnnualRateBps(
+  baseAnnualRateBps: number,
+  adjustments: readonly MortgageRateAdjustment[] | undefined,
+  monthKey: string
+): number {
+  let rate = Math.max(0, Math.trunc(baseAnnualRateBps));
+  if (!adjustments || adjustments.length === 0) return rate;
+  for (const item of adjustments) {
+    if (item.effectiveFrom <= monthKey && item.annualRateBps >= 0) {
+      rate = item.annualRateBps;
+    }
+  }
+  return rate;
+}
+
+/** 汇总还款计划：下期月供、累计还款、累计利息与最后一期日期。 */
+export function summarizeMortgageSchedule(schedule: readonly MortgageScheduleItem[]): {
+  nextPaymentCents: number;
+  totalPaymentCents: number;
+  totalInterestCents: number;
+  lastDueOn: string | null;
+} {
+  let totalPaymentCents = 0;
+  let totalInterestCents = 0;
+  for (const item of schedule) {
+    totalPaymentCents += item.paymentCents;
+    totalInterestCents += item.interestCents;
+  }
+  return {
+    nextPaymentCents: schedule.length > 0 ? schedule[0]!.paymentCents : 0,
+    totalPaymentCents,
+    totalInterestCents,
+    lastDueOn: schedule.length > 0 ? schedule[schedule.length - 1]!.dueOn : null,
+  };
+}
 
 /**
  * 将年利率（万分比 bps，如 3.45% = 345）转换为月利率小数。
@@ -133,18 +248,25 @@ export function buildMortgageSchedule(params: {
   dayOfCycle: number;
   /** 计息基准日（通常为上次还款日或今天），首期严格晚于该日 */
   startFromIso: string;
+  /** 可选分段利率调整：按期次到期月份解析执行年利率 */
+  rateAdjustments?: readonly MortgageRateAdjustment[];
 }): MortgageScheduleItem[] {
   const total = Math.max(0, Math.min(600, Math.trunc(params.remainingMonths)));
   const items: MortgageScheduleItem[] = [];
   let remainingPrincipalCents = Math.max(0, Math.trunc(params.remainingPrincipalCents));
   let remainingMonths = total;
   let dueOn = nextMonthlyDueDate(params.startFromIso, params.dayOfCycle);
+  const adjustments = normalizeMortgageRateAdjustments(params.rateAdjustments);
 
   for (let index = 1; index <= total; index += 1) {
     const preview = computeNextMortgageInstallment({
       method: params.method,
       remainingPrincipalCents,
-      annualRateBps: params.annualRateBps,
+      annualRateBps: resolveMortgageAnnualRateBps(
+        params.annualRateBps,
+        adjustments,
+        dueOn.slice(0, 7)
+      ),
       remainingMonths,
     });
     items.push({

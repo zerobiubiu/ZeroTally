@@ -21,9 +21,7 @@ on:
 permissions:
   contents: read
 
-# Action 引用说明：
-# - 第三方 Action（oven-sh/setup-bun）沿用仓库已核实的固定 Commit SHA；
-# - GitHub 官方 actions/*@v4 当前保留官方大版本标签（离线环境下不编造假 SHA，联网环境可通过 gh api / pinact 进一步锁定 SHA）。
+# 按上游发行版固定完整提交，Bun 版本读取 package.json。
 jobs:
   build:
     name: Build & Verify Android Release APK
@@ -37,20 +35,22 @@ jobs:
       out_sha_name: ${{ steps.package_apk.outputs.out_sha_name }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
 
       - name: Setup JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -75,12 +75,12 @@ jobs:
           NODE
 
       - name: Cache Gradle dependencies
-        uses: actions/cache@v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-${{ hashFiles('bun.lock', 'app.json', 'plugins/**') }}
+          key: gradle-${{ runner.os }}-${{ hashFiles('bun.lock', 'app.json', 'plugins/**', 'modules/**/build.gradle') }}
           restore-keys: |
             gradle-${{ runner.os }}-
 
@@ -238,7 +238,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Upload APK build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ZeroTally-android-apk
           path: dist-apk/*
@@ -253,17 +253,17 @@ jobs:
       contents: write
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
 
       - name: Download APK build artifact
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ZeroTally-android-apk
           path: dist-apk
