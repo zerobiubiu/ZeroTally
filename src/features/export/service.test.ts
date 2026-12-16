@@ -12,9 +12,12 @@ import { createCategory, listCategories } from '../categories/service';
 import { createQuickTemplate, listAllQuickTemplates } from '../quick-record/service';
 import {
   getAppSetting,
+  getRefundAccountingMode,
   getSettleCategoryMemory,
   getThemePreferenceSetting,
+  REFUND_ACCOUNTING_MODE_KEY,
   saveSettleCategoryMemory,
+  setRefundAccountingMode,
   setThemePreferenceSetting,
 } from '../settings/repository';
 import { createRefundTransaction, createTransaction, getAllLedger } from '../transactions/service';
@@ -22,6 +25,7 @@ import {
   generateLedgerExport,
   importFullLedgerBackup,
   parseAndValidateFullBackup,
+  restoreLedgerRollback,
 } from './service';
 
 describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', () => {
@@ -109,6 +113,7 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
       note: '存入银行',
     });
 
+    await setRefundAccountingMode(db, 'offset');
     const artifact = await generateLedgerExport(db, new Date(2026, 10, 26));
     expect(artifact.filename).toBe('ZeroTally-2026-11-26.json');
     expect(artifact.mimeType).toBe('application/json');
@@ -118,6 +123,7 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
     // 清空账本并切回浅色，模拟新机或清空后恢复
     await resetDatabase(db);
     await setThemePreferenceSetting(db, 'light');
+    await setRefundAccountingMode(db, 'income');
     // 模拟本机残留的旧账本实体配置与独立功能配置（导入备份中未包含），覆盖恢复后必须一并清理
     await db.run(
       `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)`,
@@ -132,6 +138,8 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
     // 校验并执行完整恢复
     const validated = parseAndValidateFullBackup(artifact.content);
     expect(validated.checksumMatched).toBe(true);
+    expect(validated.payload.transactions.find((tx) => tx.id === exp.id)?.amountCents).toBe(12000);
+    expect(validated.payload.transactions.find((tx) => tx.refundOfId === exp.id)?.amountCents).toBe(2000);
 
     const imported = await importFullLedgerBackup(db, validated.payload);
     expect(imported.themePreference).toBe('dark');
@@ -166,13 +174,41 @@ describe('export 完整 JSON 导出与原子导入恢复（真实 SQLite）', ()
     expect(restoredTemplates).toHaveLength(1);
     expect(restoredTemplates[0]?.name).toBe('买猫粮');
 
+    expect(await getRefundAccountingMode(db)).toBe('offset');
     const restoredLedger = await getAllLedger(db);
-    expect(restoredLedger.summary.expenseCents).toBe(10000); // 120 - 20 退款抵扣
+    expect(restoredLedger.summary.expenseCents).toBe(10000);
+    expect(restoredLedger.summary.incomeCents).toBe(0);
     expect(restoredLedger.summary.refundCents).toBe(2000);
     expect(restoredLedger.summary.transferCents).toBe(20000);
 
+    await setRefundAccountingMode(db, 'income');
+    expect((await getAllLedger(db)).summary).toMatchObject({
+      expenseCents: 12000,
+      incomeCents: 2000,
+    });
+    expect((await getAccountById(db, bank.id))?.balanceCents).toBe(60000);
+
     const fkIssues = await db.getAll('PRAGMA foreign_key_check;');
     expect(fkIssues).toHaveLength(0);
+  });
+
+  it.each([
+    { label: '旧备份缺少配置', value: undefined },
+    { label: '模式值无效', value: 'offset ' },
+    { label: '模式类型无效', value: true },
+  ])('$label 时覆盖恢复不沿用本机冲减模式，回滚可找回原设置', async ({ value }) => {
+    const artifact = await generateLedgerExport(db);
+    const backup: { settings: { appSettings: Record<string, unknown> } } = JSON.parse(artifact.content);
+    backup.settings.appSettings[REFUND_ACCOUNTING_MODE_KEY] = value;
+    const validated = parseAndValidateFullBackup(JSON.stringify(backup));
+
+    await setRefundAccountingMode(db, 'offset');
+    await importFullLedgerBackup(db, validated.payload);
+    expect(await getRefundAccountingMode(db)).toBe('income');
+    expect(await getAppSetting(db, REFUND_ACCOUNTING_MODE_KEY)).toBeNull();
+
+    await restoreLedgerRollback(db);
+    expect(await getRefundAccountingMode(db)).toBe('offset');
   });
 
   it('导出生成与覆盖导入各聚合一条日志：导入 warn 含本地 before 快照且逐键配置写入不重复发事件', async () => {

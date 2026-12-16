@@ -62,7 +62,7 @@ export default function AboutScreen(): React.JSX.Element {
     {
       icon: 'calculator-outline',
       title: '整数「分」原子记账',
-      subtitle: '杜绝浮点误差，收支、退款与账户余额在单一事务内同步',
+      subtitle: '收支和余额同步更新。退款可在高级设置中选择计入收入或冲减原支出，切换不改账户余额。',
     },
     {
       icon: 'code-working-outline',

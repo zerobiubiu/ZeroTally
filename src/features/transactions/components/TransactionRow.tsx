@@ -43,6 +43,8 @@ interface TransactionRowProps {
   pressMenuControls?: TransactionPressMenuControls;
   /** 是否在下行左槽展示备注摘要（默认开启，可被设置偏好关闭） */
   showNote?: boolean;
+  /** 信用账期逐笔对账时展示真实扣款与退款到账额。 */
+  showOriginalAmount?: boolean;
 }
 
 export function TransactionRow({
@@ -59,6 +61,7 @@ export function TransactionRow({
   onSwipeClose,
   pressMenuControls,
   showNote = true,
+  showOriginalAmount = false,
 }: TransactionRowProps): React.JSX.Element {
   const { theme } = useTheme();
   const { amountsHidden } = useSecurity();
@@ -207,6 +210,7 @@ export function TransactionRow({
   const rowGestures = useCompetingGestures(longPressPanGesture, panGesture);
   const view = buildTransactionRowPresentation(item, theme, amountsHidden, perspectiveAccountId, {
     showNote,
+    showOriginalAmount,
   });
 
   const handleRowPress = () => {
@@ -273,7 +277,8 @@ export function TransactionRow({
                 fontWeight: view.isFullyRefunded
                   ? theme.fontWeight.regular
                   : theme.fontWeight.semibold,
-                textDecorationLine: view.isFullyRefunded ? 'line-through' : 'none',
+                textDecorationLine:
+                  view.isFullyRefunded && (!item.offsetRefunds || showOriginalAmount) ? 'line-through' : 'none',
               },
             ]}
           >

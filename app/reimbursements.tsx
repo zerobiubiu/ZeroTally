@@ -1,7 +1,7 @@
 /**
  * 设置可选「报销追踪」中心：
  * - 默认关闭，关闭时对日常记账零干扰；开启后可从近期支出中挑选待报销项，或在账单详情页随手标记
- * - 支持「抵扣原支出（关联退款，不虚增收入）」与「独立记为报销收入」双口径一键核销入账
+ * - 支持关联退款（跟随退款处理设置）与独立报销收入两种核销方式
  */
 import { Stack } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -214,7 +214,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
       await loadData();
       setNotice(
         settleMode === 'refund'
-          ? `已完成报销核销（抵扣原支出 ${maskSensitiveAmount(formatCentsToYuan(parsedCents), amountsHidden)}）`
+          ? `已完成报销核销（关联退款 ${maskSensitiveAmount(formatCentsToYuan(parsedCents), amountsHidden)}）`
           : `已完成报销核销（记为收入 ${maskSensitiveAmount(formatCentsToYuan(parsedCents), amountsHidden)}）`,
       );
     } catch (err) {
@@ -442,7 +442,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
                             {isPending
                               ? `${tx.occurredOn} · ${tx.accountName}`
                               : `核销于 ${view.record.settledOn ?? tx.occurredOn} · ${
-                                  view.record.settlementMode === 'income' ? '记为收入' : '抵扣原支出'
+                                  view.record.settlementMode === 'income' ? '记为收入' : '关联退款'
                                 }`}
                           </Text>
                         </View>

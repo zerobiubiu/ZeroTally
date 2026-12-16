@@ -107,6 +107,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
 
   const [items, setItems] = useState<TransactionListItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
+  const [totalOriginalExpenseCents, setTotalOriginalExpenseCents] = useState(0);
   const [totalExpenseCents, setTotalExpenseCents] = useState(0);
   const [totalIncomeCents, setTotalIncomeCents] = useState(0);
   const [totalRefundCents, setTotalRefundCents] = useState(0);
@@ -193,6 +194,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
         hasMoreRef.current = page.hasMore;
         setItems(page.items);
         setTotalCount(page.totalCount);
+        setTotalOriginalExpenseCents(page.totalOriginalExpenseCents);
         setTotalExpenseCents(page.totalExpenseCents);
         setTotalIncomeCents(page.totalIncomeCents);
         setTotalRefundCents(page.totalRefundCents);
@@ -368,32 +370,19 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
             </Text>
             {totalRefundCents > 0 ? (
               <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
-                退款 {maskSensitiveAmount(formatCentsToYuan(totalRefundCents), amountsHidden)}
+                退款到账 {maskSensitiveAmount(formatCentsToYuan(totalRefundCents), amountsHidden)}
               </Text>
             ) : null}
           </View>
           <View style={styles.summaryRight}>
-            {totalExpenseCents > 0 ? (
+            {totalOriginalExpenseCents > 0 ? (
               <Text style={[styles.tabular, { color: theme.colors.textSecondary, fontSize: 12 }]}>
                 支出 {maskSensitiveAmount(formatCentsToYuan(totalExpenseCents), amountsHidden)}
               </Text>
             ) : null}
-            {totalRefundCents > 0 ? (
-              <Text
-                style={[
-                  styles.tabular,
-                  {
-                    color: theme.colors.text,
-                    fontSize: 12,
-                    fontWeight: theme.fontWeight.semibold,
-                  },
-                ]}
-              >
-                净支出{' '}
-                {maskSensitiveAmount(
-                  formatCentsToYuan(totalExpenseCents - totalRefundCents),
-                  amountsHidden
-                )}
+            {totalOriginalExpenseCents !== totalExpenseCents ? (
+              <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
+                原额 {maskSensitiveAmount(formatCentsToYuan(totalOriginalExpenseCents), amountsHidden)}
               </Text>
             ) : null}
             {totalIncomeCents > 0 ? (

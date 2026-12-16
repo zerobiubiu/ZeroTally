@@ -5,13 +5,14 @@
  */
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
+import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
 import { formatAdjustmentKindLabel } from '../rules';
 import type { TransactionListItem, TransactionType } from '../types';
+import { formatLedgerAmount } from './transaction-row-presentation';
 
 const TYPE_BADGE_LABEL: Record<TransactionType, string> = {
   expense: '支出',
@@ -73,7 +74,7 @@ export function TransactionDetailHeader({
     badgeBg = theme.colors.incomeSubtle;
     badgeFg = theme.colors.incomeTextOnSubtle;
   } else if (isRefund) {
-    amountColor = theme.colors.income;
+    amountColor = item.offsetRefunds ? theme.colors.textSecondary : theme.colors.income;
     badgeBg = theme.colors.warningSubtle;
     badgeFg = theme.colors.warningTextOnSubtle;
     iconName = 'return-down-back-outline';
@@ -99,7 +100,8 @@ export function TransactionDetailHeader({
     iconName = 'swap-horizontal-outline';
   }
 
-  const amountText = formatTransactionAmount(item.type, item.amountCents, item.adjustmentDeltaCents);
+  const amountText = formatLedgerAmount(item);
+  const amount = (cents: number) => maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
 
   return (
     <View>
@@ -149,7 +151,7 @@ export function TransactionDetailHeader({
                     fontWeight: theme.fontWeight.semibold,
                   }}
                 >
-                  {TYPE_BADGE_LABEL[item.type]}
+                  {isRefund && item.offsetRefunds ? '退款 · 冲减原支出' : TYPE_BADGE_LABEL[item.type]}
                 </Text>
               </View>
               {hasRefund ? (
@@ -236,9 +238,11 @@ export function TransactionDetailHeader({
                 },
               ]}
             >
-              {overRefundedCents > 0
-                ? `已退 ${maskSensitiveAmount(formatCentsToYuan(item.refundedCents), amountsHidden)} · 多退 ${maskSensitiveAmount(formatCentsToYuan(overRefundedCents), amountsHidden)}`
-                : `已退 ${maskSensitiveAmount(formatCentsToYuan(item.refundedCents), amountsHidden)} · 实付 ${maskSensitiveAmount(formatCentsToYuan(remainingRefundableCents), amountsHidden)}`}
+              {item.offsetRefunds
+                ? `原额 ${amount(item.amountCents)} · 已退 ${amount(item.refundedCents)}`
+                : overRefundedCents > 0
+                  ? `已退 ${amount(item.refundedCents)} · 多退 ${amount(overRefundedCents)}`
+                  : `已退 ${amount(item.refundedCents)} · 实付 ${amount(remainingRefundableCents)}`}
             </Text>
           </View>
         ) : null}

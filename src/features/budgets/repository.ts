@@ -138,7 +138,7 @@ export async function reconcileBudgetConfigOnCategoryDelete(
 }
 
 /**
- * 统计指定月份按一级/叶子分类聚合的净支出（退款按归类抵扣；负值归零）。
+ * 按原单所属月份及一级/叶子分类聚合统计支出，预算占用最低为零。
  * 同一份参数化查询同时支撑一级预算、二级预算与月度复盘。
  */
 export async function getMonthlyCategoryExpenses(
@@ -150,10 +150,10 @@ export async function getMonthlyCategoryExpenses(
     `SELECT
        COALESCE(c.parent_id, c.id) AS root_category_id,
        c.id AS category_id,
-       SUM(CASE WHEN t.type = 'expense' THEN t.amount_cents WHEN t.type = 'refund' THEN -t.amount_cents ELSE 0 END) AS net_cents
-     FROM transactions t
+       SUM(t.expense_cents) AS net_cents
+     FROM ledger_transactions t
      INNER JOIN categories c ON c.id = t.category_id
-     WHERE t.type IN ('expense', 'refund')
+     WHERE t.type = 'expense'
        AND t.occurred_on >= ?
        AND t.occurred_on <= ?
      GROUP BY COALESCE(c.parent_id, c.id), c.id`,

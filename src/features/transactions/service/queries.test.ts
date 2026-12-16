@@ -8,6 +8,7 @@ import {
   updateAccountStatementDayRule,
 } from '../../accounts/service';
 import { listCategories } from '../../categories/service';
+import { setRefundAccountingMode } from '../../settings/repository';
 import { insertTransactionRow } from '../repository';
 import { resolveRememberedAccountId } from '../rules';
 import {
@@ -261,6 +262,7 @@ describe('transactions 查询与统计集成测试（真实 SQLite）', () => {
     expect(page2.items[0]?.id).not.toBe(page1.items[0]?.id);
   });
 
+
   it('明细周期分页与单账户分页：SQL 汇总口径与全量一致且无 1000 笔截断', async () => {
     const exp1 = await createTransaction(db, {
       type: 'expense',
@@ -512,6 +514,8 @@ describe('transactions 查询与统计集成测试（真实 SQLite）', () => {
       remainingCents: 10_000,
     });
 
+    await setRefundAccountingMode(db, 'offset');
+    expect(await getCreditCycles(db, latestCreditNext, '2026-11-26')).toEqual(cyclesNext);
     const detailNext = await getCreditCycleDetail(db, latestCreditNext, '2026-11-20', '2026-11-26');
     expect(detailNext?.spendingItems).toHaveLength(2);
     expect(detailNext?.repaymentItems).toHaveLength(1);

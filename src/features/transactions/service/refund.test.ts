@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { SqlExecutor } from '../../../db/types';
 import { getAccountById } from '../../accounts/service';
+import { setRefundAccountingMode } from '../../settings/repository';
 import {
   createRefundTransaction,
   createTransaction,
@@ -27,7 +28,8 @@ describe('transactions 退款集成测试（真实 SQLite）', () => {
     close();
   });
 
-  it('关联抵扣式退款：支持多次部分退款、编辑退款、防超退、抵扣月支出并在删原支出时连带回滚', async () => {
+  it('冲减原支出：支持多次部分退款、编辑退款、超退并在删原支出时连带回滚', async () => {
+    await setRefundAccountingMode(db, 'offset');
     // 微信支出 200 元购买外套
     const expense = await createTransaction(db, {
       type: 'expense',
@@ -82,6 +84,11 @@ describe('transactions 退款集成测试（真实 SQLite）', () => {
       note: '运费补偿',
     });
     expect((await getTransactionById(db, expense.id))?.refundedCents).toBe(21_000);
+    expect((await getMonthlyLedger(db, '2026-11')).summary).toMatchObject({
+      expenseCents: -1_000,
+      incomeCents: 0,
+      balanceCents: 1_000,
+    });
     expect((await getAccountById(db, 'acc_wechat'))?.balanceCents).toBe(43_000);
     // 清理该超额退款验证余额精准回滚
     await deleteTransaction(db, overRefund.id);
@@ -112,6 +119,7 @@ describe('transactions 退款集成测试（真实 SQLite）', () => {
     await deleteTransaction(db, refund2.id);
     expect((await getAccountById(db, 'acc_alipay'))?.balanceCents).toBe(0);
     expect((await getTransactionById(db, expense.id))?.refundedCents).toBe(5_000);
+    expect((await getMonthlyLedger(db, '2026-11')).summary.expenseCents).toBe(15_000);
 
     // 删除原支出：连带删除剩余退款1 并精确回滚全部受影响账户至初始值
     await deleteTransaction(db, expense.id);

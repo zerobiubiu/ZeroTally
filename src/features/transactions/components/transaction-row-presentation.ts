@@ -1,4 +1,4 @@
-import { formatTransactionAmount } from '../../../shared/money/money';
+import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import type { AppTheme } from '../../../theme/tokens';
 import { maskSensitiveAmount } from '../../security/rules';
@@ -6,6 +6,7 @@ import {
   formatAdjustmentKindLabel,
   formatCompactYuan,
   formatLocalTimeOrBackdate,
+  ledgerAmountCents,
 } from '../rules';
 import type { TransactionListItem } from '../types';
 
@@ -25,14 +26,27 @@ export interface TransactionRowPresentation {
   accessibilityLabel: string;
 }
 
+/** 账单显示统计金额，信用账期按实际扣款和到账核对。 */
+export function formatLedgerAmount(item: TransactionListItem, showOriginalAmount = false): string {
+  if (item.offsetRefunds && !showOriginalAmount) {
+    if (item.type === 'refund') return formatCentsToYuan(item.amountCents);
+    if (item.type === 'expense') {
+      const expense = ledgerAmountCents(item);
+      return expense < 0 ? `多退 ${formatCentsToYuan(-expense)}` : formatCentsToYuan(-expense);
+    }
+  }
+  return formatTransactionAmount(item.type, item.amountCents, item.adjustmentDeltaCents);
+}
+
 export function buildTransactionRowPresentation(
   item: TransactionListItem,
   theme: AppTheme,
   amountsHidden: boolean,
   perspectiveAccountId?: string,
-  options?: { showNote?: boolean }
+  options?: { showNote?: boolean; showOriginalAmount?: boolean }
 ): TransactionRowPresentation {
   const showNote = options?.showNote !== false;
+  const offset = item.offsetRefunds && !options?.showOriginalAmount;
   const isTransfer = item.type === 'transfer';
   const isRefund = item.type === 'refund';
   const isRepayment = item.type === 'repayment';
@@ -61,11 +75,13 @@ export function buildTransactionRowPresentation(
   let leftSlotTone: 'time' | 'partial' | 'muted' | 'accent' = 'time';
   if (hasRefund) {
     const refunded = maskSensitiveAmount(formatCompactYuan(item.refundedCents), amountsHidden);
-    const net = maskSensitiveAmount(
-      formatCompactYuan(Math.max(0, item.amountCents - item.refundedCents)),
-      amountsHidden,
-    );
-    if (isFullyRefunded) {
+    if (offset) {
+      const original = maskSensitiveAmount(formatCompactYuan(item.amountCents), amountsHidden);
+      leftSlot = item.refundedCents === item.amountCents
+        ? `已全额退款 · 原额${original}`
+        : `原额${original} · 已退${refunded}`;
+      leftSlotTone = isOverRefunded ? 'accent' : isFullyRefunded ? 'muted' : 'partial';
+    } else if (isFullyRefunded) {
       if (isOverRefunded) {
         leftSlot = `已退${refunded} · 多退${maskSensitiveAmount(
           formatCompactYuan(item.refundedCents - item.amountCents),
@@ -77,6 +93,7 @@ export function buildTransactionRowPresentation(
         leftSlotTone = 'muted';
       }
     } else {
+      const net = maskSensitiveAmount(formatCompactYuan(item.amountCents - item.refundedCents), amountsHidden);
       leftSlot = `已退${refunded} · 实付${net}`;
       leftSlotTone = 'partial';
     }
@@ -84,7 +101,8 @@ export function buildTransactionRowPresentation(
     const parentIso = item.refundOfOccurredOn ?? '';
     const month = Number(parentIso.slice(5, 7));
     const day = parentIso.slice(8, 10);
-    leftSlot = month > 0 && day ? `原支出 ${month}月${day}日` : '原支出';
+    const label = offset ? '冲减原支出' : '原支出';
+    leftSlot = month > 0 && day ? `${label} ${month}月${day}日` : label;
     leftSlotTone = 'muted';
   } else {
     const timeLabel = formatLocalTimeOrBackdate(item.occurredOn, item.createdAt);
@@ -95,7 +113,7 @@ export function buildTransactionRowPresentation(
   }
 
   let amountColor = theme.colors.expense;
-  let amountText = formatTransactionAmount(item.type, item.amountCents, item.adjustmentDeltaCents);
+  let amountText = formatLedgerAmount(item, options?.showOriginalAmount);
   let badgeBg = theme.colors.expenseSubtle;
   let badgeIconColor = theme.colors.expenseTextOnSubtle;
   let iconName = toCategoryLineIcon(item.categoryIcon ?? 'pricetag-outline');
@@ -105,7 +123,7 @@ export function buildTransactionRowPresentation(
     badgeBg = theme.colors.incomeSubtle;
     badgeIconColor = theme.colors.incomeTextOnSubtle;
   } else if (isRefund) {
-    amountColor = theme.colors.income;
+    amountColor = offset ? theme.colors.textSecondary : theme.colors.income;
     badgeBg = theme.colors.warningSubtle;
     badgeIconColor = theme.colors.warningTextOnSubtle;
     iconName = 'return-down-back-outline';

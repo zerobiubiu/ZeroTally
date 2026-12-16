@@ -332,7 +332,7 @@ export default function RemindersScreen(): React.JSX.Element {
                 </Text>
                 <Text style={{ color: theme.colors.textMuted, fontSize: 12, lineHeight: 18 }}>
                   1. 在 Android 手机主屏幕空白处长按，进入「小组件 / 桌面插件」。{'\n'}
-                  2. 找到「ZeroTally 记账小组件」（4×2），拖动到桌面即可查看当月净支出/收入，并一键直达「记一笔」。{'\n'}
+                  2. 找到「ZeroTally 记账小组件」（4×2），拖动到桌面即可查看当月收支，并一键直达「记一笔」。{'\n'}
                   3. 若在隐私与安全中开启了「默认隐藏敏感金额」，桌面小组件会自动同步脱敏显示为 ••••。
                 </Text>
               </View>

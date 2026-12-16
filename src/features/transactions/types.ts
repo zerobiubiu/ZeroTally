@@ -61,6 +61,8 @@ export interface TransactionListItem extends Transaction {
   toAccountName: string | null;
   /** 该笔支出累计已退款金额（分）；非支出或未退款为 0 */
   refundedCents: number;
+  /** 查询时是否将退款冲减原支出。只影响收支统计及展示，不更改交易金额。 */
+  offsetRefunds?: boolean;
   /** 退款流水所回指的原支出日期（YYYY-MM-DD）；仅 refund 且原支出存在时非空 */
   refundOfOccurredOn?: string | null;
 }
@@ -127,7 +129,7 @@ export interface UpdateRefundInput {
 }
 
 export interface MonthlySummary {
-  /** 当月净支出（原支出扣减当月退款，单位：分） */
+  /** 统计支出（分）；冲减时归属原支出日期，超退可为负。 */
   expenseCents: number;
   incomeCents: number;
   balanceCents: number;
@@ -141,7 +143,7 @@ export interface DailyTransactionSection {
   occurredOn: string;
   /** 当日支出总额（单位：分） */
   expenseCents: number;
-  /** 当日收入总额（含当日退款，单位：分） */
+  /** 当日收入总额（分），仅计入收入模式包含当日退款。 */
   incomeCents: number;
   refundCents: number;
   items: TransactionListItem[];
@@ -198,7 +200,7 @@ export interface CategoryAccountMemory {
 export interface TransactionSearchFilter {
   /** 关键词：模糊匹配备注、分类名（含一级父分类）与关联账户名 */
   keyword?: string;
-  /** 交易类型筛选列表（空或未传表示全部类型） */
+  /** 交易类型筛选列表；收入含计入收入的退款，退款可单独筛选。 */
   types?: readonly TransactionType[];
   /** 分类 ID（传入一级分类时自动包含其下属全部二级分类） */
   categoryId?: string | null;
@@ -222,10 +224,12 @@ export interface TransactionSearchFilter {
 export interface TransactionSearchPage {
   items: TransactionListItem[];
   totalCount: number;
-  /** 命中范围内原始支出总额（分，未扣退款；净支出 = 原始支出 − 退款） */
+  /** 命中原单的原始支出合计，供冲减后对照。 */
+  totalOriginalExpenseCents: number;
+  /** 命中范围按退款处理偏好计算的支出和收入。 */
   totalExpenseCents: number;
   totalIncomeCents: number;
-  /** 命中范围内退款总额（分，用于计算净支出） */
+  /** 命中的退款流水原额，仅供核对，不再参与加减。 */
   totalRefundCents: number;
   hasMore: boolean;
 }

@@ -59,7 +59,7 @@ export function AccountDetailTransactionsSection({
     <View style={{ marginTop: theme.spacing.lg, gap: theme.spacing.lg }}>
       {sections.map((section) => {
         const showBalance = balanceDays.has(section.occurredOn);
-        const hasDayTotals = section.expenseCents > 0 || section.incomeCents > 0;
+        const hasDayTotals = section.expenseCents !== 0 || section.incomeCents > 0;
         const dayBalanceCents = section.incomeCents - section.expenseCents;
         const rawDayBalanceText =
           dayBalanceCents > 0
@@ -121,7 +121,7 @@ export function AccountDetailTransactionsSection({
                     </Text>
                   ) : (
                     <>
-                      {section.expenseCents > 0 ? (
+                      {section.expenseCents !== 0 ? (
                         <Text
                           style={[
                             styles.tabular,

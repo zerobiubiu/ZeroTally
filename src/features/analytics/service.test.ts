@@ -3,6 +3,7 @@ import { createNodeTestDatabase } from '../../db/node-test-client';
 import { initializeSchema } from '../../db/schema';
 import { seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
+import { setRefundAccountingMode } from '../settings/repository';
 import {
   createRefundTransaction,
   createRepaymentTransaction,
@@ -136,7 +137,7 @@ describe('analytics 账务分析服务集成测试（真实 SQLite）', () => {
     });
   });
 
-  it('关联退款在统计中抵扣原支出分类金额且不虚增收入', async () => {
+  it('同月退款默认记收入，冲减后只改原支出统计额，大额详情仍保留原金额', async () => {
     const exp = await createTransaction(db, {
       type: 'expense',
       amountCents: 10_000,
@@ -152,6 +153,14 @@ describe('analytics 账务分析服务集成测试（真实 SQLite）', () => {
       occurredOn: '2026-11-12',
     });
 
+    const initial = await getMonthlyAnalytics(db, '2026-11', '2026-11-20');
+    expect(initial.summary).toMatchObject({ expenseCents: 10_000, incomeCents: 4_000 });
+    expect(initial.topExpenses[0]?.effectiveCents).toBe(10_000);
+    expect(initial.topIncomes[0]).toMatchObject({
+      transaction: { type: 'refund', refundOfId: exp.id }, effectiveCents: 4_000,
+    });
+
+    await setRefundAccountingMode(db, 'offset');
     const report = await getMonthlyAnalytics(db, '2026-11', '2026-11-20');
     expect(report.summary.expenseCents).toBe(6_000);
     expect(report.summary.incomeCents).toBe(0);
@@ -164,6 +173,7 @@ describe('analytics 账务分析服务集成测试（真实 SQLite）', () => {
     });
     expect(report.incomeByCategory).toHaveLength(0);
   });
+
 
   it('支持按年与全部时间维度生成统计汇总及趋势', async () => {
     await createTransaction(db, {
@@ -402,13 +412,23 @@ describe('analytics 单账户看板服务集成测试（真实 SQLite）', () =>
     expect(nov.key).toBe('2026-11');
     expect(nov.inflowCents).toBe(113_000);
     expect(nov.outflowCents).toBe(66_200);
-    // 分类构成：餐饮净 10000 + 手续费落「其他支出」1200，退款已抵扣，转账 / 还款不进分类
+    // 默认计入收入：实际资金流入/流出不变，支出分类保留原额 15000
     const shares = data!.report.expenseCategories;
     expect(shares).toHaveLength(2);
     expect(shares[0]!.name).toBe('餐饮饮食');
-    expect(shares[0]!.totalCents).toBe(10_000);
-    expect(shares[0]!.percentage).toBe(89.3);
+    expect(shares[0]!.totalCents).toBe(15_000);
+    expect(shares[0]!.percentage).toBe(92.6);
     expect(shares[1]!.totalCents).toBe(1_200);
+    expect(shares[1]!.percentage).toBe(7.4);
+
+    // 切到冲减：看板真实资金流不变，支出分类改为原额减退款 10000
+    await setRefundAccountingMode(db, 'offset');
+    const offsetData = await getAccountDashboardReport(db, 'acc_wechat', '2026-11-30');
+    expect(offsetData!.report.totals).toEqual(data!.report.totals);
+    expect(offsetData!.report.expenseCategories).toMatchObject([
+      { name: '餐饮饮食', totalCents: 10_000, percentage: 89.3 },
+      { totalCents: 1_200, percentage: 10.7 },
+    ]);
   });
 
   it('负债账户视角：消费计流出、收到还款计流入；不存在的账户返回 null', async () => {

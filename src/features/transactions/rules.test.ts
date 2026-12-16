@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { buildTheme } from '../../theme/tokens';
+import { buildTransactionRowPresentation } from './components/transaction-row-presentation';
 import {
   collectCascadeRemovals,
   checkAccountTransactionRestriction,
@@ -147,7 +149,7 @@ describe('transactions 领域规则', () => {
     expect(sections[1]?.expenseCents).toBe(0);
   });
 
-  it('单日分组小计将退款归入当日收入且不扣减当日支出，同时保持月度净支出统计不变', () => {
+  it('默认将退款计入到账日收入，日小计与月汇总都保留原支出', () => {
     const items: TransactionListItem[] = [
       makeTxItem({ id: 'e1', type: 'expense', amountCents: 900, occurredOn: '2026-11-27' }),
       makeTxItem({ id: 'i1', type: 'income', amountCents: 2000, occurredOn: '2026-11-27' }),
@@ -167,10 +169,9 @@ describe('transactions 领域规则', () => {
       }),
     ];
 
-    // 月度汇总口径不变：退款仍抵扣月度净支出，不计入月度收入
     const summary = computeMonthlySummary(items);
-    expect(summary.expenseCents).toBe(300);
-    expect(summary.incomeCents).toBe(2000);
+    expect(summary.expenseCents).toBe(900);
+    expect(summary.incomeCents).toBe(2600);
     expect(summary.refundCents).toBe(600);
     expect(summary.balanceCents).toBe(1700);
 
@@ -189,6 +190,31 @@ describe('transactions 领域规则', () => {
       incomeCents: 500,
       refundCents: 500,
     });
+  });
+
+  it('冲减时原单显示实付、全退归零、超退单列，隐私模式不泄露原额或已退额', () => {
+    const theme = buildTheme('light');
+    const item = makeTxItem({ amountCents: 10_000, refundedCents: 3_000, offsetRefunds: true });
+    const row = buildTransactionRowPresentation(item, theme, false);
+    expect(row.displayAmountText).toBe('-¥70.00');
+    expect(row.leftSlot).toContain('原额¥100');
+    expect(row.leftSlot).toContain('已退¥30');
+    expect(buildTransactionRowPresentation(item, theme, true).accessibilityLabel).not.toMatch(/100|70|30/);
+    expect(buildTransactionRowPresentation(item, theme, false, item.accountId, {
+      showOriginalAmount: true,
+    }).displayAmountText).toBe('-¥100.00');
+
+    const full = { ...item, refundedCents: 10_000 };
+    expect(buildTransactionRowPresentation(full, theme, false).displayAmountText).toBe('¥0.00');
+    expect(groupTransactionsByDay([full])[0]?.expenseCents).toBe(0);
+    const extra = { ...item, refundedCents: 10_500 };
+    expect(buildTransactionRowPresentation(extra, theme, false).displayAmountText).toBe('多退 ¥5.00');
+    expect(groupTransactionsByDay([extra])[0]?.expenseCents).toBe(-500);
+
+    const refund = makeTxItem({ type: 'refund', amountCents: 3_000, refundOfOccurredOn: '2026-11-02' });
+    expect(buildTransactionRowPresentation(refund, theme, false).displayAmountText).toBe('+¥30.00');
+    expect(buildTransactionRowPresentation({ ...refund, offsetRefunds: true }, theme, false))
+      .toMatchObject({ displayAmountText: '¥30.00', leftSlot: '冲减原支出 11月02日' });
   });
 
   it('分类账户记忆按精确分类 -> 所属大类 -> 同收支类型 -> 默认首活跃账户四层回退', () => {

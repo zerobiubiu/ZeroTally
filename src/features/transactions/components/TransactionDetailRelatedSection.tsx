@@ -12,6 +12,7 @@ import { useTheme } from '../../../theme/theme-context';
 import type { ReimbursementRecord } from '../../reimbursement/types';
 import { maskSensitiveAmount } from '../../security/rules';
 import type { TransactionListItem } from '../types';
+import { formatLedgerAmount } from './transaction-row-presentation';
 
 export interface TransactionDetailRelatedSectionProps {
   item: TransactionListItem;
@@ -175,14 +176,14 @@ export function TransactionDetailRelatedSection({
                   style={[
                     styles.tabular,
                     {
-                      color: theme.colors.income,
+                      color: ref.offsetRefunds ? theme.colors.textSecondary : theme.colors.income,
                       fontSize: theme.fontSize.sm,
                       fontWeight: theme.fontWeight.semibold,
                       marginRight: theme.spacing.xs,
                     },
                   ]}
                 >
-                  {maskSensitiveAmount(`+${formatCentsToYuan(ref.amountCents)}`, amountsHidden)}
+                  {maskSensitiveAmount(formatLedgerAmount(ref), amountsHidden)}
                 </Text>
                 <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
               </Pressable>

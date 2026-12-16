@@ -1,7 +1,7 @@
 import { logInfo } from '../shared/diagnostics/logger';
 import type { SqlExecutor } from './types';
 
-export const CURRENT_SCHEMA_VERSION = 10;
+export const CURRENT_SCHEMA_VERSION = 11;
 /** 仅在旧版 v1 升至 v2+ 时由迁移写入的一次性标记，提示种子层补齐 v2 默认二级分类 */
 export const LEGACY_V2_BACKFILL_PENDING_KEY = 'pending_v2_preset_child_backfill';
 
@@ -448,6 +448,29 @@ CREATE INDEX IF NOT EXISTS idx_transactions_fee_of_id
   ON transactions (fee_of_id);
 `;
 
+/**
+ * 收支只读视图：先按原单汇总所有退款，再由外层查询按日期、账户或分类筛选。
+ * 原表及 amount_cents 始终表示真实资金流。未设置或不识别的偏好按收入处理。
+ */
+const MIGRATION_V11_SQL = `
+CREATE VIEW ledger_transactions AS
+SELECT ledger.*,
+  CASE WHEN type = 'expense'
+    THEN amount_cents - CASE WHEN offset_refunds THEN refunded_cents ELSE 0 END
+    ELSE 0 END AS expense_cents,
+  CASE WHEN type = 'income' OR (type = 'refund' AND NOT offset_refunds)
+    THEN amount_cents ELSE 0 END AS income_cents
+FROM (
+  SELECT t.*,
+    EXISTS (SELECT 1 FROM app_settings WHERE key = 'refund_accounting_mode' AND value = 'offset')
+      AS offset_refunds,
+    CASE WHEN t.type = 'expense' THEN COALESCE(
+      (SELECT SUM(r.amount_cents) FROM transactions r WHERE r.refund_of_id = t.id), 0
+    ) ELSE 0 END AS refunded_cents
+  FROM transactions t
+) ledger;
+`;
+
 interface MigrationRow {
   version: number;
 }
@@ -588,6 +611,17 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
       await tx.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [10, new Date().toISOString()]
+      );
+    });
+  }
+
+  if (currentVersion < 11) {
+    logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 11 });
+    await db.withTransaction(async (tx) => {
+      await tx.exec(MIGRATION_V11_SQL);
+      await tx.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [11, new Date().toISOString()]
       );
     });
   }

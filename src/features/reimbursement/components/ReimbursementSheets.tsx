@@ -19,7 +19,7 @@ export const REIMBURSEMENT_MODE_OPTIONS: readonly {
   value: ReimbursementSettlementMode;
   label: string;
 }[] = [
-  { value: 'refund', label: '抵扣原支出（退款）' },
+  { value: 'refund', label: '关联退款' },
   { value: 'income', label: '记为报销收入' },
 ];
 
@@ -228,6 +228,11 @@ export function ReimbursementSettleSheet({
                   trackTone="surface"
                   textSize="xs"
                 />
+                {mode === 'refund' ? (
+                  <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 6 }}>
+                    这笔报销会关联原账单，收支统计遵循「高级设置 › 退款处理」。
+                  </Text>
+                ) : null}
               </View>
 
               <View>

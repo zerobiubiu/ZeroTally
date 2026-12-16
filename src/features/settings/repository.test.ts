@@ -12,12 +12,15 @@ import { saveDailyReminderConfig } from '../reminders/repository';
 import {
   EXPORTABLE_SETTING_KEYS,
   getAppSetting,
+  getRefundAccountingMode,
   getSettleCategoryMemory,
   LEDGER_REFERENCING_SETTING_KEYS,
   parseSettleCategoryMemory,
+  REFUND_ACCOUNTING_MODE_KEY,
   saveSettleCategoryMemory,
   setAppSetting,
   setDiagnosticConfig,
+  setRefundAccountingMode,
   SETTLE_CATEGORY_MEMORY_KEY,
 } from './repository';
 
@@ -116,6 +119,17 @@ describe('settings 配置写入单事件聚合日志（真实 SQLite）', () => 
     await setAppSetting(db, 'theme_preference', 'dark', undefined, { silent: true });
     expect(getDiagnosticEntries()).toHaveLength(0);
     expect(await getAppSetting(db, 'theme_preference')).toBe('dark');
+  });
+
+  it('退款默认计入收入，可切换冲减并切回，无法识别的本机配置不启用冲减', async () => {
+    expect(await getRefundAccountingMode(db)).toBe('income');
+    await setRefundAccountingMode(db, 'offset');
+    expect(await getRefundAccountingMode(db)).toBe('offset');
+    await setRefundAccountingMode(db, 'income');
+    expect(await getRefundAccountingMode(db)).toBe('income');
+
+    await setAppSetting(db, REFUND_ACCOUNTING_MODE_KEY, 'offset ');
+    expect(await getRefundAccountingMode(db)).toBe('income');
   });
 
   it('平账分类记忆分别持久化收入与支出分类并纳入备份/清空白名单', async () => {

@@ -42,6 +42,7 @@ interface TransactionJoinRow extends TransactionRow {
   account_name: string;
   to_account_name: string | null;
   refunded_cents: number;
+  offset_refunds: number;
   refund_of_occurred_on: string | null;
 }
 
@@ -49,19 +50,19 @@ interface SumRow {
   total: number | null;
 }
 
-interface SearchSummaryRow {
+interface LedgerSummaryRow {
   total_count: number;
   expense_cents: number | null;
   income_cents: number | null;
   refund_cents: number | null;
 }
 
-interface PeriodSummaryRow {
-  total_count: number;
-  raw_expense_cents: number | null;
-  income_cents: number | null;
+interface SearchSummaryRow extends LedgerSummaryRow {
+  original_expense_cents: number | null;
+}
+
+interface PeriodSummaryRow extends LedgerSummaryRow {
   transfer_cents: number | null;
-  refund_cents: number | null;
 }
 
 function mapTransactionRow(row: TransactionRow): Transaction {
@@ -99,7 +100,8 @@ function mapTransactionJoinRow(row: TransactionJoinRow): TransactionListItem {
     categoryParentColor: row.category_parent_color,
     accountName: row.account_name,
     toAccountName: row.to_account_name,
-    refundedCents: row.refunded_cents ?? 0,
+    refundedCents: row.refunded_cents,
+    offsetRefunds: row.offset_refunds === 1,
     refundOfOccurredOn: row.refund_of_occurred_on ?? null,
   };
 }
@@ -134,11 +136,9 @@ SELECT
   a1.name AS account_name,
   a2.name AS to_account_name,
   ro.occurred_on AS refund_of_occurred_on,
-  COALESCE(
-    (SELECT SUM(r.amount_cents) FROM transactions r WHERE r.refund_of_id = t.id),
-    0
-  ) AS refunded_cents
-FROM transactions t
+  t.refunded_cents,
+  t.offset_refunds
+FROM ledger_transactions t
 LEFT JOIN categories c ON c.id = t.category_id
 LEFT JOIN categories p ON p.id = c.parent_id
 INNER JOIN accounts a1 ON a1.id = t.account_id
@@ -212,10 +212,7 @@ export async function findTransactionsByAccountId(
   return rows.map(mapTransactionJoinRow);
 }
 
-/**
- * 在 SQLite 层直接计算周期汇总（与 rules.ts computeMonthlySummary 口径完全一致：
- * 转账、还款与调账不计入收支，退款抵扣支出，净支出 = 支出 - 退款），免去分页首屏拉全表。
- */
+/** 在 SQLite 层按收支视图计算完整周期汇总，不依赖当前页包含哪些退款。 */
 export async function summarizeTransactionsByDateRange(
   db: SqlExecutor,
   startIso?: string | null,
@@ -235,18 +232,16 @@ export async function summarizeTransactionsByDateRange(
   const row = await db.getFirst<PeriodSummaryRow>(
     `SELECT
        COUNT(*) AS total_count,
-       SUM(CASE WHEN type = 'expense' THEN amount_cents ELSE 0 END) AS raw_expense_cents,
-       SUM(CASE WHEN type = 'income' THEN amount_cents ELSE 0 END) AS income_cents,
+       SUM(expense_cents) AS expense_cents,
+       SUM(income_cents) AS income_cents,
        SUM(CASE WHEN type = 'transfer' THEN amount_cents ELSE 0 END) AS transfer_cents,
        SUM(CASE WHEN type = 'refund' THEN amount_cents ELSE 0 END) AS refund_cents
-     FROM transactions
+     FROM ledger_transactions
      ${whereSql}`,
     params
   );
 
-  const rawExpense = row?.raw_expense_cents ?? 0;
-  const refundCents = row?.refund_cents ?? 0;
-  const expenseCents = rawExpense - refundCents;
+  const expenseCents = row?.expense_cents ?? 0;
   const incomeCents = row?.income_cents ?? 0;
 
   return {
@@ -254,7 +249,7 @@ export async function summarizeTransactionsByDateRange(
     incomeCents,
     balanceCents: incomeCents - expenseCents,
     transferCents: row?.transfer_cents ?? 0,
-    refundCents,
+    refundCents: row?.refund_cents ?? 0,
     transactionCount: row?.total_count ?? 0,
   };
 }
@@ -344,10 +339,11 @@ export async function searchTransactionsPage(
   const summaryRow = await db.getFirst<SearchSummaryRow>(
     `SELECT
        COUNT(*) AS total_count,
-       SUM(CASE WHEN t.type = 'expense' THEN t.amount_cents ELSE 0 END) AS expense_cents,
-       SUM(CASE WHEN t.type = 'income' THEN t.amount_cents ELSE 0 END) AS income_cents,
+       SUM(CASE WHEN t.type = 'expense' THEN t.amount_cents ELSE 0 END) AS original_expense_cents,
+       SUM(t.expense_cents) AS expense_cents,
+       SUM(t.income_cents) AS income_cents,
        SUM(CASE WHEN t.type = 'refund' THEN t.amount_cents ELSE 0 END) AS refund_cents
-     FROM transactions t
+     FROM ledger_transactions t
      LEFT JOIN categories c ON c.id = t.category_id
      LEFT JOIN categories p ON p.id = c.parent_id
      INNER JOIN accounts a1 ON a1.id = t.account_id
@@ -368,6 +364,7 @@ export async function searchTransactionsPage(
   return {
     items: rows.map(mapTransactionJoinRow),
     totalCount,
+    totalOriginalExpenseCents: summaryRow?.original_expense_cents ?? 0,
     totalExpenseCents: summaryRow?.expense_cents ?? 0,
     totalIncomeCents: summaryRow?.income_cents ?? 0,
     totalRefundCents: summaryRow?.refund_cents ?? 0,

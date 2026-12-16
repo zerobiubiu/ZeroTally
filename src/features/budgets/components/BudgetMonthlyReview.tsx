@@ -65,7 +65,7 @@ export function BudgetMonthlyReview({ items }: { items: readonly BudgetReviewIte
                         amountsHidden
                       )
                     : '未设总预算'}{' '}
-                  · 净支出{' '}
+                  · 支出{' '}
                   {maskSensitiveAmount(formatCentsToYuan(spentCents), amountsHidden)}
                 </Text>
                 {categoryCount > 0 ? (

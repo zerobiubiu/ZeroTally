@@ -4,7 +4,8 @@ import { initializeSchema } from '../../db/schema';
 import { DEFAULT_WALLET_ACCOUNT_ID, seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
 import { getAccountById } from '../accounts/service';
-import { createTransaction, deleteTransaction } from '../transactions/service';
+import { setRefundAccountingMode } from '../settings/repository';
+import { createTransaction, deleteTransaction, getAllLedger } from '../transactions/service';
 import {
   getReimbursementOverview,
   getReimbursementReferenceForTransaction,
@@ -28,7 +29,7 @@ describe('reimbursement 可选报销追踪服务集成测试（真实 SQLite）'
     close();
   });
 
-  it('支持标记待报销并以「关联退款抵扣」或「独立收入」核销并原子联动账户余额', async () => {
+  it('关联退款跟随退款设置，独立报销收入不受影响，两种方式均原子联动账户余额', async () => {
     const exp1 = await createTransaction(db, {
       type: 'expense',
       amountCents: 20_000,
@@ -55,7 +56,7 @@ describe('reimbursement 可选报销追踪服务集成测试（真实 SQLite）'
     expect(beforeSettle.summary.pendingCount).toBe(2);
     expect(beforeSettle.summary.pendingTotalCents).toBe(32_000);
 
-    // 模式 1：抵扣原支出（退款）
+    // 模式 1：关联退款
     const settled1 = await settleReimbursement(db, {
       transactionId: exp1.id,
       amountCents: 20_000,
@@ -82,6 +83,14 @@ describe('reimbursement 可选报销追踪服务集成测试（真实 SQLite）'
     });
     expect(settled2.status).toBe('reimbursed');
     expect(settled2.settlementMode).toBe('income');
+
+    expect((await getAllLedger(db)).summary).toMatchObject({
+      expenseCents: 35_000, incomeCents: 32_000, balanceCents: -3_000,
+    });
+    await setRefundAccountingMode(db, 'offset');
+    expect((await getAllLedger(db)).summary).toMatchObject({
+      expenseCents: 15_000, incomeCents: 12_000, balanceCents: -3_000,
+    });
 
     // 账户净余额：-20000 -15000 +20000 +12000 = -3000 分
     const wallet = await getAccountById(db, DEFAULT_WALLET_ACCOUNT_ID);

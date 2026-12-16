@@ -418,45 +418,48 @@ export function mergeBalanceDeltas(deltas: readonly BalanceDelta[]): BalanceDelt
   return merged;
 }
 
-/**
- * 权威月度统计规则：
- * - 转账、负债还款（无论是否指定转出资产账户）与余额调账（平账 / 利息入账 / 期初余额）均不计入当月支出或收入。
- * - 退款抵扣当月支出（不虚增收入），月度净支出 = 支出 - 退款。
- * - 月度结余 = 当月收入 - 当月净支出。
- */
-export function computeMonthlySummary(items: readonly Transaction[]): MonthlySummary {
-  let expenseCents = 0;
-  let incomeCents = 0;
-  let transferCents = 0;
-  let refundCents = 0;
-
-  for (const item of items) {
-    if (item.type === 'expense') {
-      expenseCents += item.amountCents;
-    } else if (item.type === 'refund') {
-      expenseCents -= item.amountCents;
-      refundCents += item.amountCents;
-    } else if (item.type === 'income') {
-      incomeCents += item.amountCents;
-    } else if (item.type === 'transfer') {
-      transferCents += item.amountCents;
-    }
-  }
-
-  return {
-    expenseCents,
-    incomeCents,
-    balanceCents: incomeCents - expenseCents,
-    transferCents,
-    refundCents,
-    transactionCount: items.length,
-  };
+/** 收支归属与实际流水类型分离。冲减模式下退款本身只保留到账记录。 */
+export function ledgerKind(item: TransactionListItem): 'expense' | 'income' | null {
+  if (item.type === 'expense' || item.type === 'income') return item.type;
+  return item.type === 'refund' && !item.offsetRefunds ? 'income' : null;
 }
 
-/**
- * 将已按 occurredOn DESC 排序的交易流水按日分组，并计算每日支出与收入小计：
- * - 单日仅统计「支」与「收」（不展示「退」），当日退款归入当日收入小计，不影响月度/周期净支出统计。
- */
+/** 对应 ledger_transactions 的收支金额。已退额跨日期、账户和分页，超退保留负支出。 */
+export function ledgerAmountCents(item: TransactionListItem): number {
+  if (item.type === 'expense') {
+    return item.offsetRefunds ? item.amountCents - item.refundedCents : item.amountCents;
+  }
+  return ledgerKind(item) === 'income' ? item.amountCents : 0;
+}
+
+function addLedgerItem(
+  totals: Pick<MonthlySummary, 'expenseCents' | 'incomeCents' | 'refundCents'>,
+  item: TransactionListItem
+): void {
+  if (item.type === 'expense') totals.expenseCents += ledgerAmountCents(item);
+  else if (ledgerKind(item) === 'income') totals.incomeCents += item.amountCents;
+  if (item.type === 'refund') totals.refundCents += item.amountCents;
+}
+
+/** 周期与单日共用收支规则；转账、还款、调账均不参与结余。 */
+export function computeMonthlySummary(items: readonly TransactionListItem[]): MonthlySummary {
+  const summary: MonthlySummary = {
+    expenseCents: 0,
+    incomeCents: 0,
+    balanceCents: 0,
+    transferCents: 0,
+    refundCents: 0,
+    transactionCount: items.length,
+  };
+  for (const item of items) {
+    addLedgerItem(summary, item);
+    if (item.type === 'transfer') summary.transferCents += item.amountCents;
+  }
+  summary.balanceCents = summary.incomeCents - summary.expenseCents;
+  return summary;
+}
+
+/** 按流水实际发生日分组；无收支贡献的退款仍可查看、修改或删除。 */
 export function groupTransactionsByDay(
   items: readonly TransactionListItem[]
 ): DailyTransactionSection[] {
@@ -478,14 +481,7 @@ export function groupTransactionsByDay(
     }
 
     section.items.push(item);
-    if (item.type === 'expense') {
-      section.expenseCents += item.amountCents;
-    } else if (item.type === 'refund') {
-      section.incomeCents += item.amountCents;
-      section.refundCents += item.amountCents;
-    } else if (item.type === 'income') {
-      section.incomeCents += item.amountCents;
-    }
+    addLedgerItem(section, item);
   }
 
   return sections;

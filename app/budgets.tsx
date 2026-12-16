@@ -290,7 +290,7 @@ export default function BudgetsScreen(): React.JSX.Element {
             <SurfaceCard>
               <SettingSwitchRow
                 title="启用月度预算"
-                subtitle="关闭时主界面零干扰；开启后对照当月净支出、二级预算与每日可用金额"
+                subtitle="开启后对照当月支出、二级预算与每日可用金额，退款按高级设置处理"
                 value={config.enabled}
                 onValueChange={(v) => {
                   hapticLight();

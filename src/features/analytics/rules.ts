@@ -5,6 +5,7 @@ import {
   shiftMonthKey,
 } from '../../shared/date/date';
 import { toCategoryLineIcon } from '../../shared/ui/brand-icons';
+import { ledgerAmountCents, ledgerKind } from '../transactions/rules';
 import type { MonthlySummary, TransactionListItem } from '../transactions/types';
 import type {
   AccountBreakdownItem,
@@ -19,11 +20,24 @@ import type {
   TopTransactionItem,
 } from './types';
 
+// 超额退款产生的负项保留金额和笔数，构成占比只在同层正项之间分配。
+function positiveTotal(entries: readonly { totalCents: number }[]): number {
+  return entries.reduce((sum, entry) => sum + Math.max(0, entry.totalCents), 0);
+}
+
 function roundPercent(part: number, total: number): number {
-  if (total <= 0) {
-    return 0;
-  }
-  return Math.round((part / total) * 1000) / 10;
+  return part > 0 && total > 0 ? Math.round((part / total) * 1000) / 10 : 0;
+}
+
+function averageCents(total: number, count: number): number {
+  if (!count) return 0;
+  const rounded = Math.round(Math.abs(total) / count);
+  return total < 0 && rounded > 0 ? -rounded : rounded;
+}
+
+function categoryLabel(item: TransactionListItem, name: string | null): string {
+  const label = name ?? '未分类';
+  return item.type === 'refund' ? `退款 · ${label}` : label;
 }
 
 interface MutableSubcategoryEntry {
@@ -46,39 +60,32 @@ interface MutableCategoryEntry {
 }
 
 /**
- * 按一级分类聚合支出或收入排行（二级分类金额并入所属一级并保留二级下钻拆分；支出维度下退款自动抵扣对应分类支出）。
+ * 二级分类并入一级，保留下钻所需的原分类 ID。退款计入收入时，只在名称上标明退款。
  */
 export function buildCategoryBreakdown(
   items: readonly TransactionListItem[],
-  kind: AnalyticsKind
+  kind: AnalyticsKind,
+  accountId?: string
 ): CategoryBreakdownItem[] {
   const map = new Map<string, MutableCategoryEntry>();
 
   for (const item of items) {
-    const isMatch = item.type === kind;
-    const isExpenseRefund = kind === 'expense' && item.type === 'refund';
-    if (!isMatch && !isExpenseRefund) {
+    if ((accountId !== undefined && item.accountId !== accountId) || ledgerKind(item) !== kind) {
       continue;
     }
 
     const isChild = item.categoryParentId !== null;
     const key = (isChild ? item.categoryParentId : item.categoryId) ?? 'uncategorized';
-    const rootName = (isChild ? item.categoryParentName : item.categoryName) ?? '未分类';
-    // 分类图标恒线框：存量全彩 brand: 仅在展示层映射，不改数据
-    const rootIcon = toCategoryLineIcon(
-      (isChild ? item.categoryParentIcon : item.categoryIcon) ?? 'pricetag-outline'
-    );
-    const rootColor = (isChild ? item.categoryParentColor : item.categoryColor) ?? '#5C6479';
-    const delta = isExpenseRefund ? -item.amountCents : item.amountCents;
-    const countDelta = isExpenseRefund ? 0 : 1;
-
+    const delta = ledgerAmountCents(item);
     let entry = map.get(key);
     if (!entry) {
       entry = {
         categoryId: key,
-        name: rootName,
-        icon: rootIcon,
-        color: rootColor,
+        name: categoryLabel(item, isChild ? item.categoryParentName : item.categoryName),
+        icon: toCategoryLineIcon(
+          (isChild ? item.categoryParentIcon : item.categoryIcon) ?? 'pricetag-outline'
+        ),
+        color: (isChild ? item.categoryParentColor : item.categoryColor) ?? '#5C6479',
         totalCents: 0,
         count: 0,
         childMap: new Map(),
@@ -86,37 +93,36 @@ export function buildCategoryBreakdown(
       map.set(key, entry);
     }
     entry.totalCents += delta;
-    entry.count += countDelta;
+    entry.count += 1;
 
     const subKey = isChild ? (item.categoryId ?? 'uncategorized') : `__direct__:${key}`;
     const prevSub = entry.childMap.get(subKey);
     if (prevSub) {
       prevSub.totalCents += delta;
-      prevSub.count += countDelta;
+      prevSub.count += 1;
     } else {
       entry.childMap.set(subKey, {
         categoryId: isChild ? (item.categoryId ?? key) : key,
-        name: isChild ? (item.categoryName ?? '未分类') : '未细分',
-        icon: isChild ? toCategoryLineIcon(item.categoryIcon ?? rootIcon) : rootIcon,
+        name: isChild ? categoryLabel(item, item.categoryName) : '未细分',
+        icon: isChild ? toCategoryLineIcon(item.categoryIcon ?? entry.icon) : entry.icon,
         totalCents: delta,
-        count: countDelta,
+        count: 1,
         isDirectParent: !isChild,
       });
     }
   }
 
-  const positiveEntries = Array.from(map.values()).filter((entry) => entry.totalCents > 0);
-  const grandTotal = positiveEntries.reduce((sum, entry) => sum + entry.totalCents, 0);
+  const entries = Array.from(map.values());
+  const grandTotal = positiveTotal(entries);
 
-  return positiveEntries
+  return entries
     .sort((a, b) => b.totalCents - a.totalCents)
     .map((entry) => {
-      const positiveSubs = Array.from(entry.childMap.values()).filter((sub) => sub.totalCents > 0);
-      const hasRealSubcategory = positiveSubs.some((sub) => !sub.isDirectParent);
+      const subs = Array.from(entry.childMap.values());
       let children: SubcategoryBreakdownItem[] = [];
-      if (hasRealSubcategory) {
-        const subTotal = positiveSubs.reduce((sum, sub) => sum + sub.totalCents, 0);
-        children = positiveSubs
+      if (subs.some((sub) => !sub.isDirectParent)) {
+        const subTotal = positiveTotal(subs);
+        children = subs
           .sort((a, b) => b.totalCents - a.totalCents)
           .map((sub) => ({
             categoryId: sub.categoryId,
@@ -181,20 +187,11 @@ export function buildPeriodHighlights(items: readonly TransactionListItem[]): Pe
   let netExpenseCents = 0;
 
   for (const item of items) {
-    if (item.type === 'expense') {
-      dailyExpenseMap.set(
-        item.occurredOn,
-        (dailyExpenseMap.get(item.occurredOn) ?? 0) + item.amountCents
-      );
-      expenseTxCount += 1;
-      netExpenseCents += item.amountCents;
-    } else if (item.type === 'refund') {
-      dailyExpenseMap.set(
-        item.occurredOn,
-        (dailyExpenseMap.get(item.occurredOn) ?? 0) - item.amountCents
-      );
-      netExpenseCents -= item.amountCents;
-    }
+    if (ledgerKind(item) !== 'expense') continue;
+    const cents = ledgerAmountCents(item);
+    dailyExpenseMap.set(item.occurredOn, (dailyExpenseMap.get(item.occurredOn) ?? 0) + cents);
+    expenseTxCount += 1;
+    netExpenseCents += cents;
   }
 
   let activeExpenseDays = 0;
@@ -213,18 +210,15 @@ export function buildPeriodHighlights(items: readonly TransactionListItem[]): Pe
     }
   }
 
-  const avgExpensePerTxCents =
-    expenseTxCount > 0 && netExpenseCents > 0 ? Math.round(netExpenseCents / expenseTxCount) : 0;
-
   return {
     activeExpenseDays,
     peakExpenseDay,
-    avgExpensePerTxCents,
+    avgExpensePerTxCents: averageCents(netExpenseCents, expenseTxCount),
   };
 }
 
 /**
- * 提取本周期 Top N 大额单笔支出或收入（支出按扣减已退款后的净额排序）。
+ * 大额排行只展示正额收支，按统计金额排序，详情仍使用原始流水。
  */
 export function buildTopTransactions(
   items: readonly TransactionListItem[],
@@ -233,11 +227,10 @@ export function buildTopTransactions(
 ): TopTransactionItem[] {
   const candidates: TopTransactionItem[] = [];
   for (const item of items) {
-    if (item.type !== kind) {
+    if (ledgerKind(item) !== kind) {
       continue;
     }
-    const effectiveCents =
-      kind === 'expense' ? Math.max(0, item.amountCents - item.refundedCents) : item.amountCents;
+    const effectiveCents = ledgerAmountCents(item);
     if (effectiveCents <= 0) {
       continue;
     }
@@ -255,7 +248,7 @@ export function buildTopTransactions(
 }
 
 /**
- * 按资金账户聚合当月支出或收入分布（支出维度下退款抵扣对应退款账户支出，金额降序）。
+ * 按统计流水所在账户汇总：退款收入归到账账户，冲减支出归原支付账户。
  */
 export function buildAccountBreakdown(
   items: readonly TransactionListItem[],
@@ -264,33 +257,27 @@ export function buildAccountBreakdown(
   const map = new Map<string, Omit<AccountBreakdownItem, 'percentage'>>();
 
   for (const item of items) {
-    const isMatch = item.type === kind;
-    const isExpenseRefund = kind === 'expense' && item.type === 'refund';
-    if (!isMatch && !isExpenseRefund) {
-      continue;
-    }
+    if (ledgerKind(item) !== kind) continue;
 
-    const delta = isExpenseRefund ? -item.amountCents : item.amountCents;
-    const countDelta = isExpenseRefund ? 0 : 1;
-
+    const delta = ledgerAmountCents(item);
     const prev = map.get(item.accountId);
     if (prev) {
       prev.totalCents += delta;
-      prev.count += countDelta;
+      prev.count += 1;
     } else {
       map.set(item.accountId, {
         accountId: item.accountId,
         name: item.accountName,
         totalCents: delta,
-        count: countDelta,
+        count: 1,
       });
     }
   }
 
-  const positiveEntries = Array.from(map.values()).filter((entry) => entry.totalCents > 0);
-  const grandTotal = positiveEntries.reduce((sum, entry) => sum + entry.totalCents, 0);
+  const entries = Array.from(map.values());
+  const grandTotal = positiveTotal(entries);
 
-  return positiveEntries
+  return entries
     .sort((a, b) => b.totalCents - a.totalCents)
     .map((entry) => ({
       ...entry,
@@ -306,7 +293,7 @@ export function computeDailyAvgExpenseCents(
   monthKey: string,
   todayIso: string = getTodayIsoDate()
 ): number {
-  if (expenseCents <= 0) {
+  if (expenseCents === 0) {
     return 0;
   }
   const [yearStr, monthStr] = monthKey.split('-');
@@ -320,7 +307,7 @@ export function computeDailyAvgExpenseCents(
     const todayDay = Number(todayIso.slice(8, 10));
     divisor = Math.max(1, Math.min(daysInMonth, todayDay));
   }
-  return Math.round(expenseCents / divisor);
+  return averageCents(expenseCents, divisor);
 }
 
 /**
@@ -336,8 +323,24 @@ export function computeSavingsRatePercent(
   return Math.round(((incomeCents - expenseCents) / incomeCents) * 1000) / 10;
 }
 
+/** 日、月、年共用同一收支口径，仅逐日节点记录有效收支笔数。 */
+function addToTrend(point: AnalyticsTrendPoint | MonthlyTrendPoint, item: TransactionListItem): void {
+  const kind = ledgerKind(item);
+  if (!kind) return;
+  const cents = ledgerAmountCents(item);
+  if (kind === 'expense') {
+    point.expenseCents += cents;
+  } else {
+    point.incomeCents += cents;
+  }
+  point.balanceCents = point.incomeCents - point.expenseCents;
+  if ('transactionCount' in point) {
+    point.transactionCount = (point.transactionCount ?? 0) + 1;
+  }
+}
+
 /**
- * 构建指定月份 1 日至月末的逐日收支趋势（转账、还款、调账不计入收支，退款抵扣当日支出）。
+ * 构建指定月份 1 日至月末的逐日收支趋势。
  */
 export function buildMonthDailyTrend(
   monthKey: string,
@@ -371,17 +374,7 @@ export function buildMonthDailyTrend(
     if (!point) {
       continue;
     }
-    if (item.type === 'expense') {
-      point.expenseCents += item.amountCents;
-      point.transactionCount = (point.transactionCount ?? 0) + 1;
-    } else if (item.type === 'refund') {
-      point.expenseCents -= item.amountCents;
-      point.transactionCount = (point.transactionCount ?? 0) + 1;
-    } else if (item.type === 'income') {
-      point.incomeCents += item.amountCents;
-      point.transactionCount = (point.transactionCount ?? 0) + 1;
-    }
-    point.balanceCents = point.incomeCents - point.expenseCents;
+    addToTrend(point, item);
   }
 
   return keys.map((key) => map.get(key)!);
@@ -389,7 +382,7 @@ export function buildMonthDailyTrend(
 
 /**
  * 为当月单日看板挑选默认高亮日期：
- * 优先选中「今日」（若落在本月且在当前维度有正金额），其次选中本维度峰值日，最后回退到本月任意有收支的最近一日。
+ * 优先选中「今日」（若在本维度有非零金额），其次选中本维度峰值日，最后回退到本月任意有收支的最近一日。
  */
 export function pickDefaultSelectedDayKey(
   points: readonly AnalyticsTrendPoint[],
@@ -400,14 +393,14 @@ export function pickDefaultSelectedDayKey(
     kind === 'expense' ? pt.expenseCents : pt.incomeCents;
 
   const todayPoint = points.find((pt) => pt.key === todayIso);
-  if (todayPoint && valueOf(todayPoint) > 0) {
+  if (todayPoint && valueOf(todayPoint) !== 0) {
     return todayPoint.key;
   }
 
   let peak: AnalyticsTrendPoint | null = null;
   for (const pt of points) {
     const v = valueOf(pt);
-    if (v <= 0) {
+    if (v === 0) {
       continue;
     }
     if (!peak || v > valueOf(peak) || (v === valueOf(peak) && pt.key > peak.key)) {
@@ -457,14 +450,7 @@ export function buildSixMonthTrend(
     if (!point) {
       continue;
     }
-    if (item.type === 'expense') {
-      point.expenseCents += item.amountCents;
-    } else if (item.type === 'refund') {
-      point.expenseCents -= item.amountCents;
-    } else if (item.type === 'income') {
-      point.incomeCents += item.amountCents;
-    }
-    point.balanceCents = point.incomeCents - point.expenseCents;
+    addToTrend(point, item);
   }
 
   return monthKeys.map((key) => map.get(key)!);
@@ -478,7 +464,7 @@ export function computeYearDailyAvgExpenseCents(
   year: number,
   todayIso: string = getTodayIsoDate()
 ): number {
-  if (expenseCents <= 0) {
+  if (expenseCents === 0) {
     return 0;
   }
   const todayYear = Number(todayIso.slice(0, 4));
@@ -486,7 +472,7 @@ export function computeYearDailyAvgExpenseCents(
     year === todayYear
       ? countInclusiveDaysBetween(`${year}-01-01`, todayIso)
       : getDaysInYear(year);
-  return Math.round(expenseCents / Math.max(1, divisor));
+  return averageCents(expenseCents, Math.max(1, divisor));
 }
 
 /**
@@ -497,7 +483,7 @@ export function computeAllTimeDailyAvgExpenseCents(
   items: readonly TransactionListItem[],
   todayIso: string = getTodayIsoDate()
 ): number {
-  if (expenseCents <= 0 || items.length === 0) {
+  if (expenseCents === 0 || items.length === 0) {
     return 0;
   }
   let earliest = items[0]!.occurredOn;
@@ -508,11 +494,11 @@ export function computeAllTimeDailyAvgExpenseCents(
   }
   const endIso = todayIso > latest ? todayIso : latest;
   const divisor = countInclusiveDaysBetween(earliest, endIso);
-  return Math.round(expenseCents / divisor);
+  return averageCents(expenseCents, divisor);
 }
 
 /**
- * 构建指定年份 1 月至 12 月的收支趋势（转账不计入，退款抵扣当月支出）。
+ * 构建指定年份 1 月至 12 月的收支趋势。
  */
 export function buildYearMonthlyTrend(
   year: number,
@@ -539,14 +525,7 @@ export function buildYearMonthlyTrend(
     if (!point) {
       continue;
     }
-    if (item.type === 'expense') {
-      point.expenseCents += item.amountCents;
-    } else if (item.type === 'refund') {
-      point.expenseCents -= item.amountCents;
-    } else if (item.type === 'income') {
-      point.incomeCents += item.amountCents;
-    }
-    point.balanceCents = point.incomeCents - point.expenseCents;
+    addToTrend(point, item);
   }
 
   return keys.map((key) => map.get(key)!);
@@ -577,14 +556,7 @@ export function buildAllYearsTrend(
       };
       yearMap.set(year, point);
     }
-    if (item.type === 'expense') {
-      point.expenseCents += item.amountCents;
-    } else if (item.type === 'refund') {
-      point.expenseCents -= item.amountCents;
-    } else if (item.type === 'income') {
-      point.incomeCents += item.amountCents;
-    }
-    point.balanceCents = point.incomeCents - point.expenseCents;
+    addToTrend(point, item);
   }
 
   if (yearMap.size === 0) {

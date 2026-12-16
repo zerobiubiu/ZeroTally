@@ -28,8 +28,6 @@ describe('transactions 搜索与多维筛选纯规则', () => {
     expect(whereSql).toContain('(t.account_id = ? OR t.to_account_id = ?)');
     expect(whereSql).toContain('t.occurred_on >= ?');
     expect(whereSql).toContain('t.occurred_on <= ?');
-    expect(whereSql).toContain('t.amount_cents >= ?');
-    expect(whereSql).toContain('t.amount_cents <= ?');
     expect(params).toEqual([
       '%咖啡\\_50\\%%',
       '%咖啡\\_50\\%%',

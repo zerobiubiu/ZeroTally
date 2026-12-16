@@ -1,6 +1,6 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 职责边界：收口「完整配置与数据 JSON 导出」「JSON 校验与原子导入恢复」「4 位随机验证码清空账本」三大高阶数据管理能力
+ * - 职责边界：退款处理、交互偏好、完整 JSON 备份与恢复、清空账本和诊断入口
  * - 安全与一致化：所有确认与结果反馈统一走 ActionSheet / ConfirmDialog / ClearLedgerDialog，零原生 Alert.alert
  */
 import { Stack, useRouter } from 'expo-router';
@@ -31,6 +31,7 @@ import { AdvancedBackupActionSheets } from '../src/features/settings/components/
 import { AdvancedBackupSection } from '../src/features/settings/components/AdvancedBackupSection';
 import { ClearLedgerDialog } from '../src/features/settings/components/ClearLedgerDialog';
 import { InteractivePreferencesSection } from '../src/features/settings/components/InteractivePreferencesSection';
+import { RefundAccountingSection } from '../src/features/settings/components/RefundAccountingSection';
 import { getDiagnosticConfig } from '../src/features/settings';
 import { logWarn } from '../src/shared/diagnostics/logger';
 import {
@@ -344,6 +345,8 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
           },
         ]}
       >
+        <RefundAccountingSection />
+
         <InteractivePreferencesSection />
 
         <View>

@@ -179,9 +179,9 @@ describe('account-dashboard 趋势窗口', () => {
 });
 
 describe('account-dashboard 支出分类构成', () => {
-  it('仅统计本账户支出，二级并入一级，退款抵扣，按净额降序取 Top N', () => {
+  it('仅统计本账户支出，二级并入一级，按退款处理设置决定是否冲减原单', () => {
     const items = [
-      makeItem({ id: '1', amountCents: 5000 }),
+      makeItem({ id: '1', amountCents: 5000, refundedCents: 2000 }),
       makeItem({
         id: '2',
         amountCents: 3000,
@@ -192,7 +192,7 @@ describe('account-dashboard 支出分类构成', () => {
         categoryParentIcon: 'restaurant-outline',
         categoryParentColor: '#D97706',
       }),
-      makeItem({ id: '3', type: 'refund', amountCents: 2000 }),
+      makeItem({ id: '3', type: 'refund', amountCents: 2000, refundOfId: '1' }),
       makeItem({
         id: '4',
         amountCents: 6000,
@@ -205,7 +205,16 @@ describe('account-dashboard 支出分类构成', () => {
       // 收入 / 转账不计入分类构成
       makeItem({ id: '6', type: 'income', amountCents: 100000 }),
     ];
-    const shares = buildAccountExpenseCategoryShares(items, ACC, ACCOUNT_DASHBOARD_TOP_CATEGORY_LIMIT);
+    expect(buildAccountExpenseCategoryShares(items, ACC, ACCOUNT_DASHBOARD_TOP_CATEGORY_LIMIT))
+      .toMatchObject([
+        { name: '餐饮美食', totalCents: 8000, count: 2, percentage: 57.1 },
+        { name: '交通出行', totalCents: 6000, count: 1, percentage: 42.9 },
+      ]);
+    const shares = buildAccountExpenseCategoryShares(
+      items.map((item) => ({ ...item, offsetRefunds: true })),
+      ACC,
+      ACCOUNT_DASHBOARD_TOP_CATEGORY_LIMIT
+    );
     expect(shares).toHaveLength(2);
     // 两类净额相等（各 6000）时保持首见顺序（稳定排序，与权威分类口径一致）
     expect(shares[0]!.name).toBe('餐饮美食');

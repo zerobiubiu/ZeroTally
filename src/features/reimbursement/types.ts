@@ -5,7 +5,7 @@ export type ReimbursementSettlementMode = 'refund' | 'income';
 export interface ReimbursementConfig {
   /** 是否开启报销追踪（默认关闭，对普通记账零干扰） */
   enabled: boolean;
-  /** 默认报销入账口径：refund=关联退款抵扣原支出（推荐）；income=独立记为报销收入 */
+  /** 默认报销入账方式：refund=关联退款，跟随退款偏好；income=独立记为报销收入 */
   defaultSettlementMode: ReimbursementSettlementMode;
 }
 

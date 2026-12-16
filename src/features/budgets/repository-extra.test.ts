@@ -4,6 +4,7 @@ import { initializeSchema } from '../../db/schema';
 import { DEFAULT_WALLET_ACCOUNT_ID, seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
 import { createCategory, listCategories } from '../categories/service';
+import { setRefundAccountingMode } from '../settings/repository';
 import { createRefundTransaction, createTransaction } from '../transactions/service';
 import {
   getBudgetConfig,
@@ -167,7 +168,7 @@ describe('budgets 二级预算、每日可用与跨月快照', () => {
       originalTransactionId: coffeeExpense.id,
       amountCents: 1200,
       accountId: DEFAULT_WALLET_ACCOUNT_ID,
-      occurredOn: '2026-11-12',
+      occurredOn: '2026-12-12',
     });
     await createTransaction(db, {
       type: 'expense',
@@ -186,6 +187,8 @@ describe('budgets 二级预算、每日可用与跨月快照', () => {
       occurredOn: '2026-12-01',
     });
 
+    expect((await getMonthlyCategoryExpenses(db, '2026-11')).byRoot[food.id]).toBe(7000);
+    await setRefundAccountingMode(db, 'offset');
     const nov = await getMonthlyCategoryExpenses(db, '2026-11');
     expect(nov.byRoot[food.id]).toBe(5000 - 1200 + 2000);
     expect(nov.byCategory[coffee.id]).toBe(5000 - 1200);

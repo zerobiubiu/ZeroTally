@@ -13,9 +13,16 @@ const THEME_PREFERENCE_KEY = 'theme_preference';
 export const DIAGNOSTICS_CONFIG_KEY = 'diagnostics_config';
 const CLOUD_BACKUP_CONFIG_KEY = 'cloud_backup_config';
 export const SETTLE_CATEGORY_MEMORY_KEY = 'settle_category_memory_v1';
+export const REFUND_ACCOUNTING_MODE_KEY = 'refund_accounting_mode';
 export const LEDGER_ROW_NOTE_SETTING_KEY = 'ledger_row_note_enabled';
 export const HAPTICS_SETTING_KEY = 'haptics_enabled';
 export const CONTEXTUAL_TIPS_SETTING_KEY = 'contextual_tips_seen_v1';
+
+export type RefundAccountingMode = 'income' | 'offset';
+
+function isRefundAccountingMode(value: string | null): value is RefundAccountingMode {
+  return value === 'income' || value === 'offset';
+}
 
 /**
  * 允许随全量备份导出/恢复的非敏感账本与偏好配置键白名单：
@@ -37,6 +44,7 @@ export const EXPORTABLE_SETTING_KEYS: readonly string[] = [
   'category_recent_icons_v1',
   'statement_batches_v1',
   'reconciliation_history_v1',
+  REFUND_ACCOUNTING_MODE_KEY,
   LEDGER_ROW_NOTE_SETTING_KEY,
   HAPTICS_SETTING_KEY,
   CONTEXTUAL_TIPS_SETTING_KEY,
@@ -90,7 +98,8 @@ export function filterExportableAppSettings(raw: unknown): Record<string, string
     if (
       !EXPORTABLE_SETTING_KEY_SET.has(key) ||
       typeof value !== 'string' ||
-      value.length > MAX_IMPORTABLE_SETTING_VALUE_LENGTH
+      value.length > MAX_IMPORTABLE_SETTING_VALUE_LENGTH ||
+      (key === REFUND_ACCOUNTING_MODE_KEY && !isRefundAccountingMode(value))
     ) {
       continue;
     }
@@ -254,6 +263,24 @@ export async function getThemePreferenceSetting(db: SqlExecutor): Promise<ThemeP
     return raw;
   }
   return 'system';
+}
+
+/** 仅改变收支统计，未设置或配置无效时按退款到账日计入收入。 */
+export async function getRefundAccountingMode(db: SqlExecutor): Promise<RefundAccountingMode> {
+  const raw = await getAppSetting(db, REFUND_ACCOUNTING_MODE_KEY);
+  return isRefundAccountingMode(raw) ? raw : 'income';
+}
+
+export async function setRefundAccountingMode(
+  db: SqlExecutor,
+  mode: RefundAccountingMode,
+  updatedAt?: string,
+  options?: SetAppSettingOptions
+): Promise<void> {
+  await setAppSetting(db, REFUND_ACCOUNTING_MODE_KEY, mode, updatedAt, {
+    event: 'refund_accounting_mode_updated',
+    ...options,
+  });
 }
 
 /** 明细行是否在左下槽展示备注摘要（默认开启，可关闭回到极简 2×2） */

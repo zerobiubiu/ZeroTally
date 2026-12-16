@@ -56,7 +56,7 @@ import java.util.Locale
 
 /**
  * ZeroTally Android 桌面小组件（4x2）：
- * - 直接只读访问本地 SQLite（keep_accounts.db）实时呈现当月净支出与收入；
+ * - 只读访问本地 SQLite（keep_accounts.db），按应用内退款设置汇总当月收支；
  * - 使用 org.json.JSONObject 严格解析隐私配置，开启默认隐藏金额或应用启动锁时一律脱敏显示；
  * - 点击「+ 记一笔」通过 Deep Link 直达 ${deepLinkScheme}://record，点击卡片进入明细首页，
  *   点击刷新由内部非导出接收器（ZeroTallyWidgetRefreshReceiver）安全触发重读。
@@ -186,10 +186,9 @@ class ZeroTallyWidgetProvider : AppWidgetProvider() {
         db.rawQuery(
           """
           SELECT
-            COALESCE(SUM(CASE WHEN type = 'expense' THEN amount_cents ELSE 0 END), 0) -
-            COALESCE(SUM(CASE WHEN type = 'refund' THEN amount_cents ELSE 0 END), 0) AS net_expense,
-            COALESCE(SUM(CASE WHEN type = 'income' THEN amount_cents ELSE 0 END), 0) AS total_income
-          FROM transactions
+            COALESCE(SUM(expense_cents), 0) AS total_expense,
+            COALESCE(SUM(income_cents), 0) AS total_income
+          FROM ledger_transactions
           WHERE occurred_on >= ? AND occurred_on <= ?
           """.trimIndent(),
           arrayOf(startDate, endDate)

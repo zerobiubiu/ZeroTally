@@ -435,6 +435,7 @@ describe('db 历史版本增量迁移', () => {
       await legacy.run('DELETE FROM schema_migrations WHERE version >= 7');
       await legacy.exec('PRAGMA foreign_keys = OFF;');
       await legacy.exec(`
+        DROP VIEW ledger_transactions;
         DROP TABLE transactions;
         CREATE TABLE transactions (
           id TEXT PRIMARY KEY NOT NULL,
@@ -476,6 +477,7 @@ describe('db 历史版本增量迁移', () => {
       await initializeSchema(legacy);
       await legacy.exec('PRAGMA foreign_keys = OFF;');
       await legacy.exec(`
+        DROP VIEW ledger_transactions;
         DROP TABLE transactions;
         CREATE TABLE transactions (
           id TEXT PRIMARY KEY NOT NULL,

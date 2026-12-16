@@ -4,7 +4,7 @@
  *   流入 = 收入 + 转入 + 退款入账 + 收到还款 + 正向调账（期初/平账/利息调增）；
  *   流出 = 支出 + 转出 + 转出还款（手续费作为独立支出流水自然计入）+ 负向调账（期初/平账/利息调减）；
  *   净流水 = 流入 − 流出（与账户真实余额变动数学一致；旧版升级前未入流水的存量余额变动不回溯）。
- * - 支出分类构成复用 buildCategoryBreakdown 权威口径（二级并入一级、退款抵扣、正净额占比；调账不计入消费分类）。
+ * - 支出分类构成遵循退款处理设置，独立于实际流入、流出。
  */
 import { shiftIsoDate, shiftMonthKey } from '../../shared/date/date';
 import type { TransactionListItem } from '../transactions/types';
@@ -43,7 +43,7 @@ export interface AccountDashboardCategoryShare {
   icon: string;
   totalCents: number;
   count: number;
-  /** 占本账户支出净额合计的百分比（保留 1 位小数） */
+  /** 占本账户正额支出分类合计的百分比（保留 1 位小数） */
   percentage: number;
 }
 
@@ -190,17 +190,13 @@ export function buildAccountMonthlyFlowTrend(
   return keys.map((key) => map.get(key)!);
 }
 
-/** 本账户支出按一级分类聚合 Top N（复用权威分类口径：二级并入一级、退款抵扣、正净额降序与占比） */
+/** 本账户支出按一级分类聚合 Top N，先算全量占比再截取。 */
 export function buildAccountExpenseCategoryShares(
   items: readonly TransactionListItem[],
   accountId: string,
   limit: number
 ): AccountDashboardCategoryShare[] {
-  const expenseItems = items.filter(
-    (item) =>
-      item.accountId === accountId && (item.type === 'expense' || item.type === 'refund')
-  );
-  return buildCategoryBreakdown(expenseItems, 'expense')
+  return buildCategoryBreakdown(items, 'expense', accountId)
     .slice(0, limit)
     .map((entry: CategoryBreakdownItem) => ({
       categoryId: entry.categoryId,

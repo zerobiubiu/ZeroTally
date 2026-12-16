@@ -10,7 +10,7 @@ export interface SubcategoryBreakdownItem {
   icon: string;
   totalCents: number;
   count: number;
-  /** 占所属一级分类净额的百分比（保留 1 位小数，0 - 100） */
+  /** 占所属一级分类下正额分项合计的百分比（保留 1 位小数，0 - 100） */
   percentage: number;
   /** 是否为直接挂在一级分类（未选二级子类）上的交易汇总 */
   isDirectParent?: boolean;
@@ -23,7 +23,7 @@ export interface CategoryBreakdownItem {
   color: string;
   totalCents: number;
   count: number;
-  /** 占当前类型总额百分比（保留 1 位小数，0 - 100） */
+  /** 占当前类型正额分类合计的百分比（保留 1 位小数，0 - 100） */
   percentage: number;
   /** 二级子分类拆分（仅当该一级分类下存在二级分类流水时非空） */
   children: SubcategoryBreakdownItem[];
@@ -52,7 +52,7 @@ export interface AnalyticsTrendPoint {
   expenseCents: number;
   incomeCents: number;
   balanceCents: number;
-  /** 本节点有效收支/退款笔数（不含转账、还款与调账） */
+  /** 本节点有效收支笔数（不含已冲减原支出的退款、转账、还款与调账） */
   transactionCount?: number;
 }
 
@@ -89,7 +89,7 @@ export interface PeriodHighlights {
 
 export interface TopTransactionItem {
   transaction: TransactionListItem;
-  /** 支出扣减关联退款后的净额；收入为原金额 */
+  /** 用于排行的统计金额；查看详情时仍使用 transaction 的原始金额 */
   effectiveCents: number;
 }
 

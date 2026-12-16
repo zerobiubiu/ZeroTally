@@ -21,7 +21,7 @@ export function escapeSqlLikePattern(raw: string): string {
 
 /**
  * 构建账单多维搜索的参数化 SQL WHERE 片段（严格 `?` 绑定，零字符串拼接注入风险）。
- * 依赖调用方查询已别名化主表 `t`、分类 `c`、父分类 `p`、主账户 `a1`、对手账户 `a2`。
+ * 依赖调用方查询已别名化收支视图 `t`、分类 `c`、父分类 `p`、主账户 `a1`、对手账户 `a2`。
  */
 export function buildTransactionSearchWhere(filter: TransactionSearchFilter): {
   whereSql: string;
@@ -44,7 +44,13 @@ export function buildTransactionSearchWhere(filter: TransactionSearchFilter): {
   );
   if (validTypes.length > 0 && validTypes.length < ALLOWED_TYPES.size) {
     const uniqueTypes = Array.from(new Set(validTypes));
-    clauses.push(`t.type IN (${uniqueTypes.map(() => '?').join(', ')})`);
+    const typesClause = `t.type IN (${uniqueTypes.map(() => '?').join(', ')})`;
+    // 收入分析下钻包含计入收入的退款；仍可按退款类型单独核对到账记录。
+    clauses.push(
+      uniqueTypes.includes('income') && !uniqueTypes.includes('refund')
+        ? `(${typesClause} OR (t.type = 'refund' AND NOT t.offset_refunds))`
+        : typesClause
+    );
     params.push(...uniqueTypes);
   }
 
@@ -72,12 +78,14 @@ export function buildTransactionSearchWhere(filter: TransactionSearchFilter): {
     params.push(endDate);
   }
 
+  // 区间匹配明细显示的金额大小；退款流水本身始终按到账额检索。
+  const amount = "CASE WHEN t.type = 'expense' THEN ABS(t.expense_cents) ELSE t.amount_cents END";
   if (
     typeof filter.minAmountCents === 'number' &&
     Number.isSafeInteger(filter.minAmountCents) &&
     filter.minAmountCents >= 0
   ) {
-    clauses.push('t.amount_cents >= ?');
+    clauses.push(`${amount} >= ?`);
     params.push(filter.minAmountCents);
   }
 
@@ -86,7 +94,7 @@ export function buildTransactionSearchWhere(filter: TransactionSearchFilter): {
     Number.isSafeInteger(filter.maxAmountCents) &&
     filter.maxAmountCents >= 0
   ) {
-    clauses.push('t.amount_cents <= ?');
+    clauses.push(`${amount} <= ?`);
     params.push(filter.maxAmountCents);
   }
 

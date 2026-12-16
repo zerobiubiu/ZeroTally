@@ -209,10 +209,19 @@ describe('analytics 账务分析纯规则', () => {
 
     const highlights = buildPeriodHighlights(items);
     expect(highlights.activeExpenseDays).toBe(2);
-    expect(highlights.peakExpenseDay).toEqual({ occurredOn: '2026-11-01', totalCents: 11000 });
-    expect(highlights.avgExpensePerTxCents).toBe(5000);
+    expect(highlights.peakExpenseDay).toEqual({ occurredOn: '2026-11-01', totalCents: 13000 });
+    expect(highlights.avgExpensePerTxCents).toBe(5667);
+    expect(buildTopTransactions(items, 'expense', 2)[1]?.effectiveCents).toBe(5000);
+    expect(buildTopTransactions(items, 'income')[0]?.transaction).toBe(items[2]);
 
-    const top = buildTopTransactions(items, 'expense', 2);
+    const offsetItems = items.map((item) => ({ ...item, offsetRefunds: true }));
+    expect(buildPeriodHighlights(offsetItems)).toEqual({
+      activeExpenseDays: 2,
+      peakExpenseDay: { occurredOn: '2026-11-01', totalCents: 11000 },
+      avgExpensePerTxCents: 5000,
+    });
+    expect(buildTopTransactions(offsetItems, 'income')).toEqual([]);
+    const top = buildTopTransactions(offsetItems, 'expense', 2);
     expect(top).toHaveLength(2);
     expect(top[0]?.transaction.id).toBe('2');
     expect(top[0]?.effectiveCents).toBe(8000);
@@ -220,7 +229,36 @@ describe('analytics 账务分析纯规则', () => {
     expect(top[1]?.effectiveCents).toBe(4000);
   });
 
-  it('生成当月完整逐日收支序列（含闰年 29 天、退款抵扣、忽略转账/调账）并智能选择默认高亮日', () => {
+  it('冲减后保留负额与零额分类、子分类和账户，占比仅按同层正项计算', () => {
+    const items = [
+      makeItem({
+        amountCents: 1000, refundedCents: 1400, offsetRefunds: true,
+        categoryParentId: 'food', categoryParentName: '餐饮', categoryId: 'lunch',
+      }),
+      makeItem({
+        id: '2', accountId: 'a2', amountCents: 400, categoryId: 'food', categoryName: '餐饮',
+      }),
+      makeItem({
+        id: '3', accountId: 'a3', categoryId: 'c3',
+        amountCents: 500, refundedCents: 500, offsetRefunds: true,
+      }),
+      makeItem({ id: '4', accountId: 'a2', categoryId: 'c4', amountCents: 300 }),
+    ];
+    const categories = buildCategoryBreakdown(items, 'expense');
+    expect(categories[0]).toMatchObject({ categoryId: 'c4', totalCents: 300, percentage: 100 });
+    expect(categories[1]).toMatchObject({
+      categoryId: 'food', totalCents: 0, count: 2, percentage: 0,
+      children: [{ totalCents: 400, percentage: 100 }, { totalCents: -400, percentage: 0 }],
+    });
+    expect(categories[2]).toMatchObject({ categoryId: 'c3', totalCents: 0 });
+    expect(buildAccountBreakdown(items, 'expense')).toMatchObject([
+      { accountId: 'a2', totalCents: 700, percentage: 100 },
+      { accountId: 'a3', totalCents: 0, percentage: 0 },
+      { accountId: 'acc_wechat', totalCents: -400, percentage: 0 },
+    ]);
+  });
+
+  it('生成完整逐日序列（含闰年 29 天、退款计收入、忽略转账/调账）并智能选择默认高亮日', () => {
     const febLeap = buildMonthDailyTrend('2024-02', []);
     expect(febLeap).toHaveLength(29);
     expect(febLeap[0]?.key).toBe('2024-02-01');
@@ -247,8 +285,8 @@ describe('analytics 账务分析纯规则', () => {
     expect(daily[2]).toMatchObject({
       key: '2026-11-03',
       label: '3日',
-      expenseCents: 3800,
-      incomeCents: 0,
+      expenseCents: 5000,
+      incomeCents: 1200,
       balanceCents: -3800,
       transactionCount: 2,
     });

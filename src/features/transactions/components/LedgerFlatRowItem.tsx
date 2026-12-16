@@ -75,7 +75,7 @@ export function LedgerFlatRowItem({
 
   if (row.kind === 'header') {
     const showBalance = balanceDays.has(row.occurredOn);
-    const hasDayTotals = row.expenseCents > 0 || row.incomeCents > 0;
+    const hasDayTotals = row.expenseCents !== 0 || row.incomeCents > 0;
     const dayBalanceCents = row.incomeCents - row.expenseCents;
     const rawDayBalanceText =
       dayBalanceCents > 0
@@ -143,7 +143,7 @@ export function LedgerFlatRowItem({
                 </Text>
               ) : (
                 <>
-                  {row.expenseCents > 0 ? (
+                  {row.expenseCents !== 0 ? (
                     <Text
                       style={[
                         styles.tabular,

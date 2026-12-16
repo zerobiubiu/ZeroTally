@@ -249,7 +249,7 @@ export interface SettleReimbursementParams {
 
 /**
  * 执行报销到账核销：
- * - mode='refund'：调用 createRefundTransaction 生成关联退款，自动抵扣原支出统计且增加收款账户余额；
+ * - mode='refund'：生成关联退款并增加收款账户余额，统计方式由退款偏好决定；
  * - mode='income'：调用 createTransaction 生成一笔收入记录，计入指定或默认收入分类并增加收款账户余额。
  */
 export async function settleReimbursement(

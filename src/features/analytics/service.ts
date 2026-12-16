@@ -8,12 +8,13 @@ import {
 } from '../../shared/date/date';
 import type { Account } from '../accounts/types';
 import {
+  findAllTransactions,
   findAllTransactionsForExport,
   findTransactionsByDateRange,
   summarizeTransactionsByDateRange,
 } from '../transactions/repository';
 import { computeMonthlySummary } from '../transactions/rules';
-import type { AdjustmentKind, TransactionListItem } from '../transactions/types';
+import { listAccountTransactions } from '../transactions/service';
 import {
   buildAccountBreakdown,
   buildAllYearsTrend,
@@ -171,7 +172,7 @@ export async function getScopedAnalytics(
   }
 
   // all：全周期汇总（隐藏任何历史遗留的期初余额调账项）
-  const allItems = (await findAllTransactionsForExport(db)).filter(
+  const allItems = (await findAllTransactions(db)).filter(
     (item) => !(item.type === 'adjustment' && item.adjustmentKind === 'opening')
   );
   const summary = computeMonthlySummary(allItems);
@@ -248,32 +249,6 @@ export interface AccountDashboardData {
   report: AccountDashboardReport;
 }
 
-/** 看板专用流水行（聚合仅需分类归属字段，账户名等展示字段以空值补齐视图形状） */
-interface AccountDashboardRow {
-  id: string;
-  type: TransactionListItem['type'];
-  amount_cents: number;
-  category_id: string | null;
-  account_id: string;
-  to_account_id: string | null;
-  refund_of_id: string | null;
-  adjustment_kind: AdjustmentKind | null;
-  adjustment_delta_cents: number | null;
-  balance_before_cents: number | null;
-  balance_after_cents: number | null;
-  occurred_on: string;
-  note: string;
-  created_at: string;
-  updated_at: string;
-  category_name: string | null;
-  category_icon: string | null;
-  category_color: string | null;
-  category_parent_id: string | null;
-  category_parent_name: string | null;
-  category_parent_icon: string | null;
-  category_parent_color: string | null;
-}
-
 /**
  * 单账户统计看板报告：账户身份 + 该账户全部关联流水（两端任一命中）的只读聚合。
  * 单次参数化 SELECT 覆盖累计收支、近 30 天 / 近 12 月趋势与支出分类构成；
@@ -288,51 +263,7 @@ export async function getAccountDashboardReport(
   if (!account) {
     return null;
   }
-  const rows = await db.getAll<AccountDashboardRow>(
-    `SELECT
-       t.id, t.type, t.amount_cents, t.category_id, t.account_id, t.to_account_id,
-       t.refund_of_id, t.adjustment_kind, t.adjustment_delta_cents,
-       t.balance_before_cents, t.balance_after_cents,
-       t.occurred_on, t.note, t.created_at, t.updated_at,
-       c.name AS category_name, c.icon AS category_icon, c.color AS category_color,
-       p.id AS category_parent_id, p.name AS category_parent_name,
-       p.icon AS category_parent_icon, p.color AS category_parent_color
-     FROM transactions t
-     LEFT JOIN categories c ON c.id = t.category_id
-     LEFT JOIN categories p ON p.id = c.parent_id
-     WHERE (t.account_id = ? OR t.to_account_id = ?)
-       AND NOT (t.type = 'adjustment' AND t.adjustment_kind = 'opening')`,
-    [accountId, accountId]
-  );
-  const items: TransactionListItem[] = rows.map((row) => ({
-    id: row.id,
-    type: row.type,
-    amountCents: row.amount_cents,
-    categoryId: row.category_id,
-    accountId: row.account_id,
-    toAccountId: row.to_account_id,
-    refundOfId: row.refund_of_id,
-    feeOfId: null,
-    cycleStatementDate: null,
-    counterparty: '',
-    adjustmentKind: row.adjustment_kind,
-    adjustmentDeltaCents: row.adjustment_delta_cents,
-    balanceBeforeCents: row.balance_before_cents,
-    balanceAfterCents: row.balance_after_cents,
-    occurredOn: row.occurred_on,
-    note: row.note,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    categoryName: row.category_name,
-    categoryIcon: row.category_icon,
-    categoryColor: row.category_color,
-    categoryParentId: row.category_parent_id,
-    categoryParentName: row.category_parent_name,
-    categoryParentIcon: row.category_parent_icon,
-    categoryParentColor: row.category_parent_color,
-    accountName: '',
-    toAccountName: null,
-    refundedCents: 0,
-  }));
+  // SQLite 的 LIMIT -1 不限条数。复用明细查询，原单的累计退款不受到账账户和日期限制。
+  const items = await listAccountTransactions(db, accountId, -1);
   return { account, report: buildAccountDashboardReport(items, accountId, todayIso) };
 }
