@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { hapticLight, hapticSelection } from '../../../shared/haptics/haptics';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
@@ -40,8 +40,9 @@ interface AnalyticsSummaryCardProps {
 }
 
 /**
- * 账务分析顶部周期核心指标汇总卡：
- * 周期切换条、支出/收入/结余三栏 KPI、环比/同比胶囊、日均/结余率/单笔均价、消费天数与峰值日直跳。
+ * 账务分析顶部周期对照卡：
+ * 支出、收入、结余并列，用来看这一期的结果；环比/同比、日均、结余率与峰值日是这一页才有的分析层。
+ * 下方「支出分析 / 收入分析」才决定柱图和分类排行看哪一边。
  */
 export function AnalyticsSummaryCard({
   scope,
@@ -87,12 +88,15 @@ export function AnalyticsSummaryCard({
     pushItem('prev-exp', `支出${cmp.previous.label}`, cmp.previous.expenseDelta, true);
     if (
       cmp.yearOverYear &&
-      (cmp.yearOverYear.expenseCents > 0 || (report?.summary.expenseCents ?? 0) > 0)
+      (cmp.yearOverYear.expenseCents !== 0 || (report?.summary.expenseCents ?? 0) !== 0)
     ) {
       pushItem('yoy-exp', `支出${cmp.yearOverYear.label}`, cmp.yearOverYear.expenseDelta, true);
     }
     if (cmp.previous.incomeCents > 0 || (report?.summary.incomeCents ?? 0) > 0) {
       pushItem('prev-inc', `收入${cmp.previous.label}`, cmp.previous.incomeDelta, false);
+    }
+    if (cmp.yearOverYear && (cmp.yearOverYear.incomeCents > 0 || (report?.summary.incomeCents ?? 0) > 0)) {
+      pushItem('yoy-inc', `收入${cmp.yearOverYear.label}`, cmp.yearOverYear.incomeDelta, false);
     }
     return result;
   }, [amountsHidden, report]);
@@ -196,7 +200,11 @@ export function AnalyticsSummaryCard({
       )}
 
       <View style={[styles.kpiGrid, { marginTop: theme.spacing.lg }]}>
-        <View style={styles.kpiItem}>
+        <View
+          accessible
+          accessibilityLabel={`支出 ${money(report?.summary.expenseCents ?? 0)}`}
+          style={styles.kpiItem}
+        >
           <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>支出</Text>
           <Text
             numberOfLines={1}
@@ -205,7 +213,7 @@ export function AnalyticsSummaryCard({
               styles.tabular,
               {
                 color: theme.colors.expense,
-                fontSize: theme.fontSize.lg,
+                fontSize: theme.fontSize.xl,
                 fontWeight: theme.fontWeight.semibold,
                 marginTop: theme.spacing.xs,
               },
@@ -214,8 +222,11 @@ export function AnalyticsSummaryCard({
             {money(report?.summary.expenseCents ?? 0)}
           </Text>
         </View>
-
-        <View style={styles.kpiItem}>
+        <View
+          accessible
+          accessibilityLabel={`收入 ${money(report?.summary.incomeCents ?? 0)}`}
+          style={styles.kpiItem}
+        >
           <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>收入</Text>
           <Text
             numberOfLines={1}
@@ -224,7 +235,7 @@ export function AnalyticsSummaryCard({
               styles.tabular,
               {
                 color: theme.colors.income,
-                fontSize: theme.fontSize.lg,
+                fontSize: theme.fontSize.xl,
                 fontWeight: theme.fontWeight.semibold,
                 marginTop: theme.spacing.xs,
               },
@@ -233,8 +244,11 @@ export function AnalyticsSummaryCard({
             {money(report?.summary.incomeCents ?? 0)}
           </Text>
         </View>
-
-        <View style={styles.kpiItem}>
+        <View
+          accessible
+          accessibilityLabel={`结余 ${money(report?.summary.balanceCents ?? 0)}`}
+          style={styles.kpiItem}
+        >
           <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>结余</Text>
           <Text
             numberOfLines={1}
@@ -243,7 +257,7 @@ export function AnalyticsSummaryCard({
               styles.tabular,
               {
                 color: theme.colors.text,
-                fontSize: theme.fontSize.lg,
+                fontSize: theme.fontSize.xl,
                 fontWeight: theme.fontWeight.semibold,
                 marginTop: theme.spacing.xs,
               },
@@ -294,7 +308,7 @@ export function AnalyticsSummaryCard({
           styles.subMetaRow,
           {
             borderTopColor: theme.colors.divider,
-            borderTopWidth: StyleSheet.hairlineWidth,
+            borderTopWidth: 1,
             marginTop: theme.spacing.md,
             paddingTop: theme.spacing.md,
           },
@@ -370,7 +384,7 @@ export function AnalyticsSummaryCard({
           ]}
         >
           <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
-            消费 {report.highlights.activeExpenseDays} 天 · 共 {report.summary.transactionCount} 笔
+            消费 {report.highlights.activeExpenseDays} 天 · 流水 {report.summary.transactionCount} 笔
           </Text>
           {report.highlights.peakExpenseDay ? (
             <Pressable

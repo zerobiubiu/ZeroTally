@@ -1,8 +1,8 @@
 /**
  * 约束简报（Workflow B / C）：
  * - 资产变化趋势分析二级页：由资产页净资产总览卡点击数据区进入，视觉语言与账务分析页同套令牌
- * - 信息层级：主（当前净资产大数字 + 环比变化）、次（月末净资产柱图，点按某月看三项明细）、弱（口径说明）
- * - 周期切换：近 6 月 / 近 12 月 / 全部（自绘 View 柱图，与账务分析同款实现，不新增图表依赖）
+ * - 信息层级：主（当前净资产大数字 + 环比变化）、次（时间范围跟在趋势图上，默认展开最近一个月的明细）、弱（口径说明）
+ * - 周期切换：近 6 月 / 近 12 月 / 全部只改变柱图窗口，不改变顶部当前净资产（自绘 View 柱图，不新增图表依赖）
  * - 数据口径：以当前余额为锚点用流水按月逆推回放；平账 / 初始余额无流水，历史点不含其影响（页脚声明）
  */
 import { Stack } from 'expo-router';
@@ -11,16 +11,20 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import type { AssetTrendRange, AssetTrendReport } from '../src/features/analytics/asset-trend-rules';
+import { shouldShowDenseAxisLabel } from '../src/features/analytics/chart-axis-rules';
 import { getAssetTrendReport } from '../src/features/analytics/service';
 import { AssetTrendInsightsCard } from '../src/features/analytics/components/AssetTrendInsightsCard';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
 import { formatMonthTitle } from '../src/shared/date/date';
 import { hapticLight, hapticSelection } from '../src/shared/haptics/haptics';
+import { contentContainerLayoutStyle } from '../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../src/shared/layout/use-content-width';
 import { formatCentsToYuan } from '../src/shared/money/money';
 import { AppIcon } from '../src/shared/ui/AppIcon';
 import { EmptyState } from '../src/shared/ui/EmptyState';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
+import { SectionHeader } from '../src/shared/ui/SectionHeader';
 import {
   SlidingSegmentedControl,
   type SlidingSegmentOption,
@@ -42,6 +46,7 @@ function formatPercent(value: number): string {
 export default function AssetTrendScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const { db, revision } = useDatabase();
   const { amountsHidden, toggleAmountsHidden } = useSecurity();
 
@@ -158,27 +163,15 @@ export default function AssetTrendScreen(): React.JSX.Element {
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{
-          padding: theme.spacing.lg,
-          paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
-        }}
+        contentContainerStyle={[
+          contentContainerLayoutStyle(contentLayout),
+          {
+            padding: theme.spacing.lg,
+            paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
+          },
+        ]}
       >
-        <SlidingSegmentedControl
-          options={RANGE_OPTIONS}
-          value={range}
-          onChange={(next) => {
-            setRange(next);
-            setSelectedMonthKey(null);
-          }}
-          fullWidth
-          height={42}
-          shape="rounded"
-          trackTone="surfaceRaised"
-          textSize="sm"
-          style={{ marginBottom: theme.spacing.md }}
-        />
-
-        {/* 当前净资产 hero 卡 + 环比变化 */}
+        {/* 当前净资产不随下方时间范围改变 */}
         <View
           style={[
             styles.card,
@@ -246,18 +239,21 @@ export default function AssetTrendScreen(): React.JSX.Element {
 
         {/* 月末净资产柱图（点按某月查看该月三项明细） */}
         <View style={{ marginTop: theme.spacing.lg }}>
-          <View style={[styles.sectionHeader, { marginBottom: 8 }]}>
-            <Text
-              style={{
-                color: theme.colors.textMuted,
-                fontSize: theme.fontSize.xs,
-                fontWeight: theme.fontWeight.semibold,
-              }}
-            >
-              月末净资产趋势
-            </Text>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>点按柱查看当月明细</Text>
-          </View>
+          <SectionHeader title="月末净资产" right="点按柱切换月份" />
+          <SlidingSegmentedControl
+            options={RANGE_OPTIONS}
+            value={range}
+            onChange={(next) => {
+              setRange(next);
+              setSelectedMonthKey(null);
+            }}
+            fullWidth
+            height={48}
+            shape="rounded"
+            trackTone="surfaceRaised"
+            textSize="sm"
+            style={{ marginBottom: theme.spacing.sm }}
+          />
 
           {points.length === 0 ? (
             <EmptyState icon="trending-up-outline" title="暂无账户数据" />
@@ -285,8 +281,9 @@ export default function AssetTrendScreen(): React.JSX.Element {
                 contentContainerStyle={isDense ? { gap: 6, paddingHorizontal: 4 } : undefined}
               >
                 <View style={[styles.chartRow, { gap: isDense ? 4 : 4 }]}>
-                  {points.map((pt) => {
+                  {points.map((pt, index) => {
                     const selected = selectedPoint?.monthKey === pt.monthKey;
+                    const showLabel = shouldShowDenseAxisLabel(index, points.length, selected);
                     const compactLabel = showYearInLabel
                       ? `${pt.monthKey.slice(2, 4)}/${Number(pt.monthKey.slice(5, 7))}`
                       : pt.label;
@@ -299,7 +296,7 @@ export default function AssetTrendScreen(): React.JSX.Element {
                         onPress={() => handleSelectMonth(pt.monthKey)}
                         style={({ pressed }) => [
                           styles.chartCol,
-                          isDense ? { width: 34 } : null,
+                          isDense ? { width: 44 } : null,
                           selected && {
                             backgroundColor: theme.colors.surfaceGrouped,
                             borderRadius: 8,
@@ -327,15 +324,16 @@ export default function AssetTrendScreen(): React.JSX.Element {
                             styles.tabular,
                             {
                               color: selected ? theme.colors.action : theme.colors.textMuted,
-                              fontSize: isDense ? 10 : theme.fontSize.xs,
+                              fontSize: theme.fontSize.xs,
                               fontWeight: selected
                                 ? theme.fontWeight.semibold
                                 : theme.fontWeight.regular,
                               marginTop: theme.spacing.sm,
+                              height: 16,
                             },
                           ]}
                         >
-                          {compactLabel}
+                          {showLabel ? compactLabel : ''}
                         </Text>
                       </Pressable>
                     );
@@ -375,8 +373,8 @@ export default function AssetTrendScreen(): React.JSX.Element {
 const styles = StyleSheet.create({
   card: {},
   headerIconBtn: {
-    minWidth: 40,
-    minHeight: 40,
+    minWidth: 48,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -386,12 +384,6 @@ const styles = StyleSheet.create({
   deltaRow: {
     flexDirection: 'row',
     alignItems: 'center',
-  },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 4,
   },
   chartRow: {
     flexDirection: 'row',

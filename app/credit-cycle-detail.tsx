@@ -20,6 +20,8 @@ import { groupTransactionsByDay } from '../src/features/transactions/rules';
 import { getCreditCycleDetail, type CreditCycleDetail } from '../src/features/transactions/service';
 import { formatDaySectionTitle, getTodayIsoDate } from '../src/shared/date/date';
 import { hapticLight, hapticSelection, hapticWarning } from '../src/shared/haptics/haptics';
+import { contentContainerLayoutStyle } from '../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../src/shared/layout/use-content-width';
 import { EmptyState } from '../src/shared/ui/EmptyState';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SectionHeader } from '../src/shared/ui/SectionHeader';
@@ -42,6 +44,7 @@ const RULE_OPTIONS: readonly SlidingSegmentOption<StatementDayRule>[] = [
 export default function CreditCycleDetailScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
   const { amountsHidden } = useSecurity();
@@ -250,11 +253,14 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
       <ScrollView
         style={styles.flex}
         onScrollBeginDrag={interactions.closeAllSwipes}
-        contentContainerStyle={{
-          padding: theme.spacing.lg,
-          paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
-          gap: theme.spacing.lg,
-        }}
+        contentContainerStyle={[
+          contentContainerLayoutStyle(contentLayout),
+          {
+            padding: theme.spacing.lg,
+            paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
+            gap: theme.spacing.lg,
+          },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         <GestureDetector gesture={cycleSwipeGesture}>
@@ -302,7 +308,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
               onChange={(next) => {
                 void handleSwitchRule(next);
               }}
-              height={32}
+              height={44}
               shape="rounded"
               trackTone="surface"
               textSize="xs"
@@ -351,6 +357,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
                         pressMenuControls={interactions.pressMenuControls}
                         showDivider={idx < section.items.length - 1}
                         showNote={showRowNote}
+                        showOriginalAmount
                       />
                     ))}
                   </SurfaceCard>

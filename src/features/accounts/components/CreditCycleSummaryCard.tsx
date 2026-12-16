@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { Button } from '../../../shared/ui/Button';
+import { InsetDivider } from '../../../shared/ui/InsetDivider';
 import { SurfaceCard } from '../../../shared/ui/SurfaceCard';
 import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
@@ -35,6 +36,22 @@ export function CreditCycleSummaryCard({
   const { theme } = useTheme();
   const maskAmount = (cents: number) =>
     maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
+  const statementLines: readonly { key: string; label: string; cents: number; color: string }[] = [
+    { key: 'expense', label: '消费总额', cents: cycle.expenseCents, color: theme.colors.text },
+    {
+      key: 'refund',
+      label: '退款抵扣',
+      cents: cycle.refundCents,
+      color: cycle.refundCents > 0 ? theme.colors.income : theme.colors.textSecondary,
+    },
+    { key: 'net', label: '本期消费净额', cents: cycle.netCents, color: theme.colors.text },
+    {
+      key: 'repaid',
+      label: '已抵扣还款',
+      cents: cycle.repaidCents,
+      color: cycle.repaidCents > 0 ? theme.colors.action : theme.colors.textSecondary,
+    },
+  ];
 
   return (
     <SurfaceCard padding="lg">
@@ -97,9 +114,48 @@ export function CreditCycleSummaryCard({
         </Pressable>
       </View>
 
-      <View style={[styles.kpiRow, { marginTop: theme.spacing.lg }]}>
-        <View style={styles.flex}>
-          <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
+      <View style={{ marginTop: theme.spacing.md }}>
+        {statementLines.map((line, index) => (
+          <View key={line.key}>
+            {index > 0 ? <InsetDivider inset={0} /> : null}
+            <View
+              accessible
+              accessibilityLabel={`${line.label} ${maskAmount(line.cents)}`}
+              style={styles.statementRow}
+            >
+              <Text style={{ color: theme.colors.textSecondary, fontSize: theme.fontSize.sm }}>
+                {line.label}
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.tabular,
+                  styles.statementAmount,
+                  {
+                    color: line.color,
+                    fontSize: theme.fontSize.base,
+                    fontWeight: theme.fontWeight.semibold,
+                  },
+                ]}
+              >
+                {maskAmount(line.cents)}
+              </Text>
+            </View>
+          </View>
+        ))}
+        <InsetDivider inset={0} />
+        <View
+          accessible
+          accessibilityLabel={`剩余待还 ${maskAmount(cycle.remainingCents)}`}
+          style={styles.dueRow}
+        >
+          <Text
+            style={{
+              color: theme.colors.text,
+              fontSize: theme.fontSize.base,
+              fontWeight: theme.fontWeight.semibold,
+            }}
+          >
             剩余待还
           </Text>
           <Text
@@ -107,103 +163,15 @@ export function CreditCycleSummaryCard({
             adjustsFontSizeToFit
             style={[
               styles.tabular,
+              styles.statementAmount,
               {
-                color: cycle.remainingCents > 0 ? theme.colors.expense : theme.colors.income,
+                color: cycle.remainingCents > 0 ? theme.colors.expense : theme.colors.text,
                 fontSize: theme.fontSize.xxl,
                 fontWeight: theme.fontWeight.semibold,
-                marginTop: 4,
               },
             ]}
           >
             {maskAmount(cycle.remainingCents)}
-          </Text>
-        </View>
-
-        <View style={styles.flex}>
-          <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-            本期消费净额
-          </Text>
-          <Text
-            numberOfLines={1}
-            adjustsFontSizeToFit
-            style={[
-              styles.tabular,
-              {
-                color: theme.colors.text,
-                fontSize: theme.fontSize.xxl,
-                fontWeight: theme.fontWeight.semibold,
-                marginTop: 4,
-              },
-            ]}
-          >
-            {maskAmount(cycle.netCents)}
-          </Text>
-        </View>
-      </View>
-
-      <View
-        style={[
-          styles.breakdownBar,
-          {
-            backgroundColor: theme.colors.surface,
-            borderRadius: theme.radius.md,
-            marginTop: theme.spacing.md,
-            paddingVertical: theme.spacing.sm,
-            paddingHorizontal: theme.spacing.md,
-          },
-        ]}
-      >
-        <View style={styles.breakdownCol}>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>消费总额</Text>
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.tabular,
-              {
-                color: theme.colors.text,
-                fontSize: theme.fontSize.sm,
-                fontWeight: theme.fontWeight.semibold,
-                marginTop: 2,
-              },
-            ]}
-          >
-            {maskAmount(cycle.expenseCents)}
-          </Text>
-        </View>
-
-        <View style={styles.breakdownCol}>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>退款抵扣</Text>
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.tabular,
-              {
-                color: cycle.refundCents > 0 ? theme.colors.income : theme.colors.textSecondary,
-                fontSize: theme.fontSize.sm,
-                fontWeight: theme.fontWeight.semibold,
-                marginTop: 2,
-              },
-            ]}
-          >
-            {maskAmount(cycle.refundCents)}
-          </Text>
-        </View>
-
-        <View style={styles.breakdownCol}>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>已抵扣还款</Text>
-          <Text
-            numberOfLines={1}
-            style={[
-              styles.tabular,
-              {
-                color: cycle.repaidCents > 0 ? theme.colors.action : theme.colors.textSecondary,
-                fontSize: theme.fontSize.sm,
-                fontWeight: theme.fontWeight.semibold,
-                marginTop: 2,
-              },
-            ]}
-          >
-            {maskAmount(cycle.repaidCents)}
           </Text>
         </View>
       </View>
@@ -240,13 +208,24 @@ export function CreditCycleSummaryCard({
 }
 
 const styles = StyleSheet.create({
-  flex: { flex: 1 },
   cycleHeaderRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  cycleNavBtn: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
+  cycleNavBtn: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   cycleTitleWrap: { flex: 1, alignItems: 'center' },
-  kpiRow: { flexDirection: 'row', gap: 16 },
-  breakdownBar: { flexDirection: 'row', gap: 8 },
-  breakdownCol: { flex: 1, minWidth: 0 },
+  statementRow: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  dueRow: {
+    minHeight: 52,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  statementAmount: { flexShrink: 1, textAlign: 'right' },
   settledBadge: {
     flexDirection: 'row',
     alignItems: 'center',

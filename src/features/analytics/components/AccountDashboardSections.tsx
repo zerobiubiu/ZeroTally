@@ -4,6 +4,7 @@ import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { EmptyState } from '../../../shared/ui/EmptyState';
+import { SectionHeader } from '../../../shared/ui/SectionHeader';
 import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
 import type {
@@ -24,18 +25,7 @@ export function AccountDashboardCategorySection({
 
   return (
     <View style={{ marginTop: theme.spacing.lg }}>
-      <View style={[styles.sectionHeader, { marginBottom: 8 }]}>
-        <Text
-          style={{
-            color: theme.colors.textMuted,
-            fontSize: theme.fontSize.xs,
-            fontWeight: theme.fontWeight.semibold,
-          }}
-        >
-          支出分类构成
-        </Text>
-        <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>全部历史 · 退款已抵扣</Text>
-      </View>
+      <SectionHeader title="支出分类构成" right="全部历史" />
 
       {expenseCategories.length === 0 ? (
         <EmptyState icon="pie-chart-outline" title="暂无支出记录" />
@@ -59,8 +49,7 @@ export function AccountDashboardCategorySection({
                 styles.rankRow,
                 {
                   borderBottomColor: theme.colors.divider,
-                  borderBottomWidth:
-                    idx < expenseCategories.length - 1 ? StyleSheet.hairlineWidth : 0,
+                  borderBottomWidth: idx < expenseCategories.length - 1 ? 1 : 0,
                 },
               ]}
             >
@@ -141,7 +130,7 @@ export function AccountDashboardCategorySection({
                     style={[
                       styles.progressFill,
                       {
-                        width: `${Math.max(2, Math.min(100, item.percentage))}%`,
+                        width: `${item.totalCents > 0 ? Math.max(2, item.percentage) : 0}%`,
                         backgroundColor: theme.colors.expense,
                         borderRadius: theme.radius.full,
                       },
@@ -176,17 +165,7 @@ export function AccountDashboardMonthlyTable({
 
   return (
     <View style={{ marginTop: theme.spacing.lg }}>
-      <View style={[styles.sectionHeader, { marginBottom: 8 }]}>
-        <Text
-          style={{
-            color: theme.colors.textMuted,
-            fontSize: theme.fontSize.xs,
-            fontWeight: theme.fontWeight.semibold,
-          }}
-        >
-          月度{flowLabels.inflow}/{flowLabels.outflow}对照（近 6 月）
-        </Text>
-      </View>
+      <SectionHeader title={`近 6 个月${flowLabels.inflow}与${flowLabels.outflow}`} />
       <View
         style={[
           theme.elevation.card,
@@ -226,7 +205,7 @@ export function AccountDashboardMonthlyTable({
                   styles.tableRow,
                   {
                     borderTopColor: theme.colors.divider,
-                    borderTopWidth: idx === 0 ? 0 : StyleSheet.hairlineWidth,
+                    borderTopWidth: idx === 0 ? 0 : 1,
                   },
                 ]}
               >
@@ -295,12 +274,6 @@ export function AccountDashboardMonthlyTable({
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 4,
-  },
   rankRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 12, gap: 12 },
   catBadge: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
   rankTop: { flexDirection: 'row', alignItems: 'center' },

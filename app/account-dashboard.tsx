@@ -13,6 +13,7 @@ import {
   getAccountCategoryMeta,
 } from '../src/features/accounts/rules';
 import type { AccountDashboardFlowPoint } from '../src/features/analytics/account-dashboard-rules';
+import { shouldShowDenseAxisLabel } from '../src/features/analytics/chart-axis-rules';
 import {
   AccountDashboardCategorySection,
   AccountDashboardMonthlyTable,
@@ -24,8 +25,11 @@ import {
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
 import { hapticSelection } from '../src/shared/haptics/haptics';
+import { contentContainerLayoutStyle } from '../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../src/shared/layout/use-content-width';
 import { formatCentsToYuan } from '../src/shared/money/money';
 import { AppIcon } from '../src/shared/ui/AppIcon';
+import { SectionHeader } from '../src/shared/ui/SectionHeader';
 import { isFullColorBrandIconName } from '../src/shared/ui/brand-icons';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import {
@@ -47,6 +51,7 @@ const MONTHLY_TABLE_MONTHS = 6;
 export default function AccountDashboardScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const { db, revision } = useDatabase();
   const { amountsHidden } = useSecurity();
 
@@ -86,7 +91,7 @@ export default function AccountDashboardScreen(): React.JSX.Element {
 
   const selectedTrendPoint = useMemo(() => {
     if (trendPoints.length === 0) return null;
-    return trendPoints.find((p) => p.key === selectedPointKey) ?? null;
+    return trendPoints.find((p) => p.key === selectedPointKey) ?? trendPoints[trendPoints.length - 1]!;
   }, [trendPoints, selectedPointKey]);
 
   const maxTrendCents = useMemo(() => {
@@ -144,6 +149,15 @@ export default function AccountDashboardScreen(): React.JSX.Element {
     (account.templateType !== 'investment' &&
       account.templateType !== 'debt' &&
       account.templateType !== 'lent');
+  const flowCells = [
+    { label: flowLabels.totalInflow, cents: report.totals.inflowCents, color: theme.colors.income },
+    { label: flowLabels.totalOutflow, cents: report.totals.outflowCents, color: theme.colors.expense },
+    {
+      label: '净流水',
+      cents: report.totals.netCents,
+      color: report.totals.netCents < 0 ? theme.colors.expense : theme.colors.text,
+    },
+  ];
 
   const metaParts = [categoryMeta.label];
   if (!account.includeInTotalAssets) {
@@ -171,10 +185,13 @@ export default function AccountDashboardScreen(): React.JSX.Element {
 
       <ScrollView
         style={styles.flex}
-        contentContainerStyle={{
-          padding: theme.spacing.lg,
-          paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
-        }}
+        contentContainerStyle={[
+          contentContainerLayoutStyle(contentLayout),
+          {
+            padding: theme.spacing.lg,
+            paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
+          },
+        ]}
       >
         <View
           style={[
@@ -254,20 +271,7 @@ export default function AccountDashboardScreen(): React.JSX.Element {
         </View>
 
         <View style={{ marginTop: theme.spacing.lg }}>
-          <View style={[styles.sectionHeader, { marginBottom: 8 }]}>
-            <Text
-              style={{
-                color: theme.colors.textMuted,
-                fontSize: theme.fontSize.xs,
-                fontWeight: theme.fontWeight.semibold,
-              }}
-            >
-              累计统计（全部历史）
-            </Text>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
-              {report.totals.count} 笔
-            </Text>
-          </View>
+          <SectionHeader title="累计统计" right={`${report.totals.count} 笔`} />
           <View
             style={[
               theme.elevation.card,
@@ -279,66 +283,33 @@ export default function AccountDashboardScreen(): React.JSX.Element {
             ]}
           >
             <View style={styles.kpiGrid}>
-              <View style={styles.kpiItem}>
-                <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                  {flowLabels.totalInflow}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={[
-                    styles.tabular,
-                    {
-                      color: theme.colors.income,
-                      fontSize: theme.fontSize.base,
-                      fontWeight: theme.fontWeight.semibold,
-                      marginTop: 2,
-                    },
-                  ]}
+              {flowCells.map((cell) => (
+                <View
+                  key={cell.label}
+                  accessible
+                  accessibilityLabel={`${cell.label} ${maskAmount(cell.cents)}`}
+                  style={styles.kpiItem}
                 >
-                  {maskAmount(report.totals.inflowCents)}
-                </Text>
-              </View>
-              <View style={styles.kpiItem}>
-                <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                  {flowLabels.totalOutflow}
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={[
-                    styles.tabular,
-                    {
-                      color: theme.colors.expense,
-                      fontSize: theme.fontSize.base,
-                      fontWeight: theme.fontWeight.semibold,
-                      marginTop: 2,
-                    },
-                  ]}
-                >
-                  {maskAmount(report.totals.outflowCents)}
-                </Text>
-              </View>
-              <View style={styles.kpiItem}>
-                <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
-                  净流水
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  style={[
-                    styles.tabular,
-                    {
-                      color: report.totals.netCents < 0 ? theme.colors.expense : theme.colors.text,
-                      fontSize: theme.fontSize.base,
-                      fontWeight: theme.fontWeight.semibold,
-                      marginTop: 2,
-                    },
-                  ]}
-                >
-                  {maskAmount(report.totals.netCents)}
-                </Text>
-              </View>
+                  <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}>
+                    {cell.label}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    style={[
+                      styles.tabular,
+                      {
+                        color: cell.color,
+                        fontSize: theme.fontSize.base,
+                        fontWeight: theme.fontWeight.semibold,
+                        marginTop: theme.spacing.xs,
+                      },
+                    ]}
+                  >
+                    {maskAmount(cell.cents)}
+                  </Text>
+                </View>
+              ))}
             </View>
           </View>
         </View>
@@ -398,24 +369,44 @@ export default function AccountDashboardScreen(): React.JSX.Element {
             ]}
           >
             {selectedTrendPoint ? (
-              <View style={[styles.selectedReadout, { marginBottom: theme.spacing.sm }]}>
+              <View
+                style={[
+                  styles.selectedReadout,
+                  { marginBottom: theme.spacing.sm, flexWrap: 'wrap', gap: 8 },
+                ]}
+              >
                 <Text
                   style={[
                     styles.tabular,
                     {
                       color: theme.colors.textSecondary,
-                      fontSize: theme.fontSize.xs,
+                      fontSize: theme.fontSize.sm,
                       fontWeight: theme.fontWeight.semibold,
                     },
                   ]}
                 >
                   {selectedTrendPoint.key}
                 </Text>
-                <Text style={[styles.tabular, { color: theme.colors.income, fontSize: theme.fontSize.xs }]}>
+                <Text style={[styles.tabular, { color: theme.colors.income, fontSize: theme.fontSize.sm }]}>
                   {flowLabels.inflow} {maskAmount(selectedTrendPoint.inflowCents)}
                 </Text>
-                <Text style={[styles.tabular, { color: theme.colors.expense, fontSize: theme.fontSize.xs }]}>
+                <Text style={[styles.tabular, { color: theme.colors.expense, fontSize: theme.fontSize.sm }]}>
                   {flowLabels.outflow} {maskAmount(selectedTrendPoint.outflowCents)}
+                </Text>
+                <Text
+                  style={[
+                    styles.tabular,
+                    {
+                      color:
+                        selectedTrendPoint.inflowCents - selectedTrendPoint.outflowCents < 0
+                          ? theme.colors.expense
+                          : theme.colors.text,
+                      fontSize: theme.fontSize.sm,
+                      fontWeight: theme.fontWeight.semibold,
+                    },
+                  ]}
+                >
+                  净额 {maskAmount(selectedTrendPoint.inflowCents - selectedTrendPoint.outflowCents)}
                 </Text>
               </View>
             ) : null}
@@ -431,20 +422,21 @@ export default function AccountDashboardScreen(): React.JSX.Element {
               contentContainerStyle={isDenseDaily ? { gap: 2, paddingHorizontal: 4 } : undefined}
             >
               <View style={[styles.chartRow, { gap: isDenseDaily ? 2 : 4 }]}>
-                {trendPoints.map((pt) => {
+                {trendPoints.map((pt, index) => {
                   const label = isDenseDaily
                     ? pt.label.replace('日', '')
                     : pt.label.replace('月', '');
                   const selected = selectedTrendPoint?.key === pt.key;
+                  const showLabel = shouldShowDenseAxisLabel(index, trendPoints.length, selected);
                   return (
                     <Pressable
                       key={pt.key}
                       accessibilityRole="button"
                       accessibilityState={{ selected }}
-                      accessibilityLabel={`${pt.key}，${flowLabels.inflow} ${maskAmount(pt.inflowCents)}，${flowLabels.outflow} ${maskAmount(pt.outflowCents)}`}
+                      accessibilityLabel={`${pt.key}，${flowLabels.inflow} ${maskAmount(pt.inflowCents)}，${flowLabels.outflow} ${maskAmount(pt.outflowCents)}，净额 ${maskAmount(pt.inflowCents - pt.outflowCents)}`}
                       onPress={() => {
                         hapticSelection();
-                        setSelectedPointKey((prev) => (prev === pt.key ? null : pt.key));
+                        setSelectedPointKey(pt.key);
                       }}
                       style={[
                         styles.chartCol,
@@ -485,15 +477,16 @@ export default function AccountDashboardScreen(): React.JSX.Element {
                           styles.tabular,
                           {
                             color: selected ? theme.colors.action : theme.colors.textMuted,
-                            fontSize: isDenseDaily ? 9 : theme.fontSize.xs,
+                            fontSize: theme.fontSize.xs,
                             fontWeight: selected
                               ? theme.fontWeight.semibold
                               : theme.fontWeight.regular,
                             marginTop: theme.spacing.sm,
+                            height: 16,
                           },
                         ]}
                       >
-                        {label}
+                        {showLabel ? label : ''}
                       </Text>
                     </Pressable>
                   );
@@ -518,13 +511,13 @@ export default function AccountDashboardScreen(): React.JSX.Element {
 
         <Text
           style={{
-            color: theme.colors.placeholder,
+            color: theme.colors.textMuted,
             fontSize: theme.fontSize.xs,
             marginTop: theme.spacing.lg,
             paddingHorizontal: theme.spacing.xs,
           }}
         >
-          口径：流入 = 收入 + 转入 + 退款入账 + 收到还款；流出 = 支出 + 转出 + 转出还款（含还款手续费）；净流水 = 流入 − 流出。期初余额与未生成记录的平账不参与统计。
+          流入 = 收入 + 转入 + 退款入账 + 收到还款；流出 = 支出 + 转出 + 转出还款（含还款手续费）；净流水 = 流入 − 流出。期初余额与未生成记录的平账不参与统计。退款始终按到账日计入流入，「退款处理」设置只影响看板的支出分类构成。
         </Text>
       </ScrollView>
     </SafeScreen>

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { EmptyState } from '../../../shared/ui/EmptyState';
@@ -82,7 +82,7 @@ export function AnalyticsCategoryRankCard({
                 key={item.categoryId}
                 style={{
                   borderBottomColor: theme.colors.divider,
-                  borderBottomWidth: idx < categoryList.length - 1 ? StyleSheet.hairlineWidth : 0,
+                  borderBottomWidth: idx < categoryList.length - 1 ? 1 : 0,
                 }}
               >
                 <Pressable
@@ -194,7 +194,7 @@ export function AnalyticsCategoryRankCard({
                         style={[
                           styles.progressFill,
                           {
-                            width: `${Math.max(2, Math.min(100, item.percentage))}%`,
+                            width: `${item.totalCents > 0 ? Math.max(2, item.percentage) : 0}%`,
                             backgroundColor: barFillColor,
                             borderRadius: theme.radius.full,
                           },
@@ -232,7 +232,7 @@ export function AnalyticsCategoryRankCard({
                         style={({ pressed }) => [
                           styles.subCatRow,
                           subIdx < item.children.length - 1 && {
-                            borderBottomWidth: StyleSheet.hairlineWidth,
+                            borderBottomWidth: 1,
                             borderBottomColor: theme.colors.divider,
                           },
                           pressed && { opacity: theme.opacity.pressed },
@@ -300,7 +300,7 @@ export function AnalyticsCategoryRankCard({
                       style={({ pressed }) => [
                         styles.viewAllSubBtn,
                         {
-                          borderTopWidth: StyleSheet.hairlineWidth,
+                          borderTopWidth: 1,
                           borderTopColor: theme.colors.divider,
                         },
                         pressed && { opacity: theme.opacity.pressed },

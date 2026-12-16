@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { formatDaySectionTitle } from '../../../shared/date/date';
 import { hapticLight, hapticSelection } from '../../../shared/haptics/haptics';
 import { formatCentsToYuan } from '../../../shared/money/money';
@@ -12,11 +12,43 @@ import type {
   AnalyticsTrendPoint,
   ScopedAnalyticsReport,
 } from '../types';
+import { shouldShowDenseAxisLabel } from '../chart-axis-rules';
 import {
   CHART_BAR_MAX_HEIGHT,
   DAILY_BAR_MAX_HEIGHT,
   analyticsStyles as styles,
 } from './AnalyticsStyles';
+
+/** 共用零轴，超额退款导致的负支出向下画；两端为非零小额保留最小柱高。 */
+function makeBarScale(points: readonly AnalyticsTrendPoint[], dailyKind: AnalyticsKind | null) {
+  const height = dailyKind ? DAILY_BAR_MAX_HEIGHT : CHART_BAR_MAX_HEIGHT;
+  let min = 0;
+  let max = 0;
+  for (const point of points) {
+    if (dailyKind !== 'income') {
+      min = Math.min(min, point.expenseCents);
+      max = Math.max(max, point.expenseCents);
+    }
+    if (dailyKind !== 'expense') max = Math.max(max, point.incomeCents);
+  }
+  const zeroBottom = min < 0
+    ? Math.max(4, Math.min(height - 4, Math.round((-min / (max - min)) * height)))
+    : 0;
+
+  function offset(cents: number): number {
+    if (cents === 0) return 0;
+    return cents < 0
+      ? -Math.round((cents / min) * zeroBottom)
+      : Math.round((cents / max) * (height - zeroBottom));
+  }
+
+  function barStyle(cents: number) {
+    const barHeight = cents === 0 ? 2 : Math.max(4, Math.abs(offset(cents)));
+    return { height: barHeight, bottom: cents < 0 ? zeroBottom - barHeight : zeroBottom };
+  }
+
+  return { min, max, zeroBottom, offset, barStyle };
+}
 
 interface AnalyticsTrendSectionProps {
   scope: AnalyticsScope;
@@ -57,47 +89,31 @@ export function AnalyticsTrendSection({
   const barFillColor = kind === 'expense' ? theme.colors.expense : theme.colors.income;
   const daysCount = isDailyTrend ? (report?.trendPoints.length ?? 0) : 0;
 
-  const maxDailyCents = useMemo(() => {
-    if (!report || report.trendGranularity !== 'day') {
-      return 0;
-    }
-    let peak = 0;
-    for (const pt of report.trendPoints) {
-      const val = kind === 'expense' ? pt.expenseCents : pt.incomeCents;
-      if (val > peak) {
-        peak = val;
-      }
-    }
-    return peak;
-  }, [kind, report]);
-
-  const maxTrendCents = useMemo(() => {
-    if (!report || report.trendGranularity === 'day') {
-      return 0;
-    }
-    let peak = 0;
-    for (const pt of report.trendPoints) {
-      if (pt.expenseCents > peak) peak = pt.expenseCents;
-      if (pt.incomeCents > peak) peak = pt.incomeCents;
-    }
-    return peak;
-  }, [report]);
-
-  const dailyAvgLineBottom = useMemo(() => {
-    if (
-      !isDailyTrend ||
-      kind !== 'expense' ||
-      !report ||
-      report.dailyAvgExpenseCents <= 0 ||
-      maxDailyCents <= 0 ||
-      report.dailyAvgExpenseCents >= maxDailyCents
-    ) {
-      return null;
-    }
-    return Math.round((report.dailyAvgExpenseCents / maxDailyCents) * DAILY_BAR_MAX_HEIGHT);
-  }, [isDailyTrend, kind, maxDailyCents, report]);
+  const scale = useMemo(
+    () => makeBarScale(report?.trendPoints ?? [], isDailyTrend ? kind : null),
+    [isDailyTrend, kind, report]
+  );
+  const zeroLine = scale.zeroBottom > 0 ? (
+    <View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        left: 0,
+        right: 0,
+        bottom: scale.zeroBottom,
+        height: 1,
+        backgroundColor: theme.colors.borderStrong,
+      }}
+    />
+  ) : null;
 
   if (isDailyTrend) {
+    const dailyAvg = kind === 'expense' ? report.dailyAvgExpenseCents : 0;
+    const dailyAvgLineBottom = dailyAvg !== 0 && dailyAvg > scale.min && dailyAvg < scale.max
+      ? scale.zeroBottom + scale.offset(dailyAvg)
+      : null;
+    const hasEntries = (kind === 'expense' ? report.expenseByAccount : report.incomeByAccount).length > 0;
+
     return (
       <View style={{ marginTop: theme.spacing.lg }}>
         <View style={[styles.sectionHeader, { marginBottom: 8 }]}>
@@ -111,8 +127,8 @@ export function AnalyticsTrendSection({
             {kind === 'expense' ? '本月单日支出' : '本月单日收入'}
           </Text>
           <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
-            {kind === 'expense' && (report?.dailyAvgExpenseCents ?? 0) > 0
-              ? `日均 ${money(report?.dailyAvgExpenseCents ?? 0)}`
+            {dailyAvg !== 0
+              ? `日均 ${money(dailyAvg)}`
               : '点按任意日期查看当日拆解'}
           </Text>
         </View>
@@ -128,7 +144,7 @@ export function AnalyticsTrendSection({
             },
           ]}
         >
-          {maxDailyCents <= 0 ? (
+          {!hasEntries ? (
             <View style={styles.dailyEmptyWrap}>
               <Text style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.sm }}>
                 {kind === 'expense' ? '本月暂无单日支出记录' : '本月暂无单日收入记录'}
@@ -169,10 +185,6 @@ export function AnalyticsTrendSection({
                     const val = kind === 'expense' ? pt.expenseCents : pt.incomeCents;
                     const selected = pt.key === effectiveSelectedDayKey;
                     const isToday = pt.key === todayIso;
-                    const barHeight =
-                      val > 0
-                        ? Math.max(4, Math.round((val / maxDailyCents) * DAILY_BAR_MAX_HEIGHT))
-                        : 2;
                     const showTick =
                       selected || dayNum === 1 || dayNum === daysCount || dayNum % 5 === 0;
 
@@ -180,7 +192,7 @@ export function AnalyticsTrendSection({
                       <Pressable
                         key={pt.key}
                         accessibilityRole="button"
-                        accessibilityLabel={`${pt.label}，${kind === 'expense' ? '支出' : '收入'} ${money(Math.max(0, val))}`}
+                        accessibilityLabel={`${pt.label}，${kind === 'expense' ? '支出' : '收入'} ${money(val)}`}
                         accessibilityState={{ selected }}
                         onPress={() => {
                           hapticSelection();
@@ -195,13 +207,14 @@ export function AnalyticsTrendSection({
                         ]}
                       >
                         <View style={styles.dailyBarSlot}>
+                          {zeroLine}
                           <View
                             style={[
                               styles.dailyBar,
+                              scale.barStyle(val),
                               {
-                                height: barHeight,
-                                backgroundColor: val > 0 ? barFillColor : theme.colors.divider,
-                                opacity: val > 0 ? (selected ? 1 : 0.48) : 0.7,
+                                backgroundColor: val !== 0 ? barFillColor : theme.colors.divider,
+                                opacity: val !== 0 ? (selected ? 1 : 0.48) : 0.7,
                               },
                             ]}
                           />
@@ -241,7 +254,7 @@ export function AnalyticsTrendSection({
                     styles.selectedDayPanel,
                     {
                       borderTopColor: theme.colors.divider,
-                      borderTopWidth: StyleSheet.hairlineWidth,
+                      borderTopWidth: 1,
                       marginTop: theme.spacing.sm,
                       paddingTop: theme.spacing.md,
                     },
@@ -306,7 +319,7 @@ export function AnalyticsTrendSection({
                           styles.tabular,
                           {
                             color:
-                              selectedDayPoint.expenseCents > 0
+                              selectedDayPoint.expenseCents !== 0
                                 ? theme.colors.expense
                                 : theme.colors.textMuted,
                             fontSize: theme.fontSize.sm,
@@ -399,17 +412,9 @@ export function AnalyticsTrendSection({
         ]}
       >
         <View style={[styles.chartRow, { gap: isDenseYearTrend ? 2 : 4 }]}>
-          {(report?.trendPoints ?? []).map((pt) => {
-            const expHeight =
-              maxTrendCents > 0 && pt.expenseCents > 0
-                ? Math.max(4, Math.round((pt.expenseCents / maxTrendCents) * CHART_BAR_MAX_HEIGHT))
-                : 2;
-            const incHeight =
-              maxTrendCents > 0 && pt.incomeCents > 0
-                ? Math.max(4, Math.round((pt.incomeCents / maxTrendCents) * CHART_BAR_MAX_HEIGHT))
-                : 2;
-
+          {(report?.trendPoints ?? []).map((pt, index, allPoints) => {
             const compactLabel = isDenseYearTrend ? pt.label.replace('月', '') : pt.label;
+            const showLabel = shouldShowDenseAxisLabel(index, allPoints.length, false);
 
             return (
               <Pressable
@@ -426,23 +431,24 @@ export function AnalyticsTrendSection({
                 ]}
               >
                 <View style={[styles.barsWrap, { gap: isDenseYearTrend ? 1.5 : 3 }]}>
+                  {zeroLine}
                   <View
                     style={[
                       styles.bar,
+                      scale.barStyle(pt.expenseCents),
                       {
                         width: isDenseYearTrend ? 5 : 10,
-                        height: expHeight,
                         backgroundColor:
-                          pt.expenseCents > 0 ? theme.colors.expense : theme.colors.divider,
+                          pt.expenseCents !== 0 ? theme.colors.expense : theme.colors.divider,
                       },
                     ]}
                   />
                   <View
                     style={[
                       styles.bar,
+                      scale.barStyle(pt.incomeCents),
                       {
                         width: isDenseYearTrend ? 5 : 10,
-                        height: incHeight,
                         backgroundColor:
                           pt.incomeCents > 0 ? theme.colors.income : theme.colors.divider,
                       },
@@ -455,13 +461,14 @@ export function AnalyticsTrendSection({
                     styles.tabular,
                     {
                       color: theme.colors.textMuted,
-                      fontSize: isDenseYearTrend ? 11 : theme.fontSize.xs,
+                      fontSize: theme.fontSize.xs,
                       fontWeight: theme.fontWeight.regular,
                       marginTop: theme.spacing.sm,
+                      height: 16,
                     },
                   ]}
                 >
-                  {compactLabel}
+                  {showLabel ? compactLabel : ''}
                 </Text>
               </Pressable>
             );

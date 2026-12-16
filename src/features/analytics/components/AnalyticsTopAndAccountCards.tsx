@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { hapticLight } from '../../../shared/haptics/haptics';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
@@ -66,13 +66,16 @@ export function AnalyticsTopAndAccountCards({
           >
             {topList.map((entry, idx) => {
               const tx = entry.transaction;
-              const title = tx.note.trim() || tx.categoryName || '未分类';
-              const subtitle = `${tx.occurredOn} · ${tx.accountName}`;
+              const title = tx.type === 'refund'
+                ? `退款 · ${tx.categoryName ?? '支出'}`
+                : tx.note.trim() || tx.categoryName || '未分类';
+              const adjusted = entry.effectiveCents !== tx.amountCents;
+              const subtitle = `${adjusted ? '冲减后 · ' : ''}${tx.occurredOn} · ${tx.accountName}`;
               return (
                 <Pressable
                   key={tx.id}
                   accessibilityRole="button"
-                  accessibilityLabel={`查看 ${title} 详情`}
+                  accessibilityLabel={`查看 ${title} 详情，${subtitle}，${money(entry.effectiveCents)}`}
                   onPress={() => {
                     hapticLight();
                     onInspectTransaction(tx);
@@ -80,7 +83,7 @@ export function AnalyticsTopAndAccountCards({
                   style={({ pressed }) => [
                     styles.topTxRow,
                     idx < topList.length - 1 && {
-                      borderBottomWidth: StyleSheet.hairlineWidth,
+                      borderBottomWidth: 1,
                       borderBottomColor: theme.colors.divider,
                     },
                     pressed && { opacity: theme.opacity.pressed },
@@ -187,7 +190,7 @@ export function AnalyticsTopAndAccountCards({
                   {
                     borderBottomColor: theme.colors.divider,
                     borderBottomWidth:
-                      idx < accountList.length - 1 ? StyleSheet.hairlineWidth : 0,
+                      idx < accountList.length - 1 ? 1 : 0,
                   },
                   pressed && { opacity: theme.opacity.pressed },
                 ]}

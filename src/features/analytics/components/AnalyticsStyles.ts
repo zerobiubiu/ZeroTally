@@ -15,13 +15,13 @@ export const analyticsStyles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   periodArrow: {
-    width: 36,
-    height: 36,
+    width: 48,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },
   periodCenterBtn: {
-    minHeight: 36,
+    minHeight: 48,
     paddingHorizontal: 10,
     flexDirection: 'row',
     alignItems: 'center',
