@@ -14,6 +14,7 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useReducedMotion } from '../motion/use-reduced-motion';
 import { AppIcon } from './AppIcon';
 import { useTheme } from '../../theme/theme-context';
 
@@ -55,6 +56,7 @@ export function ConfirmDialog({
   onConfirm,
 }: ConfirmDialogProps): React.JSX.Element | null {
   const { theme } = useTheme();
+  const reducedMotion = useReducedMotion();
   const [scaleAnim] = useState(() => new Animated.Value(0.94));
   const [opacityAnim] = useState(() => new Animated.Value(0));
 
@@ -62,23 +64,27 @@ export function ConfirmDialog({
     if (!visible) {
       return;
     }
-    scaleAnim.setValue(0.94);
+    scaleAnim.setValue(reducedMotion ? 1 : 0.94);
     opacityAnim.setValue(0);
     Animated.parallel([
       Animated.timing(opacityAnim, {
         toValue: 1,
-        duration: 160,
+        duration: reducedMotion ? 120 : 160,
         useNativeDriver: true,
       }),
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        useNativeDriver: true,
-        stiffness: 320,
-        damping: 26,
-        mass: 0.85,
-      }),
+      ...(reducedMotion
+        ? []
+        : [
+            Animated.spring(scaleAnim, {
+              toValue: 1,
+              useNativeDriver: true,
+              stiffness: 320,
+              damping: 26,
+              mass: 0.85,
+            }),
+          ]),
     ]).start();
-  }, [opacityAnim, scaleAnim, visible]);
+  }, [opacityAnim, reducedMotion, scaleAnim, visible]);
 
   if (!visible) {
     return null;
@@ -179,6 +185,7 @@ export function ConfirmDialog({
 
           {error ? (
             <View
+              accessibilityLiveRegion="polite"
               style={[
                 styles.errorBox,
                 {

@@ -52,6 +52,14 @@ export interface SemanticColors {
   warningSubtle: string;
   warningTextOnSubtle: string;
 
+  /** 全局底部提示条（Snackbar/Undo）色板 */
+  toastBg: string;
+  toastText: string;
+  toastAction: string;
+  /** 骨架屏占位色（非文本图形，仅需与卡片表面可辨） */
+  skeleton: string;
+  skeletonHighlight: string;
+
   scrim: string;
 }
 
@@ -69,7 +77,7 @@ export const LIGHT_COLORS: SemanticColors = {
 
   border: PALETTE.neutral[200],
   borderStrong: PALETTE.neutral[300],
-  divider: '#f0f1f3',
+  divider: PALETTE.neutral[200],
 
   action: PALETTE.primary[700],
   onAction: PALETTE.white,
@@ -99,6 +107,12 @@ export const LIGHT_COLORS: SemanticColors = {
   warningSubtle: PALETTE.warning[100],
   warningTextOnSubtle: PALETTE.warning[900],
 
+  toastBg: PALETTE.primary[900],
+  toastText: PALETTE.neutral[50],
+  toastAction: PALETTE.primary[200],
+  skeleton: '#e4e9ef',
+  skeletonHighlight: '#f1f4f8',
+
   scrim: 'rgba(17, 18, 31, 0.5)',
 };
 
@@ -116,7 +130,7 @@ export const DARK_COLORS: SemanticColors = {
 
   border: DARK_PALETTE.neutral[750],
   borderStrong: DARK_PALETTE.neutral[650],
-  divider: 'rgba(237, 242, 247, 0.07)',
+  divider: DARK_PALETTE.neutral[750],
 
   action: DARK_PALETTE.primary[400],
   onAction: DARK_PALETTE.primary[950],
@@ -145,6 +159,12 @@ export const DARK_COLORS: SemanticColors = {
   warning: DARK_PALETTE.warning[400],
   warningSubtle: DARK_PALETTE.warning[900],
   warningTextOnSubtle: DARK_PALETTE.warning[100],
+
+  toastBg: DARK_PALETTE.primary[900],
+  toastText: DARK_PALETTE.primary[50],
+  toastAction: DARK_PALETTE.primary[200],
+  skeleton: '#252c37',
+  skeletonHighlight: '#2f3744',
 
   scrim: 'rgba(4, 7, 12, 0.72)',
 };

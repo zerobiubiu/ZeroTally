@@ -95,7 +95,7 @@ export function AccountDetailMiniCard({
           />
         </View>
         <View style={styles.miniBalanceCol}>
-          <Text numberOfLines={1} style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+          <Text numberOfLines={1} style={{ color: theme.colors.textMuted, fontSize: 12 }}>
             {balanceInfo.caption}
           </Text>
           <Text

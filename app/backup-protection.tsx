@@ -162,7 +162,7 @@ export default function BackupProtectionScreen(): React.JSX.Element {
           <>
             <SectionHeader title={enabled ? '备份加密已开启' : '备份加密未开启'} />
             <SurfaceCard padding="md">
-              <Text style={{ color: theme.colors.text, fontSize: 15, fontWeight: '600' }}>
+              <Text style={{ color: theme.colors.text, fontSize: 16, fontWeight: '600' }}>
                 {enabled
                   ? `独立备份密码 · AES-256-GCM${status.hasDeviceKey ? '' : '（设备密钥缺失）'}`
                   : '当前导出为可读 JSON'}
@@ -289,7 +289,7 @@ export default function BackupProtectionScreen(): React.JSX.Element {
         message="之后导出到本地或上传到云端的备份将以可读 JSON 保存；历史加密文件不会自动解密。"
         icon="lock-open-outline"
         tone="warning"
-        confirmLabel="确认关闭"
+        confirmLabel="关闭备份加密"
         loading={busy}
         error={error}
         onCancel={() => {
@@ -345,6 +345,6 @@ const styles = StyleSheet.create({
     minHeight: 46,
     borderWidth: 1,
     paddingHorizontal: 12,
-    fontSize: 15,
+    fontSize: 16,
   },
 });

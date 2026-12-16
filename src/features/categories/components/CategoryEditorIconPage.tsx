@@ -91,7 +91,7 @@ export function CategoryEditorIconPage({
           >
             选择图标
           </Text>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
             {typeLabel} · 当前：{currentIconLabel}
           </Text>
         </View>
@@ -180,7 +180,7 @@ export function CategoryEditorIconPage({
             >
               {activeGroup.label}
             </Text>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
               {activeGroup.icons.length} 个
             </Text>
             <AppIcon
@@ -190,7 +190,7 @@ export function CategoryEditorIconPage({
             />
           </Pressable>
         ) : (
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: theme.spacing.sm }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: theme.spacing.sm }}>
             找到 {visibleIcons.length} 个匹配图标
           </Text>
         )}
@@ -302,7 +302,7 @@ export function CategoryEditorIconPage({
                           numberOfLines={1}
                           style={{
                             color: selected ? theme.colors.text : theme.colors.textMuted,
-                            fontSize: 9,
+                            fontSize: 12,
                             marginTop: 2,
                           }}
                         >

@@ -244,7 +244,7 @@ export function MortgagePrepaySheet({
           ]}
         >
           <View style={styles.metricRow}>
-            <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 14 }}>
               本次应结清利息（{sim.interestDays} 天）
             </Text>
             <Text style={[styles.tabular, { color: theme.colors.text, fontSize: 14, fontWeight: '600' }]}>
@@ -252,10 +252,10 @@ export function MortgagePrepaySheet({
             </Text>
           </View>
           <View style={styles.metricRow}>
-            <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 14 }}>
               本次总支出（还本 + 结息）
             </Text>
-            <Text style={[styles.tabular, { color: theme.colors.expense, fontSize: 15, fontWeight: '600' }]}>
+            <Text style={[styles.tabular, { color: theme.colors.expense, fontSize: 16, fontWeight: '600' }]}>
               {formatCentsToYuan(sim.totalCashOutCents)}
             </Text>
           </View>
@@ -263,10 +263,10 @@ export function MortgagePrepaySheet({
           <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
 
           <View style={styles.metricRow}>
-            <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 14 }}>
               提前还款后首月（次月）月供
             </Text>
-            <Text style={[styles.tabular, { color: theme.colors.action, fontSize: 16, fontWeight: '700' }]}>
+            <Text style={[styles.tabular, { color: theme.colors.action, fontSize: 16, fontWeight: theme.fontWeight.semibold }]}>
               {sim.paidOff ? '¥0.00（已结清）' : formatCentsToYuan(sim.newFirstMonthPaymentCents)}
             </Text>
           </View>
@@ -281,15 +281,15 @@ export function MortgagePrepaySheet({
           <View style={[styles.divider, { backgroundColor: theme.colors.divider }]} />
 
           <View style={styles.metricRow}>
-            <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 14 }}>
               新剩余本金 / 剩余期数
             </Text>
-            <Text style={[styles.tabular, { color: theme.colors.text, fontSize: 13, fontWeight: '600' }]}>
+            <Text style={[styles.tabular, { color: theme.colors.text, fontSize: 14, fontWeight: '600' }]}>
               {formatCentsToYuan(sim.newRemainingPrincipalCents)} · {sim.newRemainingMonths} 期
             </Text>
           </View>
           <View style={styles.metricRow}>
-            <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 14 }}>
               预计累计节省利息
             </Text>
             <Text style={[styles.tabular, { color: theme.colors.income, fontSize: 14, fontWeight: '600' }]}>
@@ -335,7 +335,7 @@ const styles = StyleSheet.create({
     height: 42,
     borderRadius: 10,
     paddingHorizontal: 12,
-    fontSize: 15,
+    fontSize: 16,
     includeFontPadding: false,
   },
   previewCard: {

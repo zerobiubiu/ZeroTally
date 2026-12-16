@@ -9,9 +9,22 @@ export const DRAG_AUTO_SCROLL_MIN_SPEED = 2.5;
 export const DRAG_AUTO_SCROLL_MAX_SPEED = 14;
 export const DRAG_OVERSCROLL_ALLOWANCE = 16;
 
-/** 账户行固定步距：与 AccountRow 的 minHeight + 上下 paddingVertical 锁定值一致 */
+/** 账户行基准步距（minHeight 72；大字号下按实际测量高度动态计算） */
 export const ACCOUNT_ROW_HEIGHT = 72;
 export const ACCOUNT_DRAG_STRIDE = ACCOUNT_ROW_HEIGHT;
+
+/** 按组内账户行的实际测量高度计算拖拽步距；无有效测量时回退基准 72 */
+export function resolveGroupRowStride(
+  measuredHeights: readonly (number | undefined)[],
+  fallback: number = ACCOUNT_DRAG_STRIDE
+): number {
+  const valid = measuredHeights.filter(
+    (height): height is number => typeof height === 'number' && Number.isFinite(height) && height > 0
+  );
+  if (valid.length === 0) return fallback;
+  const total = valid.reduce((sum, height) => sum + height, 0);
+  return Math.round((total / valid.length) * 10) / 10;
+}
 
 /** 长按激活拖拽的毫秒数（与分类管理一致；不配 minDistance:0，避免 0027 单击误拦截教训） */
 export const ACCOUNT_DRAG_ACTIVATE_AFTER_MS = 260;

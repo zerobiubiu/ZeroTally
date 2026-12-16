@@ -29,6 +29,7 @@ import {
 import { CategoryPickerView } from '../src/features/categories/components/CategoryPickerView';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
+import { useLedgerRowNoteSetting } from '../src/features/settings';
 import { useTransactionListInteractions } from '../src/features/transactions/components/useTransactionListInteractions';
 import { hapticLight } from '../src/shared/haptics/haptics';
 import { AppIcon } from '../src/shared/ui/AppIcon';
@@ -47,6 +48,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
   const { db, revision, notifyChange } = useDatabase();
   const { amountsHidden } = useSecurity();
   const interactions = useTransactionListInteractions();
+  const showRowNote = useLedgerRowNoteSetting(db, revision);
 
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const accountId = firstParam(params.id) ?? '';
@@ -207,59 +209,24 @@ export default function AccountDetailScreen(): React.JSX.Element {
         options={{
           title: account.name,
           headerRight: () => (
-            <View style={styles.headerActions}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="账户对账"
-                hitSlop={8}
-                onPress={() => {
-                  hapticLight();
-                  router.push({
-                    pathname: '/reconciliation',
-                    params: { accountId: account.id },
-                  });
-                }}
-                style={({ pressed }) => [
-                  styles.headerBtn,
-                  pressed && { opacity: theme.opacity.pressed },
-                ]}
-              >
-                <AppIcon name="scale-outline" size={22} color={theme.colors.action} />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="账户看板"
-                hitSlop={8}
-                onPress={() => {
-                  hapticLight();
-                  router.push({
-                    pathname: '/account-dashboard',
-                    params: { accountId: account.id },
-                  });
-                }}
-                style={({ pressed }) => [
-                  styles.headerBtn,
-                  pressed && { opacity: theme.opacity.pressed },
-                ]}
-              >
-                <AppIcon name="bar-chart-outline" size={22} color={theme.colors.action} />
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="编辑账户"
-                hitSlop={8}
-                onPress={() => {
-                  hapticLight();
-                  router.push({ pathname: '/account-form', params: { id: account.id } });
-                }}
-                style={({ pressed }) => [
-                  styles.headerBtn,
-                  pressed && { opacity: theme.opacity.pressed },
-                ]}
-              >
-                <AppIcon name="create-outline" size={22} color={theme.colors.action} />
-              </Pressable>
-            </View>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="账户看板"
+              hitSlop={8}
+              onPress={() => {
+                hapticLight();
+                router.push({
+                  pathname: '/account-dashboard',
+                  params: { accountId: account.id },
+                });
+              }}
+              style={({ pressed }) => [
+                styles.headerBtn,
+                pressed && { opacity: theme.opacity.pressed },
+              ]}
+            >
+              <AppIcon name="bar-chart-outline" size={22} color={theme.colors.action} />
+            </Pressable>
           ),
         }}
       />
@@ -336,6 +303,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
             loadingMoreTx={detail.loadingMoreTx}
             interactions={interactions}
             onToggleDayBalance={detail.toggleDayBalance}
+            showRowNote={showRowNote}
           />
         </Animated.ScrollView>
 

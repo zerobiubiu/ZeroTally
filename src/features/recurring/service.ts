@@ -16,6 +16,7 @@ export {
   undoLastRecurringPosting,
 } from './service/posting';
 export {
+  getPendingRecurringCount,
   getRecurringPostingWarnings,
   listRecurringPlans,
   saveRecurringPlans,

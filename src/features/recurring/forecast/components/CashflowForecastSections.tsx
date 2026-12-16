@@ -58,7 +58,7 @@ export function CashflowSummaryCard({
               amountsHidden
             )}
           </Text>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
             共 {report.annualFixedExpense.items.length} 项启用的固定支出计划
           </Text>
         </View>
@@ -92,7 +92,7 @@ export function CashflowSummaryCard({
             {report.totalNetCents >= 0 ? '+' : '-'}
             {maskSensitiveAmount(formatCentsToYuan(Math.abs(report.totalNetCents)), amountsHidden)}
           </Text>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
             预计收入 {maskSensitiveAmount(formatCentsToYuan(report.totalIncomeCents), amountsHidden)}{' '}
             · 预计支出{' '}
             {maskSensitiveAmount(formatCentsToYuan(report.totalExpenseCents), amountsHidden)}
@@ -150,7 +150,7 @@ export function CashflowForecastCard({
                     <Text
                       style={[
                         styles.tabular,
-                        { color: theme.colors.textMuted, fontSize: 11, marginTop: 2 },
+                        { color: theme.colors.textMuted, fontSize: 12, marginTop: 2 },
                       ]}
                     >
                       收{' '}
@@ -214,12 +214,12 @@ export function CashflowForecastCard({
                               style={{
                                 color: theme.colors.text,
                                 fontSize: 12,
-                                fontWeight: '500',
+                                fontWeight: theme.fontWeight.semibold,
                               }}
                             >
                               {item.name} · {forecastKindLabel(item.kind)}
                             </Text>
-                            <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+                            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
                               {item.occurredOn.slice(5)} ·{' '}
                               {item.direction === 'income' ? '收入' : '支出'}
                             </Text>
@@ -277,12 +277,12 @@ export function CashflowForecastCard({
                       style={{
                         color: theme.colors.text,
                         fontSize: 12,
-                        fontWeight: '500',
+                        fontWeight: theme.fontWeight.semibold,
                       }}
                     >
                       {item.name}
                     </Text>
-                    <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 1 }}>
+                    <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 1 }}>
                       {item.isSubscription
                         ? '订阅'
                         : item.kind === 'mortgage'
@@ -296,7 +296,7 @@ export function CashflowForecastCard({
                       styles.tabular,
                       {
                         color: theme.colors.text,
-                        fontSize: 13,
+                        fontSize: 14,
                         fontWeight: theme.fontWeight.semibold,
                       },
                     ]}
@@ -321,7 +321,7 @@ export function CashflowForecastCard({
         </View>
       ) : null}
 
-      <Text style={{ color: theme.colors.textMuted, fontSize: 11, lineHeight: 17 }}>
+      <Text style={{ color: theme.colors.textMuted, fontSize: 12, lineHeight: 17 }}>
         预测口径：仅统计启用中的周期支出、订阅、月薪与房贷计划，已入账的当前周期不重复计算；房贷按分段利率计划推算，实际金额以银行账单为准。
       </Text>
     </>

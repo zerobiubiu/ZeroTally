@@ -8,8 +8,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { hapticLight } from '../../../shared/haptics/haptics';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { MoneyText } from '../../../shared/ui/MoneyText';
 import { useTheme } from '../../../theme/theme-context';
-import { maskSensitiveAmount } from '../../security/rules';
 import { useSecurity } from '../../security/security-context';
 import type { NetWorthSummary } from '../types';
 
@@ -96,21 +96,16 @@ export function NetWorthCard({ summary, onPressTrend }: NetWorthCardProps): Reac
         </View>
       </View>
 
-      <Text
+      <MoneyText
+        text={formatCentsToYuan(summary.netWorthCents)}
+        amountsHidden={amountsHidden}
+        tone="hero"
+        fontSize={theme.fontSize.hero}
+        kind="balance"
         numberOfLines={1}
         adjustsFontSizeToFit
-        style={[
-          styles.tabular,
-          {
-            color: theme.colors.heroText,
-            fontSize: theme.fontSize.hero,
-            fontWeight: theme.fontWeight.semibold,
-            marginTop: theme.spacing.xs,
-          },
-        ]}
-      >
-        {maskSensitiveAmount(formatCentsToYuan(summary.netWorthCents), amountsHidden)}
-      </Text>
+        style={{ marginTop: theme.spacing.xs }}
+      />
 
       <View
         style={[
@@ -127,42 +122,34 @@ export function NetWorthCard({ summary, onPressTrend }: NetWorthCardProps): Reac
           <Text style={{ color: theme.colors.heroSubtext, fontSize: theme.fontSize.xs }}>
             总资产
           </Text>
-          <Text
+          <MoneyText
+            text={formatCentsToYuan(summary.totalAssetsCents)}
+            amountsHidden={amountsHidden}
+            tone="hero"
+            fontSize={theme.fontSize.lg}
+            kind="balance"
             numberOfLines={1}
             adjustsFontSizeToFit
-            style={[
-              styles.tabular,
-              {
-                color: theme.colors.heroText,
-                fontSize: theme.fontSize.lg,
-                fontWeight: theme.fontWeight.semibold,
-                marginTop: theme.spacing.xs,
-              },
-            ]}
-          >
-            {maskSensitiveAmount(formatCentsToYuan(summary.totalAssetsCents), amountsHidden)}
-          </Text>
+            contextLabel="总资产"
+            style={{ marginTop: theme.spacing.xs }}
+          />
         </View>
 
         <View style={styles.metricCol}>
           <Text style={{ color: theme.colors.heroSubtext, fontSize: theme.fontSize.xs }}>
             总负债
           </Text>
-          <Text
+          <MoneyText
+            text={formatCentsToYuan(summary.totalLiabilitiesCents)}
+            amountsHidden={amountsHidden}
+            tone="hero"
+            fontSize={theme.fontSize.lg}
+            kind="balance"
             numberOfLines={1}
             adjustsFontSizeToFit
-            style={[
-              styles.tabular,
-              {
-                color: theme.colors.heroText,
-                fontSize: theme.fontSize.lg,
-                fontWeight: theme.fontWeight.semibold,
-                marginTop: theme.spacing.xs,
-              },
-            ]}
-          >
-            {maskSensitiveAmount(formatCentsToYuan(summary.totalLiabilitiesCents), amountsHidden)}
-          </Text>
+            contextLabel="总负债"
+            style={{ marginTop: theme.spacing.xs }}
+          />
         </View>
       </View>
 

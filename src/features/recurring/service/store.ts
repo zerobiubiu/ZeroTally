@@ -7,6 +7,7 @@ import type { CreateTransactionInput, Transaction } from '../../transactions/typ
 import {
   evaluateRecurringPostingWarnings,
   getPeriodKeyForDate,
+  isPlanDueForDate,
   parseRecurringPlans,
   RECURRING_PLANS_SETTING_KEY,
 } from '../rules';
@@ -19,6 +20,19 @@ import type {
 export async function listRecurringPlans(db: SqlExecutor): Promise<RecurringPlan[]> {
   const raw = await getAppSetting(db, RECURRING_PLANS_SETTING_KEY);
   return parseRecurringPlans(raw);
+}
+
+/** 只读统计：当前已到执行日且尚未入账的固定支出 / 房贷计划数（供设置抽屉状态摘要） */
+export async function getPendingRecurringCount(
+  db: SqlExecutor,
+  todayIso: string = getTodayIsoDate()
+): Promise<number> {
+  const plans = await listRecurringPlans(db);
+  return plans.filter(
+    (plan) =>
+      (plan.kind === 'fixed_expense' || plan.kind === 'mortgage') &&
+      isPlanDueForDate(plan, todayIso)
+  ).length;
 }
 
 export async function saveRecurringPlans(

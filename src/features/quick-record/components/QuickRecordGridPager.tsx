@@ -307,7 +307,7 @@ export function QuickRecordGridPager({
                                     numberOfLines={1}
                                     style={{
                                       color: theme.colors.textMuted,
-                                      fontSize: 11,
+                                      fontSize: 12,
                                       includeFontPadding: false,
                                     }}
                                   >

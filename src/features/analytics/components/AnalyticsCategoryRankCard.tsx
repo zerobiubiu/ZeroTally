@@ -53,7 +53,7 @@ export function AnalyticsCategoryRankCard({
           分类排行
         </Text>
         {categoryList.length > 0 ? (
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
             点按展开二级或查明细
           </Text>
         ) : null}
@@ -67,7 +67,7 @@ export function AnalyticsCategoryRankCard({
             styles.card,
             {
               backgroundColor: theme.colors.surfaceRaised,
-              borderRadius: 14,
+              borderRadius: 16,
               paddingHorizontal: theme.spacing.lg,
               paddingVertical: theme.spacing.xs,
             },
@@ -251,7 +251,7 @@ export function AnalyticsCategoryRankCard({
                           >
                             {sub.name}
                           </Text>
-                          <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+                          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
                             {sub.count} 笔
                           </Text>
                         </View>
@@ -273,7 +273,7 @@ export function AnalyticsCategoryRankCard({
                               styles.tabular,
                               {
                                 color: theme.colors.textMuted,
-                                fontSize: 11,
+                                fontSize: 12,
                                 marginLeft: 8,
                                 minWidth: 38,
                                 textAlign: 'right',

@@ -316,7 +316,7 @@ export function AppLockOverlay(): React.JSX.Element | null {
                           styles.keyBtn,
                           {
                             backgroundColor: theme.colors.surfaceRaised,
-                            borderRadius: 14,
+                            borderRadius: 16,
                           },
                           (checking || isPinThrottled) && { opacity: theme.opacity.disabled },
                           pressed && { opacity: theme.opacity.pressed },
@@ -327,7 +327,7 @@ export function AppLockOverlay(): React.JSX.Element | null {
                             styles.tabular,
                             {
                               color: theme.colors.text,
-                              fontSize: 22,
+                              fontSize: 24,
                               fontWeight: theme.fontWeight.semibold,
                             },
                           ]}
@@ -349,7 +349,7 @@ export function AppLockOverlay(): React.JSX.Element | null {
                         styles.keyBtn,
                         {
                           backgroundColor: theme.colors.actionSurface,
-                          borderRadius: 14,
+                          borderRadius: 16,
                         },
                         pressed && { opacity: theme.opacity.pressed },
                       ]}
@@ -367,7 +367,7 @@ export function AppLockOverlay(): React.JSX.Element | null {
                     onPress={() => handlePressDigit('0')}
                     style={({ pressed }) => [
                       styles.keyBtn,
-                      { backgroundColor: theme.colors.surfaceRaised, borderRadius: 14 },
+                      { backgroundColor: theme.colors.surfaceRaised, borderRadius: 16 },
                       (checking || isPinThrottled) && { opacity: theme.opacity.disabled },
                       pressed && { opacity: theme.opacity.pressed },
                     ]}
@@ -377,7 +377,7 @@ export function AppLockOverlay(): React.JSX.Element | null {
                         styles.tabular,
                         {
                           color: theme.colors.text,
-                          fontSize: 22,
+                          fontSize: 24,
                           fontWeight: theme.fontWeight.semibold,
                         },
                       ]}
@@ -393,7 +393,7 @@ export function AppLockOverlay(): React.JSX.Element | null {
                     onPress={handleBackspace}
                     style={({ pressed }) => [
                       styles.keyBtn,
-                      { backgroundColor: theme.colors.chipInactive, borderRadius: 14 },
+                      { backgroundColor: theme.colors.chipInactive, borderRadius: 16 },
                       (checking || isPinThrottled || pinDraft.length === 0) && {
                         opacity: theme.opacity.disabled,
                       },
@@ -408,7 +408,7 @@ export function AppLockOverlay(): React.JSX.Element | null {
           ) : (
             <View style={styles.bioOnlySection}>
               {errorText ? (
-                <Text style={{ color: theme.colors.expense, fontSize: 13, marginBottom: 16 }}>
+                <Text style={{ color: theme.colors.expense, fontSize: 14, marginBottom: 16 }}>
                   {errorText}
                 </Text>
               ) : null}
@@ -420,7 +420,7 @@ export function AppLockOverlay(): React.JSX.Element | null {
                   styles.bioBigBtn,
                   {
                     backgroundColor: theme.colors.action,
-                    borderRadius: 14,
+                    borderRadius: 16,
                   },
                   pressed && { opacity: theme.opacity.pressed },
                 ]}

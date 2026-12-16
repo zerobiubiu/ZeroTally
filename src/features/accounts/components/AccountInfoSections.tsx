@@ -262,7 +262,7 @@ export function AccountInfoIdentityCard({
         </View>
 
         <View style={styles.balanceRight}>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
             {balanceInfo.caption}
           </Text>
           <Text
@@ -413,7 +413,7 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     gap: 10,
   },
-  infoLabel: { width: 82, fontSize: 13 },
+  infoLabel: { width: 82, fontSize: 14 },
   infoValue: { flex: 1, fontSize: 14 },
   emptyInfoWrap: {
     alignItems: 'center',

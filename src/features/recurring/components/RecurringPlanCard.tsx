@@ -79,7 +79,7 @@ export function RecurringPlanCard({
     <View
       style={[
         styles.planCard,
-        { backgroundColor: theme.colors.surfaceRaised, borderRadius: 14 },
+        { backgroundColor: theme.colors.surfaceRaised, borderRadius: 16 },
       ]}
     >
       <View style={styles.planTop}>
@@ -94,7 +94,7 @@ export function RecurringPlanCard({
               <Text
                 style={{
                   color: theme.colors.actionTextOnSubtle,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: theme.fontWeight.semibold,
                 }}
               >
@@ -149,7 +149,7 @@ export function RecurringPlanCard({
                   ? maskSensitiveAmount(`+${formatCentsToYuan(plan.amountCents)}`, amountsHidden)
                   : maskSensitiveAmount(formatCentsToYuan(plan.amountCents), amountsHidden)}
           </Text>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
             {plan.kind === 'mortgage'
               ? '下期月供'
               : plan.kind === 'credit_card' && cardStatus

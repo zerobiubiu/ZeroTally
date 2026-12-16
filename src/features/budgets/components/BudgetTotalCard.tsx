@@ -134,7 +134,10 @@ export function BudgetTotalCard({
                   ]}
                 >
                   {dailyAllowance.remainingCents < 0
-                    ? '本月预算已超支，今日可用 ¥0.00'
+                    ? `本月超出预算 ${maskSensitiveAmount(
+                        formatCentsToYuan(Math.abs(dailyAllowance.remainingCents)),
+                        amountsHidden
+                      )} · 距月底还有 ${dailyAllowance.daysLeft} 天`
                     : `本月剩余 ${dailyAllowance.daysLeft} 天 · 今日可用 ${maskSensitiveAmount(
                         formatCentsToYuan(dailyAllowance.dailyAvailableCents),
                         amountsHidden
@@ -148,7 +151,7 @@ export function BudgetTotalCard({
         <InsetDivider />
 
         <View style={styles.warnRow}>
-          <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>预警阈值</Text>
+          <Text style={{ color: theme.colors.textSecondary, fontSize: 14 }}>预警阈值</Text>
           <View style={styles.warnChips}>
             {WARN_OPTIONS.map((pct) => (
               <OptionChip

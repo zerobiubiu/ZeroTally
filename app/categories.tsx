@@ -43,6 +43,7 @@ import { AppIcon } from '../src/shared/ui/AppIcon';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SlidingSegmentedControl } from '../src/shared/ui/SlidingSegmentedControl';
+import { useToast } from '../src/shared/ui/ToastProvider';
 import { useTheme } from '../src/theme/theme-context';
 
 const CATEGORY_TYPE_OPTIONS: readonly { value: CategoryType; label: string }[] = [
@@ -54,6 +55,7 @@ export default function CategoriesScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { db, revision, notifyChange } = useDatabase();
+  const { showToast } = useToast();
 
   const [type, setType] = useState<CategoryType>('expense');
   const [categories, setCategories] = useState<Category[]>([]);
@@ -258,14 +260,36 @@ export default function CategoriesScreen(): React.JSX.Element {
       try {
         if (cat.isArchived) {
           await restoreCategory(db, cat.id);
+          notifyChange();
+          hapticSuccess();
+          showToast({ message: '已启用该分类', durationMs: 2200 });
         } else {
           await archiveCategory(db, cat.id);
           if (cat.parentId === null) {
             setExpandedRootIds((prev) => ({ ...prev, [cat.id]: false }));
           }
+          notifyChange();
+          hapticSuccess();
+          showToast({
+            message: '已归档该分类',
+            actionLabel: '撤销',
+            durationMs: 4500,
+            onAction: async () => {
+              try {
+                await restoreCategory(db, cat.id);
+                notifyChange();
+                showToast({ message: '已恢复该分类', durationMs: 2200 });
+              } catch (err) {
+                hapticWarning();
+                showToast({
+                  message: err instanceof Error ? err.message : '恢复分类失败',
+                  tone: 'warning',
+                  durationMs: 4000,
+                });
+              }
+            },
+          });
         }
-        notifyChange();
-        hapticSuccess();
       } catch (err) {
         hapticWarning();
         setNoticeDialog({
@@ -276,7 +300,7 @@ export default function CategoriesScreen(): React.JSX.Element {
         });
       }
     },
-    [db, notifyChange],
+    [db, notifyChange, showToast],
   );
 
   const handleRequestDelete = useCallback(

@@ -58,7 +58,7 @@ export function AnalyticsTopAndAccountCards({
               styles.card,
               {
                 backgroundColor: theme.colors.surfaceRaised,
-                borderRadius: 14,
+                borderRadius: 16,
                 paddingHorizontal: theme.spacing.lg,
                 paddingVertical: theme.spacing.xs,
               },
@@ -124,7 +124,7 @@ export function AnalyticsTopAndAccountCards({
                       numberOfLines={1}
                       style={[
                         styles.tabular,
-                        { color: theme.colors.textMuted, fontSize: 11, marginTop: 2 },
+                        { color: theme.colors.textMuted, fontSize: 12, marginTop: 2 },
                       ]}
                     >
                       {subtitle}
@@ -170,7 +170,7 @@ export function AnalyticsTopAndAccountCards({
               styles.card,
               {
                 backgroundColor: theme.colors.surfaceRaised,
-                borderRadius: 14,
+                borderRadius: 16,
                 paddingHorizontal: theme.spacing.lg,
                 paddingVertical: theme.spacing.xs,
               },

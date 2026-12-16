@@ -161,6 +161,7 @@ export function AccountFormManageSection({
       </View>
       {manageError ? (
         <Text
+          accessibilityLiveRegion="polite"
           style={{
             color: theme.colors.expenseTextOnSubtle,
             fontSize: theme.fontSize.xs,
@@ -206,6 +207,7 @@ export function AccountFormFooterBar({
     >
       {formError ? (
         <View
+          accessibilityLiveRegion="polite"
           style={[
             styles.errorBanner,
             {

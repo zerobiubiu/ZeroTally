@@ -103,7 +103,7 @@ export default function AboutScreen(): React.JSX.Element {
               backgroundColor: theme.colors.heroBg,
               borderColor: theme.colors.heroDivider,
               borderWidth: theme.mode === 'dark' ? theme.borderWidth.hairline : 0,
-              borderRadius: 14,
+              borderRadius: 16,
               paddingVertical: theme.spacing.xl,
               paddingHorizontal: theme.spacing.lg,
             },
@@ -114,7 +114,7 @@ export default function AboutScreen(): React.JSX.Element {
               styles.logoBadge,
               {
                 backgroundColor: theme.colors.surfaceRaised,
-                borderRadius: 14,
+                borderRadius: 16,
               },
             ]}
           >

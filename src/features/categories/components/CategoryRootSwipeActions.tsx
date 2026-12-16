@@ -102,7 +102,7 @@ export function CategoryRootSwipeActions({
                 <Text
                   style={{
                     color: action.fg,
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: theme.fontWeight.semibold,
                     marginTop: 2,
                   }}

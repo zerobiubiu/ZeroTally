@@ -62,21 +62,23 @@ export function RecordTopBar({
         </View>
 
         <View style={[styles.topBar, { paddingHorizontal: theme.spacing.sm }]}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="关闭"
-            onPress={() => {
-              hapticLight();
-              onClose();
-            }}
-            hitSlop={8}
-            style={({ pressed }) => [
-              styles.topIconBtn,
-              pressed && { opacity: theme.opacity.pressed },
-            ]}
-          >
-            <AppIcon name="close" size={24} color={theme.colors.text} />
-          </Pressable>
+          <View style={styles.sideSlot}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="关闭"
+              onPress={() => {
+                hapticLight();
+                onClose();
+              }}
+              hitSlop={8}
+              style={({ pressed }) => [
+                styles.topIconBtn,
+                pressed && { opacity: theme.opacity.pressed },
+              ]}
+            >
+              <AppIcon name="close" size={24} color={theme.colors.text} />
+            </Pressable>
+          </View>
 
           <View style={styles.tabGroup}>
             {TYPE_TABS.map((tab) => {
@@ -90,6 +92,7 @@ export function RecordTopBar({
                   style={styles.tabItem}
                 >
                   <Text
+                    maxFontSizeMultiplier={1.25}
                     style={{
                       color: selected ? theme.colors.text : theme.colors.textMuted,
                       fontSize: theme.fontSize.base,
@@ -112,38 +115,38 @@ export function RecordTopBar({
             })}
           </View>
 
-          {isEditing ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="删除记录"
-              onPress={onDelete}
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.topIconBtn,
-                pressed && { opacity: theme.opacity.pressed },
-              ]}
-            >
-              <AppIcon name="trash-outline" size={21} color={theme.colors.expense} />
-            </Pressable>
-          ) : txType !== 'transfer' ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="分类管理"
-              onPress={() => {
-                hapticLight();
-                onOpenCategories();
-              }}
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.topIconBtn,
-                pressed && { opacity: theme.opacity.pressed },
-              ]}
-            >
-              <AppIcon name="options-outline" size={22} color={theme.colors.textSecondary} />
-            </Pressable>
-          ) : (
-            <View style={styles.topIconBtn} />
-          )}
+          <View style={[styles.sideSlot, styles.sideSlotRight]}>
+            {isEditing ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="删除记录"
+                onPress={onDelete}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.topIconBtn,
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
+              >
+                <AppIcon name="trash-outline" size={21} color={theme.colors.expense} />
+              </Pressable>
+            ) : (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="分类管理"
+                onPress={() => {
+                  hapticLight();
+                  onOpenCategories();
+                }}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.topIconBtn,
+                  pressed && { opacity: theme.opacity.pressed },
+                ]}
+              >
+                <AppIcon name="options-outline" size={22} color={theme.colors.textSecondary} />
+              </Pressable>
+            )}
+          </View>
         </View>
       </View>
     </GestureDetector>
@@ -162,10 +165,17 @@ const styles = StyleSheet.create({
     height: 48,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
   },
+  sideSlot: { width: 44, alignItems: 'flex-start' },
+  sideSlotRight: { alignItems: 'flex-end' },
   topIconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  tabGroup: { flexDirection: 'row', alignItems: 'center', gap: 24 },
+  tabGroup: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 24,
+  },
   tabItem: { minHeight: 44, paddingHorizontal: 4, alignItems: 'center', justifyContent: 'center' },
   tabIndicator: { width: 24, height: 3, marginTop: 4 },
 });

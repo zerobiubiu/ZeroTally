@@ -77,7 +77,7 @@ export function ReconciliationRecordsSection({
             </Text>
             <View style={[styles.metricsRow, { marginTop: 10 }]}>
               <View style={styles.flex}>
-                <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>账面余额</Text>
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>账面余额</Text>
                 <Text
                   style={[
                     styles.tabular,
@@ -93,7 +93,7 @@ export function ReconciliationRecordsSection({
                 </Text>
               </View>
               <View style={styles.flex}>
-                <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>实际余额</Text>
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>实际余额</Text>
                 <Text
                   style={[
                     styles.tabular,
@@ -112,7 +112,7 @@ export function ReconciliationRecordsSection({
                 </Text>
               </View>
               <View style={styles.flex}>
-                <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>差额</Text>
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>差额</Text>
                 <Text
                   style={[
                     styles.tabular,
@@ -165,7 +165,7 @@ export function ReconciliationRecordsSection({
           <Text
             style={{
               color: theme.colors.textMuted,
-              fontSize: 13,
+              fontSize: 14,
               padding: 14,
               lineHeight: 19,
             }}
@@ -187,8 +187,8 @@ export function ReconciliationRecordsSection({
                       numberOfLines={1}
                       style={{
                         color: theme.colors.text,
-                        fontSize: 13,
-                        fontWeight: '500',
+                        fontSize: 14,
+                        fontWeight: theme.fontWeight.semibold,
                       }}
                     >
                       {TX_TYPE_LABELS[tx.type]} ·{' '}
@@ -198,7 +198,7 @@ export function ReconciliationRecordsSection({
                       numberOfLines={1}
                       style={{
                         color: theme.colors.textMuted,
-                        fontSize: 11,
+                        fontSize: 12,
                         marginTop: 2,
                       }}
                     >
@@ -214,7 +214,7 @@ export function ReconciliationRecordsSection({
                       styles.tabular,
                       {
                         color: delta >= 0 ? theme.colors.income : theme.colors.expense,
-                        fontSize: 13,
+                        fontSize: 14,
                         fontWeight: theme.fontWeight.semibold,
                       },
                     ]}
@@ -242,7 +242,7 @@ export function ReconciliationRecordsSection({
       <SectionHeader title={`对账历史${history.length > 0 ? ` (${history.length})` : ''}`} />
       <SurfaceCard>
         {history.length === 0 ? (
-          <Text style={{ color: theme.colors.textMuted, fontSize: 13, padding: 14 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 14, padding: 14 }}>
             还没有对账记录。保存首次对账后，这里会保留每次核对的账面、实际与差额。
           </Text>
         ) : (
@@ -250,13 +250,13 @@ export function ReconciliationRecordsSection({
             <View key={record.id}>
               <View style={styles.historyRow}>
                 <View style={styles.flex}>
-                  <Text style={{ color: theme.colors.text, fontSize: 13, fontWeight: '500' }}>
+                  <Text style={{ color: theme.colors.text, fontSize: 14, fontWeight: theme.fontWeight.semibold }}>
                     {formatLocalDateTime(record.checkedAt)}
                   </Text>
                   <Text
                     style={[
                       styles.tabular,
-                      { color: theme.colors.textMuted, fontSize: 11, marginTop: 2 },
+                      { color: theme.colors.textMuted, fontSize: 12, marginTop: 2 },
                     ]}
                   >
                     账面{' '}
@@ -277,7 +277,7 @@ export function ReconciliationRecordsSection({
                     styles.tabular,
                     {
                       color: record.deltaCents === 0 ? theme.colors.action : theme.colors.text,
-                      fontSize: 13,
+                      fontSize: 14,
                       fontWeight: theme.fontWeight.semibold,
                     },
                   ]}

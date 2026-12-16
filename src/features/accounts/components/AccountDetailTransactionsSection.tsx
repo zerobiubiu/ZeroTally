@@ -23,6 +23,7 @@ interface AccountDetailTransactionsSectionProps {
   loadingMoreTx: boolean;
   interactions: TransactionListInteractions;
   onToggleDayBalance: (day: string) => void;
+  showRowNote?: boolean;
 }
 
 /**
@@ -40,6 +41,7 @@ export function AccountDetailTransactionsSection({
   loadingMoreTx,
   interactions,
   onToggleDayBalance,
+  showRowNote = true,
 }: AccountDetailTransactionsSectionProps): React.JSX.Element {
   const { theme } = useTheme();
   const maskAmount = (cents: number) =>
@@ -170,6 +172,7 @@ export function AccountDetailTransactionsSection({
                   onSwipeClose={interactions.handleSwipeClose}
                   pressMenuControls={interactions.pressMenuControls}
                   showDivider={idx < section.items.length - 1}
+                  showNote={showRowNote}
                 />
               ))}
             </View>

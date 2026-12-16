@@ -457,7 +457,7 @@ export function AccountDetailHeroCard({
             >
               <View style={styles.cycleAmountsRow}>
                 <View style={styles.flex}>
-                  <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>本期消费净额</Text>
+                  <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>本期消费净额</Text>
                   <Text
                     style={[
                       styles.tabular,
@@ -472,7 +472,7 @@ export function AccountDetailHeroCard({
                   </Text>
                 </View>
                 <View style={styles.flex}>
-                  <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>剩余待还</Text>
+                  <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>剩余待还</Text>
                   <Text
                     style={[
                       styles.tabular,
@@ -492,12 +492,12 @@ export function AccountDetailHeroCard({
               <View style={styles.cycleFooterRow}>
                 <Text
                   numberOfLines={1}
-                  style={{ color: theme.colors.textMuted, fontSize: 11, flex: 1 }}
+                  style={{ color: theme.colors.textMuted, fontSize: 12, flex: 1 }}
                 >
                   {formatStatementDayRuleLabel(account.statementDayRule)}
                 </Text>
                 <View style={styles.cycleDetailLink}>
-                  <Text style={{ color: theme.colors.textSecondary, fontSize: 11 }}>账期详情</Text>
+                  <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>账期详情</Text>
                   <AppIcon name="chevron-forward" size={12} color={theme.colors.textMuted} />
                 </View>
               </View>

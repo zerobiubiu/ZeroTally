@@ -291,7 +291,7 @@ function SubCategoryDrawer({
                     minimumFontScale={0.85}
                     style={{
                       color: selected ? theme.colors.text : theme.colors.textSecondary,
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
                       marginTop: 3,
                       textAlign: 'center',

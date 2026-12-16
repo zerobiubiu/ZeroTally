@@ -72,6 +72,8 @@ interface RecordKeypadProps {
   includeBottomInset?: boolean;
   /** 可选：覆写主保存按钮无障碍文案 */
   saveAccessibilityLabel?: string;
+  /** 可选：当前分类近 30 天高频备注胶囊（聚焦备注输入时展示） */
+  noteSuggestions?: readonly string[];
 }
 
 export function RecordKeypad({
@@ -108,6 +110,7 @@ export function RecordKeypad({
   forceClearSecondary = false,
   includeBottomInset = true,
   saveAccessibilityLabel = '保存账目',
+  noteSuggestions = [],
 }: RecordKeypadProps): React.JSX.Element {
   const { theme } = useTheme();
   const noteInputRef = useRef<ComponentRef<typeof TextInput>>(null);
@@ -175,6 +178,7 @@ export function RecordKeypad({
         previewCents={previewCents}
         selectedCategoryLabel={selectedCategoryLabel}
         formError={formError}
+        noteSuggestions={noteSuggestions}
       />
 
       {/* 全场景统一融合条：左侧横向直选账户卡片（支出/收入/转账/还款统一）+ 可选右侧固定日期按钮 */}

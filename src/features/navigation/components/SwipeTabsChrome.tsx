@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, type ComposedGesture, type PanGesture } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hapticLight } from '../../../shared/haptics/haptics';
+import { useReducedMotion } from '../../../shared/motion/use-reduced-motion';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { SlidingSegmentedControl } from '../../../shared/ui/SlidingSegmentedControl';
 import { useTheme } from '../../../theme/theme-context';
@@ -141,6 +142,7 @@ export function SwipeTabsTopBar({
             height={38}
             minSegmentWidth={46}
             textSize="xs"
+            maxFontSizeMultiplier={1.25}
           />
         </Animated.View>
 
@@ -204,9 +206,49 @@ export function SwipeTabsBottomBar({
 }): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const reducedMotion = useReducedMotion();
   const bottomInset = Math.max(insets.bottom, theme.spacing.xs);
   const barTotalHeight = TAB_BAR_BODY_HEIGHT + bottomInset;
   const containerHeight = barTotalHeight + TAB_FAB_PROTRUSION;
+
+  const [showSwipeHint, setShowSwipeHint] = useState(true);
+  const [hintOpacity] = useState(() => new Animated.Value(0));
+  const [hintTranslateY] = useState(() => new Animated.Value(8));
+
+  useEffect(() => {
+    let cancelled = false;
+    let animation: Animated.CompositeAnimation;
+    if (reducedMotion) {
+      hintTranslateY.setValue(0);
+      animation = Animated.sequence([
+        Animated.timing(hintOpacity, { toValue: 1, duration: 120, useNativeDriver: true }),
+        Animated.delay(900),
+        Animated.timing(hintOpacity, { toValue: 0, duration: 120, useNativeDriver: true }),
+      ]);
+    } else {
+      const upwardPulse = (): Animated.CompositeAnimation[] => [
+        Animated.parallel([
+          Animated.timing(hintOpacity, { toValue: 1, duration: 160, useNativeDriver: true }),
+          Animated.timing(hintTranslateY, { toValue: -2, duration: 220, useNativeDriver: true }),
+        ]),
+        Animated.parallel([
+          Animated.timing(hintOpacity, { toValue: 0, duration: 300, useNativeDriver: true }),
+          Animated.timing(hintTranslateY, { toValue: -14, duration: 300, useNativeDriver: true }),
+        ]),
+        Animated.timing(hintTranslateY, { toValue: 8, duration: 0, useNativeDriver: true }),
+      ];
+      animation = Animated.sequence([...upwardPulse(), ...upwardPulse()]);
+    }
+    animation.start(({ finished }) => {
+      if (finished && !cancelled) {
+        setShowSwipeHint(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+      animation.stop();
+    };
+  }, [hintOpacity, hintTranslateY, reducedMotion]);
 
   const renderTabButton = (routeName: 'index' | 'assets'): React.JSX.Element => {
     const isFocused = activeRouteName === routeName;
@@ -223,20 +265,36 @@ export function SwipeTabsBottomBar({
         accessibilityRole="tab"
         accessibilityLabel={meta.label}
         accessibilityState={{ selected: isFocused }}
-        onPress={() => onPressTab(routeName)}
+        onPress={() => {
+          if (!isFocused) {
+            hapticLight();
+          }
+          onPressTab(routeName);
+        }}
         style={({ pressed }) => [
           styles.tabItem,
           { height: TAB_BAR_BODY_HEIGHT },
           pressed && { opacity: theme.opacity.pressed },
         ]}
       >
-        <AppIcon name={isFocused ? meta.activeIcon : meta.icon} size={20} color={color} />
+        <View
+          style={[
+            styles.tabIconWrap,
+            isFocused && {
+              backgroundColor: theme.colors.actionSurface,
+              borderRadius: theme.radius.full,
+            },
+          ]}
+        >
+          <AppIcon name={isFocused ? meta.activeIcon : meta.icon} size={20} color={color} />
+        </View>
         <Text
+          maxFontSizeMultiplier={1.25}
           style={{
             color,
             fontSize: theme.fontSize.xs,
             fontWeight: isFocused ? theme.fontWeight.semibold : theme.fontWeight.regular,
-            marginTop: 2,
+            marginTop: 1,
           }}
         >
           {meta.label}
@@ -275,6 +333,17 @@ export function SwipeTabsBottomBar({
           {renderTabButton('index')}
 
           <View pointerEvents="box-none" style={styles.centerSlot}>
+            {showSwipeHint ? (
+              <Animated.View
+                pointerEvents="none"
+                style={[
+                  styles.swipeUpHint,
+                  { opacity: hintOpacity, transform: [{ translateY: hintTranslateY }] },
+                ]}
+              >
+                <AppIcon name="arrow-up" size={18} color={theme.colors.action} />
+              </Animated.View>
+            ) : null}
             <GestureDetector gesture={fabRadialPanGesture}>
               <Pressable
                 accessibilityRole="button"
@@ -287,9 +356,14 @@ export function SwipeTabsBottomBar({
                     width: TAB_FAB_OUTER_SIZE,
                     height: TAB_FAB_OUTER_SIZE,
                     borderRadius: theme.radius.full,
-                    backgroundColor: theme.colors.surface,
+                    backgroundColor: theme.colors.surfaceRaised,
+                    borderColor: theme.colors.border,
+                    borderWidth: theme.borderWidth.hairline,
                   },
-                  pressed && { transform: [{ scale: 0.96 }] },
+                  pressed &&
+                    (reducedMotion
+                      ? { opacity: theme.opacity.pressed }
+                      : { transform: [{ scale: 0.96 }] }),
                 ]}
               >
                 <View
@@ -309,6 +383,7 @@ export function SwipeTabsBottomBar({
               </Pressable>
             </GestureDetector>
             <Text
+              maxFontSizeMultiplier={1.25}
               style={{
                 color: theme.colors.action,
                 fontSize: theme.fontSize.xs,
@@ -352,7 +427,21 @@ const styles = StyleSheet.create({
   barBackdrop: { position: 'absolute', left: 0, right: 0, bottom: 0 },
   itemsRow: { flexDirection: 'row', alignItems: 'flex-end' },
   tabItem: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  tabIconWrap: {
+    width: 48,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   centerSlot: { width: 96, alignItems: 'center', justifyContent: 'flex-end' },
+  swipeUpHint: {
+    position: 'absolute',
+    top: -20,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   fabOuterRing: { alignItems: 'center', justifyContent: 'center' },
   fabInner: { alignItems: 'center', justifyContent: 'center' },
 });

@@ -52,6 +52,8 @@ import {
 } from '../src/shared/money/money';
 import { BottomSheet, type BottomSheetHandle } from '../src/shared/ui/BottomSheet';
 import { Button } from '../src/shared/ui/Button';
+import { contentContainerLayoutStyle } from '../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../src/shared/layout/use-content-width';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SectionHeader } from '../src/shared/ui/SectionHeader';
 import { SettingSwitchRow } from '../src/shared/ui/SettingRow';
@@ -65,6 +67,7 @@ type EditBudgetTarget =
 export default function BudgetsScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const { db, revision, notifyChange } = useDatabase();
   const { amountsHidden } = useSecurity();
 
@@ -270,10 +273,13 @@ export default function BudgetsScreen(): React.JSX.Element {
 
       <ScrollView
         style={styles.flex}
-        contentContainerStyle={{
-          padding: 16,
-          paddingBottom: Math.max(insets.bottom, 16) + 24,
-        }}
+        contentContainerStyle={[
+          contentContainerLayoutStyle(contentLayout),
+          {
+            padding: 16,
+            paddingBottom: Math.max(insets.bottom, 16) + 24,
+          },
+        ]}
       >
         {!loaded ? (
           <View style={styles.center}>
@@ -294,7 +300,10 @@ export default function BudgetsScreen(): React.JSX.Element {
             </SurfaceCard>
 
             {pageError ? (
-              <Text style={{ color: theme.colors.expense, fontSize: 12, marginTop: 10 }}>
+              <Text
+                accessibilityLiveRegion="polite"
+                style={{ color: theme.colors.expense, fontSize: 12, marginTop: 10 }}
+              >
                 {pageError}
               </Text>
             ) : null}
@@ -326,7 +335,7 @@ export default function BudgetsScreen(): React.JSX.Element {
                     <Text
                       style={{
                         color: theme.colors.textMuted,
-                        fontSize: 13,
+                        fontSize: 14,
                         padding: 16,
                       }}
                     >
@@ -455,8 +464,8 @@ const styles = StyleSheet.create({
   },
   amountInput: {
     flex: 1,
-    fontSize: 22,
-    fontWeight: '700',
+    fontSize: 24,
+    fontWeight: '600',
     includeFontPadding: false,
   },
   sheetFooter: {

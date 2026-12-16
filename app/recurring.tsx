@@ -309,7 +309,7 @@ export default function RecurringPlansScreen(): React.JSX.Element {
         message={`将删除「${undoTarget?.name ?? ''}」最近一次入账流水，并恢复账户余额与房贷剩余本金/期数。`}
         icon="arrow-undo-outline"
         tone="warning"
-        confirmLabel="确认撤回"
+        confirmLabel="撤回本期入账"
         onCancel={() => setUndoTarget(null)}
         onConfirm={() => void handleConfirmUndo()}
       />
@@ -320,7 +320,7 @@ export default function RecurringPlansScreen(): React.JSX.Element {
         message={`删除「${deleteTarget?.name ?? ''}」仅停止后续计划，不会删除已入账的历史流水。`}
         icon="trash-outline"
         tone="destructive"
-        confirmLabel="确认删除"
+        confirmLabel="删除这项计划"
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void handleConfirmDelete()}
       />

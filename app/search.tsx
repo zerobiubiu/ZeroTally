@@ -13,6 +13,7 @@ import { listCategories } from '../src/features/categories/service';
 import type { Category } from '../src/features/categories/types';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
+import { useLedgerRowNoteSetting } from '../src/features/settings';
 import {
   SearchFilterSheet,
   type SearchFilterValues,
@@ -119,6 +120,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
   const loadedCountRef = useRef(0);
   const loadingMoreRef = useRef(false);
   const { amountsHidden } = useSecurity();
+  const showRowNote = useLedgerRowNoteSetting(db, revision);
   const interactions = useTransactionListInteractions();
 
   useEffect(() => {
@@ -444,10 +446,10 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
                   styles.itemShell,
                   {
                     backgroundColor: theme.colors.surfaceRaised,
-                    borderTopLeftRadius: row.isFirstInDay ? 14 : 0,
-                    borderTopRightRadius: row.isFirstInDay ? 14 : 0,
-                    borderBottomLeftRadius: row.isLastInDay ? 14 : 0,
-                    borderBottomRightRadius: row.isLastInDay ? 14 : 0,
+                    borderTopLeftRadius: row.isFirstInDay ? 16 : 0,
+                    borderTopRightRadius: row.isFirstInDay ? 16 : 0,
+                    borderBottomLeftRadius: row.isLastInDay ? 16 : 0,
+                    borderBottomRightRadius: row.isLastInDay ? 16 : 0,
                   },
                 ]}
               >
@@ -463,6 +465,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
                   onSwipeClose={interactions.handleSwipeClose}
                   pressMenuControls={interactions.pressMenuControls}
                   showDivider={!row.isLastInDay || Boolean(noteSnippet)}
+                  showNote={showRowNote}
                 />
                 {noteSnippet ? (
                   <Text

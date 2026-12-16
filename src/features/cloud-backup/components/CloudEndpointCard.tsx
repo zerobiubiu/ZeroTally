@@ -49,7 +49,7 @@ function StatusPill({
 
   return (
     <View style={[styles.pill, { backgroundColor: bg, borderRadius: theme.radius.full }]}>
-      <Text style={{ color: fg, fontSize: 11, fontWeight: theme.fontWeight.semibold }}>
+      <Text style={{ color: fg, fontSize: 12, fontWeight: theme.fontWeight.semibold }}>
         {label}
       </Text>
     </View>

@@ -1,6 +1,6 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 单账户统计看板二级页：由账户详情标题栏右上角「看板」按钮进入
+ * - 单账户统计看板二级页：由账户详情标题栏右上角看板图标进入
  * - 趋势窗口：近 30 天逐日 / 近 12 月逐月切换（自绘 View 柱图），全部只读 SQL 聚合
  */
 import { Stack, useLocalSearchParams } from 'expo-router';
@@ -264,7 +264,7 @@ export default function AccountDashboardScreen(): React.JSX.Element {
             >
               累计统计（全部历史）
             </Text>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
               {report.totals.count} 笔
             </Text>
           </View>

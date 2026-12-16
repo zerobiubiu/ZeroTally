@@ -53,7 +53,7 @@ export function AssetTrendInsightsCard({
         styles.card,
         {
           backgroundColor: theme.colors.surfaceRaised,
-          borderRadius: 14,
+          borderRadius: 16,
           padding: theme.spacing.lg,
           marginTop: theme.spacing.lg,
         },
@@ -166,7 +166,7 @@ export function AssetTrendInsightsCard({
                 styles.tabular,
                 {
                   color: theme.colors.text,
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: theme.fontWeight.semibold,
                 },
               ]}
@@ -185,7 +185,7 @@ export function AssetTrendInsightsCard({
                 styles.tabular,
                 {
                   color: theme.colors.text,
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight: theme.fontWeight.semibold,
                 },
               ]}

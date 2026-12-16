@@ -2,7 +2,7 @@ import { StyleSheet } from 'react-native';
 import type { SlidingSegmentOption } from '../../../shared/ui/SlidingSegmentedControl';
 import type { StatementDayRule } from '../types';
 
-export const ACCOUNT_FORM_CARD_RADIUS = 14;
+export const ACCOUNT_FORM_CARD_RADIUS = 16;
 export const ACCOUNT_FORM_CONTROL_RADIUS = 10;
 
 export const STATEMENT_DAY_RULE_OPTIONS: readonly SlidingSegmentOption<StatementDayRule>[] = [
@@ -45,7 +45,7 @@ export const accountFormStyles = StyleSheet.create({
     justifyContent: 'center',
   },
   fieldHint: {
-    fontSize: 11,
+    fontSize: 12,
     lineHeight: 16,
     paddingHorizontal: 16,
     paddingTop: 6,
@@ -71,7 +71,7 @@ export const accountFormStyles = StyleSheet.create({
     gap: 12,
   },
   ruleLabel: {
-    fontSize: 13,
+    fontSize: 14,
   },
   ruleSegmented: {
     width: 176,
@@ -79,6 +79,11 @@ export const accountFormStyles = StyleSheet.create({
   card: {
     marginHorizontal: 16,
     overflow: 'hidden',
+  },
+  bankInfoToggle: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   identityRow: {
     flexDirection: 'row',
@@ -136,7 +141,7 @@ export const accountFormStyles = StyleSheet.create({
   amountHeroInput: {
     flex: 1,
     fontSize: 30,
-    fontWeight: '700',
+    fontWeight: '600',
     paddingVertical: 2,
     minHeight: 40,
     includeFontPadding: false,
@@ -161,7 +166,7 @@ export const accountFormStyles = StyleSheet.create({
     flex: 1,
     minHeight: 44,
     paddingVertical: 8,
-    fontSize: 15,
+    fontSize: 16,
     includeFontPadding: false,
   },
   insetDivider: {
@@ -195,7 +200,7 @@ export const accountFormStyles = StyleSheet.create({
     marginTop: 2,
     minHeight: 26,
     paddingVertical: 2,
-    fontSize: 15,
+    fontSize: 16,
     includeFontPadding: false,
   },
   gridDateRow: {
@@ -210,7 +215,7 @@ export const accountFormStyles = StyleSheet.create({
     minHeight: 26,
   },
   gridDateText: {
-    fontSize: 15,
+    fontSize: 16,
   },
   gridDateAction: {
     paddingLeft: 6,

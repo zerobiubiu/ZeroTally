@@ -6,23 +6,39 @@
 import * as Haptics from 'expo-haptics';
 import { Platform, Vibration } from 'react-native';
 
+/** 全局触感反馈开关（默认开启；由应用设置中的「触感反馈」偏好同步） */
+let hapticsEnabled = true;
+
+export function setHapticsEnabled(enabled: boolean): void {
+  hapticsEnabled = enabled;
+}
+
+export function isHapticsEnabled(): boolean {
+  return hapticsEnabled;
+}
+
 export function hapticSelection(): void {
+  if (!hapticsEnabled) return;
   void Haptics.selectionAsync().catch(() => {});
 }
 
 export function hapticLight(): void {
+  if (!hapticsEnabled) return;
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
 }
 
 export function hapticMedium(): void {
+  if (!hapticsEnabled) return;
   void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
 }
 
 export function hapticSuccess(): void {
+  if (!hapticsEnabled) return;
   void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
 }
 
 export function hapticWarning(): void {
+  if (!hapticsEnabled) return;
   void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
 }
 
@@ -30,6 +46,7 @@ export function hapticWarning(): void {
  * 撤回等强感知操作的长震动提醒（Android 使用 140ms 持续震动，与轻震动形成鲜明触感区分）。
  */
 export function hapticLongAlert(): void {
+  if (!hapticsEnabled) return;
   if (Platform.OS === 'android') {
     try {
       Vibration.vibrate(140);

@@ -9,8 +9,36 @@ export interface GestureTipItem {
   title: string;
   gesture: string;
   summary: string;
-  highlightInFirstLaunch?: boolean;
 }
+
+export interface FirstLaunchCard {
+  id: string;
+  icon: string;
+  title: string;
+  summary: string;
+}
+
+/** 首次启动 3 要素卡片：只讲最重要的事，不再一次性灌输手势清单 */
+export const FIRST_LAUNCH_CARDS: readonly FirstLaunchCard[] = [
+  {
+    id: 'local-first',
+    icon: 'shield-checkmark-outline',
+    title: '数据只存本机，可随时加密云备份',
+    summary: '无需注册账号；需要多端留存时可在设置开启云备份与独立密码保护。',
+  },
+  {
+    id: 'record-first',
+    icon: 'add-circle-outline',
+    title: '点击底部 + 开始记账',
+    summary: '3 秒内记完一笔；保存后底部提示条可立即撤销，点错了不怕。',
+  },
+  {
+    id: 'import-bills',
+    icon: 'document-attach-outline',
+    title: '已有微信 / 支付宝账单可直接导入',
+    summary: '在设置 › 账务工具 › 账单导入选择文件，本机解析、自动查重并推荐分类。',
+  },
+];
 
 export const GESTURE_TIP_GROUP_LABELS: Record<GestureTipGroup, string> = {
   navigation: '导航与视图',
@@ -24,9 +52,9 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     group: 'navigation',
     icon: 'menu-outline',
     title: '打开设置侧栏与搜索',
-    gesture: '点顶部标题 / 右滑',
+    gesture: '点标题 / 右滑',
     summary:
-      '在明细或资产页点击顶部大标题，或在明细页主体向右轻滑即可拉出设置侧栏；账单搜索、账单导入、账户对账、现金流与订阅、备份保护等入口均收纳于侧栏。',
+      '点击顶部标题，或在明细页主体向右轻滑即可拉出设置侧栏；搜索账单、分类管理、账单导入与账户对账等入口集中在设置侧栏内，顶栏保持纯粹统一。',
   },
   {
     id: 'swipe-tabs',
@@ -43,7 +71,6 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     title: '资产长按拖拽排序',
     gesture: '长按账户行拖动',
     summary: '资产页长按账户行约 0.26 秒浮起，可在本分组内拖动排序、松手即保存；信用账户固定置顶，记账条按近 90 天使用优先 + 手动顺序呈现。',
-    highlightInFirstLaunch: true,
   },
   {
     id: 'asset-trend',
@@ -77,8 +104,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'flash-outline',
     title: '唤出快捷记账面板',
     gesture: '底部栏向上滑动',
-    summary: '在底栏任意位置上滑即可拉出常用模板面板，顶栏图标还可进入批量补录。',
-    highlightInFirstLaunch: true,
+    summary: '在底栏任意位置向上滑动即可拉出快捷记账面板；打开应用时底栏中央上方会短暂闪烁向上箭头作为手势提示。',
   },
   {
     id: 'radial-fab',
@@ -86,8 +112,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'radio-button-on-outline',
     title: '扇形极速一键记账',
     gesture: '长按「+」并滑选',
-    summary: '长按底部居中「+」号绽放常用扇形菜单（模板优先、常用推荐补位），手指滑到对应项松手即刻入账。',
-    highlightInFirstLaunch: true,
+    summary: '长按底部居中「+」号绽放常用扇形菜单（模板优先、常用推荐补位），手指滑到对应项松手即刻入账；误触后可在底部提示条撤销。',
   },
   {
     id: 'scrub-quick-tile',
@@ -96,7 +121,6 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     title: '快捷卡免打字微调',
     gesture: '长按卡片上下/左右滑',
     summary: '长按快捷卡片上下滑快速调金额、左右滑切换账户；轻点入账 3 秒内可原地撤销。',
-    highlightInFirstLaunch: true,
   },
   {
     id: 'recommend-promote',
@@ -155,7 +179,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     group: 'ledger',
     icon: 'stats-chart-outline',
     title: '单账户统计看板',
-    gesture: '详情右上角图表图标',
+    gesture: '详情右上角看板图标',
     summary: '在任意账户详情标题栏右上角点击看板图标，查看该账户累计流入/流出、近 30 天与近 12 月柱图及支出分类 Top 5。',
   },
   {
@@ -198,7 +222,6 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     title: '明细行长按竖向菜单',
     gesture: '按住滑选或松手定格点选',
     summary: '长按明细行在手指按下位置弹出竖向菜单（自动避让屏幕边缘），可直接不松手滑到「修改 / 复制 / 删除 / 退款」松手执行；若未滑动直接松手，菜单会定格保留供点选，点空白处关闭。',
-    highlightInFirstLaunch: true,
   },
   {
     id: 'swipe-tx-row',
@@ -206,7 +229,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'return-up-back-outline',
     title: '单笔左滑与关联退款',
     gesture: '流水行左滑 / 点按',
-    summary: '流水向左滑出「修改 → 复制 → 删除 → 退款/追加退款」菜单（按类型显示可用项）；明细行保持 60dp 两行固定高度，备注收纳在点击弹出的可上拉展开详情浮窗中。',
+    summary: '流水向左滑出「修改 → 复制 → 删除 → 退款/追加退款」菜单；常规单笔删除直接执行并在底部提示条内撤销，含关联退款/手续费/报销的记录仍保留二次确认；明细行最小 60dp，备注在时间后轻量回显（高级设置可关闭）。',
   },
   {
     id: 'calculator-keypad',
@@ -223,16 +246,16 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     title: '外部账单本地导入与批次撤销',
     gesture: '设置 › 账单导入',
     summary:
-      '在设置侧栏进入「账单导入」，本地解析微信支付 / 支付宝 / 银行 XLSX 与 CSV 流水，自动推荐分类并标记疑似重复；逐笔核对勾选后批量入账，导入批次可在历史中安全撤销（已编辑或关联退款/报销/周期的账目会拒绝整体撤销）。',
+      '在设置「账务工具 › 账单导入」按三步完成：选择文件 → 核对分类（可按全部 / 疑似重复 / 需确认分类筛选）→ 确认入账；本地解析微信支付 / 支付宝 / 银行 XLSX 与 CSV 流水并自动查重，导入批次可在历史中安全撤销。',
   },
   {
     id: 'account-reconciliation',
     group: 'ledger',
     icon: 'scale-outline',
     title: '账户对账与差额定位',
-    gesture: '账户详情右上角对账图标',
+    gesture: '设置 › 账户对账',
     summary:
-      '在账户详情右上角或设置「账户对账」录入实际余额/欠款（带正负号），对照账面余额计算差额，并列出上次对账后新增或修改的流水帮助定位差异；对账记录保留历史且不直接改动余额，可一键前往账户详情「平账」。',
+      '在设置「账务工具 › 账户对账」选择账户并录入实际余额/欠款（带正负号），对照账面余额计算差额，并列出上次对账后新增或修改的流水；对账记录不改余额，可一键前往账户详情「平账」。',
   },
   {
     id: 'cashflow-forecast',
@@ -259,9 +282,36 @@ export function shouldShowFirstLaunchGuide(savedRaw: string | null): boolean {
   return savedRaw !== '1';
 }
 
-/** 提取首次启动引导卡展示的核心高频手势（固定 5 条，克制不打扰） */
-export function getFirstLaunchHighlightTips(): GestureTipItem[] {
-  return GESTURE_TIPS_CATALOG.filter((item) => item.highlightInFirstLaunch);
+/** 宽松解析情景提示已读集合（JSON 对象或字符串数组均兼容） */
+export function parseContextualTipsSeen(raw: string | null): Record<string, boolean> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    const out: Record<string, boolean> = {};
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string' && item.trim()) out[item.trim()] = true;
+      }
+      return out;
+    }
+    if (parsed && typeof parsed === 'object') {
+      for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+        if (value === true) out[key] = true;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** 情景提示仅在其触发条件成立且从未展示过时出现（每条全局一次） */
+export function shouldShowContextualTip(
+  tipId: string,
+  enabled: boolean,
+  seen: Readonly<Record<string, boolean>>
+): boolean {
+  return enabled && !seen[tipId];
 }
 
 /** 按功能分组输出全部手势与快捷技巧 */

@@ -111,8 +111,8 @@ export const categoryEditorStyles = StyleSheet.create({
     marginTop: 10,
   },
   sectionLabel: {
-    fontSize: 11,
-    fontWeight: '500',
+    fontSize: 12,
+    fontWeight: '600',
     marginTop: 14,
     marginBottom: 8,
   },
@@ -138,7 +138,7 @@ export const categoryEditorStyles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 0,
-    fontSize: 15,
+    fontSize: 16,
     textAlignVertical: 'center',
   },
   appearanceCard: {
@@ -153,7 +153,7 @@ export const categoryEditorStyles = StyleSheet.create({
   },
   appearanceLabel: {
     width: 32,
-    fontSize: 11,
+    fontSize: 12,
   },
   colorRow: {
     flex: 1,
@@ -335,7 +335,7 @@ export const categoryEditorStyles = StyleSheet.create({
   searchInput: {
     flex: 1,
     paddingVertical: 0,
-    fontSize: 13,
+    fontSize: 14,
     textAlignVertical: 'center',
   },
   groupSelector: {

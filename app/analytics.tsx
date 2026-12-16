@@ -37,6 +37,8 @@ import {
   shiftMonthKey,
 } from '../src/shared/date/date';
 import { hapticLight } from '../src/shared/haptics/haptics';
+import { contentContainerLayoutStyle } from '../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../src/shared/layout/use-content-width';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SlidingSegmentedControl } from '../src/shared/ui/SlidingSegmentedControl';
 import { useTheme } from '../src/theme/theme-context';
@@ -60,6 +62,7 @@ export default function AnalyticsScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const { amountsHidden } = useSecurity();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const router = useRouter();
   const { db, revision } = useDatabase();
   const interactions = useTransactionListInteractions();
@@ -240,10 +243,13 @@ export default function AnalyticsScreen(): React.JSX.Element {
 
       <ScrollView
         style={{ flex: 1 }}
-        contentContainerStyle={{
-          padding: theme.spacing.lg,
-          paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
-        }}
+        contentContainerStyle={[
+          contentContainerLayoutStyle(contentLayout),
+          {
+            padding: theme.spacing.lg,
+            paddingBottom: Math.max(insets.bottom, theme.spacing.lg) + theme.spacing.xl,
+          },
+        ]}
       >
         {/* 周期范围切换：按月 / 按年 / 全部 */}
         <SlidingSegmentedControl

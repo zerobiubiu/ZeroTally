@@ -144,7 +144,7 @@ export function QuickRecordRecommendations({
                 numberOfLines={1}
                 style={{
                   color: theme.colors.textMuted,
-                  fontSize: 11,
+                  fontSize: 12,
                   marginLeft: 6,
                   maxWidth: 72,
                 }}
@@ -172,7 +172,7 @@ export function QuickRecordRecommendations({
               <Text
                 style={{
                   color: theme.colors.actionTextOnSubtle,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: theme.fontWeight.semibold,
                 }}
               >

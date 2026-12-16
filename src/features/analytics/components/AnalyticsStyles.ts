@@ -84,7 +84,7 @@ export const analyticsStyles = StyleSheet.create({
     alignItems: 'flex-end',
   },
   avgRefTag: {
-    fontSize: 10,
+    fontSize: 12,
     paddingHorizontal: 4,
     marginTop: -8,
   },

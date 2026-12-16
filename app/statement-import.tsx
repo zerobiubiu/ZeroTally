@@ -6,7 +6,7 @@
  */
 import { Stack } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import { listAccounts } from '../src/features/accounts/service';
@@ -15,6 +15,15 @@ import { listCategories } from '../src/features/categories/service';
 import type { Category } from '../src/features/categories/types';
 import { StatementCategoryPicker } from '../src/features/statement-import/components/StatementCategoryPicker';
 import { StatementImportAuxCards } from '../src/features/statement-import/components/StatementImportAuxCards';
+import { StatementImportFileCard } from '../src/features/statement-import/components/StatementImportFileCard';
+import {
+  StatementImportStepper,
+  type StatementImportStep,
+} from '../src/features/statement-import/components/StatementImportStepper';
+import {
+  StatementPreviewFilters,
+  type StatementPreviewFilter,
+} from '../src/features/statement-import/components/StatementPreviewFilters';
 import { StatementPreviewRow } from '../src/features/statement-import/components/StatementPreviewRow';
 import { pickStatementFile } from '../src/features/statement-import/io';
 import { parseStatementBytes } from '../src/features/statement-import/parse';
@@ -35,14 +44,15 @@ import type {
 import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
 import { Button } from '../src/shared/ui/Button';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
-import { OptionChip } from '../src/shared/ui/OptionChip';
+import { contentContainerLayoutStyle } from '../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../src/shared/layout/use-content-width';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
-import { SurfaceCard } from '../src/shared/ui/SurfaceCard';
 import { useTheme } from '../src/theme/theme-context';
 
 export default function StatementImportScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const { db, revision, notifyChange } = useDatabase();
 
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -57,6 +67,7 @@ export default function StatementImportScreen(): React.JSX.Element {
 
   const [parsed, setParsed] = useState<ParsedStatement | null>(null);
   const [drafts, setDrafts] = useState<StatementDraftRow[]>([]);
+  const [previewFilter, setPreviewFilter] = useState<StatementPreviewFilter>('all');
   const [parsing, setParsing] = useState(false);
   const [importing, setImporting] = useState(false);
   const [categoryPickerIndex, setCategoryPickerIndex] = useState<number | null>(null);
@@ -159,6 +170,30 @@ export default function StatementImportScreen(): React.JSX.Element {
     () => drafts.filter((row) => row.duplicate).length,
     [drafts]
   );
+  const needCategoryCount = useMemo(
+    () => drafts.filter((row) => !row.categoryId).length,
+    [drafts]
+  );
+  const visibleDrafts = useMemo(
+    () =>
+      drafts
+        .map((row, index) => ({ row, index }))
+        .filter(({ row }) =>
+          previewFilter === 'all'
+            ? true
+            : previewFilter === 'duplicates'
+              ? row.duplicate
+              : !row.categoryId
+        ),
+    [drafts, previewFilter]
+  );
+  const allSelectedCategorized =
+    selectedCount > 0 && drafts.some((row) => row.selected && !row.categoryId) === false;
+  const currentStep: StatementImportStep = !parsed
+    ? 1
+    : importing || allSelectedCategorized
+      ? 3
+      : 2;
 
   const handleSelectAccount = (accountId: string) => {
     if (parsed) return;
@@ -204,13 +239,14 @@ export default function StatementImportScreen(): React.JSX.Element {
       });
       setParsed(result);
       setDrafts(nextDrafts);
+      setPreviewFilter('all');
       setCategoryPickerIndex(null);
       hapticSuccess();
-    } catch (err) {
+    } catch {
       hapticWarning();
       setNotice({
         title: '账单解析失败',
-        message: err instanceof Error ? err.message : '无法解析所选账单文件',
+        message: '无法识别该文件格式。请导出微信支付或支付宝原始 CSV/XLSX 账单后重试。',
       });
     } finally {
       setParsing(false);
@@ -221,6 +257,7 @@ export default function StatementImportScreen(): React.JSX.Element {
     hapticLight();
     setParsed(null);
     setDrafts([]);
+    setPreviewFilter('all');
     setCategoryPickerIndex(null);
   };
 
@@ -308,6 +345,7 @@ export default function StatementImportScreen(): React.JSX.Element {
       hapticSuccess();
       setParsed(null);
       setDrafts([]);
+      setPreviewFilter('all');
       setCategoryPickerIndex(null);
       setNotice({
         title: `已导入 ${result.transactionCount} 笔流水`,
@@ -353,63 +391,23 @@ export default function StatementImportScreen(): React.JSX.Element {
 
   const header = (
     <View style={{ gap: 14, marginBottom: 12 }}>
+      <StatementImportStepper currentStep={currentStep} />
       {loadError ? (
         <Text style={{ color: theme.colors.expense, fontSize: 12 }}>{loadError}</Text>
       ) : null}
 
-      <SurfaceCard padding="md">
-        <Text style={{ color: theme.colors.text, fontSize: 15, fontWeight: '600' }}>
-          选择账单文件
-        </Text>
-        <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 4, lineHeight: 18 }}>
-          支持微信支付（XLSX/CSV）、支付宝（CSV）与常见银行流水（CSV/XLSX）。文件仅在本机解析，不上传网络。
-        </Text>
-
-        <Text style={{ color: theme.colors.textSecondary, fontSize: 12, marginTop: 12 }}>
-          入账账户
-        </Text>
-        {parsed ? (
-          <Text style={{ color: theme.colors.text, fontSize: 13, marginTop: 6 }}>
-            {selectedAccount?.name ?? '未选择账户'}（取消当前预览后可更换账户）
-          </Text>
-        ) : importableAccounts.length === 0 ? (
-          <Text style={{ color: theme.colors.textMuted, fontSize: 13, marginTop: 6 }}>
-            暂无可用于记账的账户，请先创建账户。
-          </Text>
-        ) : (
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginTop: 8 }}>
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {importableAccounts.map((account) => (
-                <OptionChip
-                  key={account.id}
-                  label={account.name}
-                  selected={selectedAccountId === account.id}
-                  onPress={() => handleSelectAccount(account.id)}
-                />
-              ))}
-            </View>
-          </ScrollView>
-        )}
-
-        <Button
-          label={parsing ? '正在本地解析账单…' : '选择账单文件（XLSX / CSV）'}
-          loading={parsing}
-          disabled={
-            !catalogReady ||
-            !contextReady ||
-            !selectedAccountId ||
-            parsing ||
-            importing
-          }
-          onPress={() => void handlePickFile()}
-          style={{ marginTop: 14 }}
-        />
-        {contextReady && selectedAccountId && !parsed ? (
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 6 }}>
-            已读取该账户历史流水用于查重；导入前不会改动账本
-          </Text>
-        ) : null}
-      </SurfaceCard>
+      <StatementImportFileCard
+        parsed={parsed !== null}
+        importableAccounts={importableAccounts}
+        selectedAccountId={selectedAccountId}
+        selectedAccountName={selectedAccount?.name ?? null}
+        catalogReady={catalogReady}
+        contextReady={contextReady}
+        parsing={parsing}
+        importing={importing}
+        onSelectAccount={handleSelectAccount}
+        onPickFile={() => void handlePickFile()}
+      />
 
       <StatementImportAuxCards
         parsed={parsed}
@@ -426,6 +424,17 @@ export default function StatementImportScreen(): React.JSX.Element {
           hapticLight();
           setPendingUndo(batch);
         }}
+        previewFilterControls={
+          drafts.length > 0 ? (
+            <StatementPreviewFilters
+              filter={previewFilter}
+              totalCount={drafts.length}
+              duplicateCount={duplicateCount}
+              needCategoryCount={needCategoryCount}
+              onChange={setPreviewFilter}
+            />
+          ) : null
+        }
       />
     </View>
   );
@@ -436,26 +445,40 @@ export default function StatementImportScreen(): React.JSX.Element {
     <SafeScreen edges={['left', 'right']} style={{ backgroundColor: theme.colors.surfaceGrouped }}>
       <Stack.Screen options={{ title: '账单导入' }} />
       <FlatList
-        data={drafts}
-        keyExtractor={(row) => `${row.sourceRow}_${row.occurredOn}_${row.reference}`}
-        renderItem={({ item: row, index }) => (
+        data={visibleDrafts}
+        keyExtractor={({ row }) => `${row.sourceRow}_${row.occurredOn}_${row.reference}`}
+        renderItem={({ item }) => (
           <StatementPreviewRow
-            row={row}
+            row={item.row}
             categoryName={
-              row.categoryId
-                ? categoryNameById.get(row.categoryId) ?? '请选择分类'
+              item.row.categoryId
+                ? categoryNameById.get(item.row.categoryId) ?? '请选择分类'
                 : '请选择分类'
             }
-            onToggleSelect={() => handleToggleSelect(index)}
-            onToggleType={() => handleToggleType(index)}
+            onToggleSelect={() => handleToggleSelect(item.index)}
+            onToggleType={() => handleToggleType(item.index)}
             onOpenCategory={() => {
               hapticLight();
-              setCategoryPickerIndex(index);
+              setCategoryPickerIndex(item.index);
             }}
           />
         )}
         ItemSeparatorComponent={() => <View style={{ height: 8 }} />}
         ListHeaderComponent={header}
+        ListEmptyComponent={
+          drafts.length > 0 ? (
+            <Text
+              style={{
+                color: theme.colors.textMuted,
+                fontSize: theme.fontSize.xs,
+                textAlign: 'center',
+                paddingVertical: 20,
+              }}
+            >
+              当前筛选下没有流水
+            </Text>
+          ) : undefined
+        }
         ListFooterComponent={
           drafts.length > 0 ? (
             <View style={{ marginTop: 12, gap: 8 }}>
@@ -463,7 +486,11 @@ export default function StatementImportScreen(): React.JSX.Element {
                 将向「{selectedAccount?.name ?? '所选账户'}」导入已勾选的 {selectedCount} 笔流水
               </Text>
               <Button
-                label={importing ? '正在写入账本…' : `导入已选的 ${selectedCount} 笔`}
+                label={
+                  importing
+                    ? '正在写入账本…'
+                    : `导入已选 ${selectedCount} 笔至${selectedAccount?.name ?? '所选账户'}`
+                }
                 loading={importing}
                 disabled={selectedCount === 0 || parsing}
                 onPress={() => void handleImport()}
@@ -474,11 +501,14 @@ export default function StatementImportScreen(): React.JSX.Element {
           )
         }
         style={styles.flex}
-        contentContainerStyle={{
-          paddingHorizontal: 16,
-          paddingTop: 16,
-          paddingBottom: Math.max(insets.bottom, 16) + 24,
-        }}
+        contentContainerStyle={[
+          contentContainerLayoutStyle(contentLayout),
+          {
+            paddingHorizontal: 16,
+            paddingTop: 16,
+            paddingBottom: Math.max(insets.bottom, 16) + 24,
+          },
+        ]}
       />
 
       <StatementCategoryPicker
@@ -500,7 +530,7 @@ export default function StatementImportScreen(): React.JSX.Element {
         }
         icon="trash-outline"
         tone="destructive"
-        confirmLabel="确认撤销"
+        confirmLabel="撤销这次导入"
         loading={undoing}
         onCancel={() => {
           if (!undoing) setPendingUndo(null);

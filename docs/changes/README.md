@@ -94,3 +94,5 @@
 | [0086-ledger-row-account-and-refund-states.md](0086-ledger-row-account-and-refund-states.md) | 变更记录 | 已执行 | v2.14.0 | 明细行重做为固定 60dp 两行 2×2，左下时间/补记/退款状态、右下动账账户，备注移入详情浮窗，含超额退款与追加退款动作 |
 | [0087-full-audit-remediation-and-modularization.md](0087-full-audit-remediation-and-modularization.md) | 变更记录 | 已执行 | v2.14.1 | 全仓问题审计整改：应用锁/PIN PBKDF2 与身份校验、备份隔离与云同步加固、Android 原生安全插件、SQLite 事务与对账修复、全仓隐私脱敏、架构边界收敛及超限页面组件拆分 |
 | [0088-full-upgrade-backup-import-reconciliation-insights.md](0088-full-upgrade-backup-import-reconciliation-insights.md) | 变更记录 | 已执行 | v2.15.0 | 依赖与 CI 升级；新增外部账单导入/撤销、账户对账、备份 AES-256-GCM 加密保护与回滚点、预算二级分类/每日可用/复盘、房贷分段利率与历史、资产趋势洞察、现金流与订阅预测及页面组件拆分 |
+| [0089-modern-hci-ux-redesign.md](0089-modern-hci-ux-redesign.md) | 变更记录 | 已执行 | v2.16.0 | 现代化人机交互整体设计优化 M1–M4：显性入口与抽屉状态摘要、全局撤销提示条、共享 UI 与令牌扩展、Reduce Motion/大字号/宽屏适配、记一笔历史备注、导入分步与情景引导 |
+| [0090-ux-review-corrections-and-guardrails.md](0090-ux-review-corrections-and-guardrails.md) | 变更记录 | 已执行 | v2.16.0 | 设计评审修正：顶栏纯粹化、账户详情仅看板图标、设置抽屉外观置顶与分组调整、日小计纯文本、底栏一次性箭头提示与 UI 优化、Toast 纵向堆叠/溢出堆叠/倒计时圆环/渐隐、分隔线增强与设计护栏文档 |

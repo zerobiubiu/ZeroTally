@@ -6,18 +6,23 @@
  */
 import { useIsFocused, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
-import { RefreshControl, ScrollView } from 'react-native-gesture-handler';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { FlatList, RefreshControl } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../src/db/database-context';
 import { getBudgetConfig } from '../../src/features/budgets';
 import { computeBudgetProgress, DEFAULT_BUDGET_CONFIG } from '../../src/features/budgets/rules';
 import type { BudgetConfig } from '../../src/features/budgets/types';
 import { useMainDrawer } from '../../src/features/navigation/drawer-context';
+import { ContextualTipBanner } from '../../src/features/onboarding/components/ContextualTipBanner';
 import { RecurringQuickStrip } from '../../src/features/recurring/components/RecurringQuickStrip';
+import { useLedgerRowNoteSetting } from '../../src/features/settings';
+import {
+  flattenLedgerSections,
+  LedgerFlatRowItem,
+} from '../../src/features/transactions/components/LedgerFlatRowItem';
 import { MonthlySummaryHeader } from '../../src/features/transactions/components/MonthlySummaryHeader';
 import { PeriodPickerSheet } from '../../src/features/transactions/components/PeriodPickerSheet';
-import { TransactionRow } from '../../src/features/transactions/components/TransactionRow';
 import { useTransactionListInteractions } from '../../src/features/transactions/components/useTransactionListInteractions';
 import {
   DEFAULT_LEDGER_PAGE_SIZE,
@@ -33,16 +38,16 @@ import type {
 } from '../../src/features/transactions/types';
 import { hapticLight } from '../../src/shared/haptics/haptics';
 import {
-  formatDaySectionTitle,
   formatMonthTitle,
   getCurrentMonthKey,
   getCurrentYear,
   shiftMonthKey,
 } from '../../src/shared/date/date';
-import { maskSensitiveAmount } from '../../src/features/security/rules';
 import { useSecurity } from '../../src/features/security/security-context';
-import { formatCentsToYuan } from '../../src/shared/money/money';
+import { contentContainerLayoutStyle } from '../../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../../src/shared/layout/use-content-width';
 import { EmptyState } from '../../src/shared/ui/EmptyState';
+import { LedgerSkeleton } from '../../src/shared/ui/Skeleton';
 import { useTheme } from '../../src/theme/theme-context';
 
 const EMPTY_SUMMARY: MonthlySummary = {
@@ -57,11 +62,13 @@ const EMPTY_SUMMARY: MonthlySummary = {
 export default function LedgerScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const router = useRouter();
   const isFocused = useIsFocused();
   const { db, revision } = useDatabase();
   const { amountsHidden } = useSecurity();
   const { isDrawerOpen, ledgerPeriodMode: periodMode, setTabPressMenu } = useMainDrawer();
+  const showRowNote = useLedgerRowNoteSetting(db, revision);
 
   const [monthKey, setMonthKey] = useState<string>(() => getCurrentMonthKey());
   const [year, setYear] = useState<number>(() => getCurrentYear());
@@ -88,6 +95,8 @@ export default function LedgerScreen(): React.JSX.Element {
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadedSignature, setLoadedSignature] = useState('');
+  const [tipStats, setTipStats] = useState({ totalCount: 0, currentMonthCount: 0 });
 
   // 日头「收支 / 结余」点按切换：仅内存态，逐日独立，默认收支模式，不持久化
   const [balanceDays, setBalanceDays] = useState<ReadonlySet<string>>(() => new Set());
@@ -163,6 +172,7 @@ export default function LedgerScreen(): React.JSX.Element {
       setItems(page.items);
       setHasMore(page.hasMore);
       setLoadingMore(false);
+      setLoadedSignature(periodSignature);
     })();
 
     return () => {
@@ -249,12 +259,51 @@ export default function LedgerScreen(): React.JSX.Element {
       setItems(page.items);
       setHasMore(page.hasMore);
       setLoadingMore(false);
+      setLoadedSignature(periodSignature);
     } finally {
       setRefreshing(false);
     }
-  }, [db, monthKey, periodMode, year]);
+  }, [db, monthKey, periodMode, periodSignature, year]);
 
   const sections = useMemo(() => groupTransactionsByDay(items), [items]);
+  const flatRows = useMemo(() => flattenLedgerSections(sections), [sections]);
+  const isPeriodLoaded = loadedSignature === periodSignature;
+
+  useEffect(() => {
+    let active = true;
+    const currentMonthKey = getCurrentMonthKey();
+    const currentYear = getCurrentYear();
+    void Promise.all([
+      getPeriodLedgerPage(db, {
+        mode: 'all',
+        monthKey: currentMonthKey,
+        year: currentYear,
+        limit: 1,
+        offset: 0,
+      }),
+      getPeriodLedgerPage(db, {
+        mode: 'month',
+        monthKey: currentMonthKey,
+        year: currentYear,
+        limit: 1,
+        offset: 0,
+      }),
+    ])
+      .then(([allPage, monthPage]) => {
+        if (!active) return;
+        setTipStats({
+          totalCount: allPage.summary.transactionCount,
+          currentMonthCount: monthPage.summary.transactionCount,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [db, revision]);
+
+  const monthTipCount =
+    periodMode === 'month' ? summary.transactionCount : tipStats.currentMonthCount;
   const monthlyBudgetProgress = useMemo(() => {
     if (periodMode !== 'month' || !budgetConfig.enabled || budgetConfig.monthlyTotalCents <= 0) {
       return null;
@@ -282,226 +331,151 @@ export default function LedgerScreen(): React.JSX.Element {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.surface }]}>
-      <ScrollView
-        style={styles.scroll}
-        onScrollBeginDrag={closeAllSwipes}
-        scrollEventThrottle={32}
-        onLayout={(e) => {
-          viewportHeightRef.current = e.nativeEvent.layout.height;
-          checkLazyLoad();
-        }}
-        onContentSizeChange={(_, h) => {
-          contentHeightRef.current = h;
-          checkLazyLoad();
-        }}
-        onScroll={(e) => {
-          const y = e.nativeEvent.contentOffset.y;
-          scrollOffsetYRef.current = y;
-          checkLazyLoad(y);
-        }}
-        contentContainerStyle={{
-          paddingTop: theme.spacing.sm,
-          paddingHorizontal: theme.spacing.lg,
-          paddingBottom: 100 + insets.bottom,
-        }}
-        refreshControl={
-          <RefreshControl
-            refreshing={refreshing}
-            onRefresh={() => void handleRefresh()}
-            tintColor={theme.colors.action}
-          />
-        }
-      >
-        <MonthlySummaryHeader
-          mode={periodMode}
-          periodLabel={periodLabel}
-          summary={summary}
-          onPrevPeriod={() => {
-            if (periodMode === 'month') {
-              setMonthKey((prev) => shiftMonthKey(prev, -1));
-            } else if (periodMode === 'year') {
-              setYear((prev) => prev - 1);
-            }
+      {!isPeriodLoaded ? (
+        <View
+          style={[
+            contentContainerLayoutStyle(contentLayout),
+            {
+              flex: 1,
+              paddingTop: theme.spacing.sm,
+              paddingHorizontal: theme.spacing.lg,
+            },
+          ]}
+        >
+          <LedgerSkeleton />
+        </View>
+      ) : (
+        <FlatList
+          data={flatRows}
+          keyExtractor={(row) => row.key}
+          style={styles.scroll}
+          onScrollBeginDrag={closeAllSwipes}
+          scrollEventThrottle={32}
+          onLayout={(e) => {
+            viewportHeightRef.current = e.nativeEvent.layout.height;
+            checkLazyLoad();
           }}
-          onNextPeriod={() => {
-            if (periodMode === 'month') {
-              setMonthKey((prev) => shiftMonthKey(prev, 1));
-            } else if (periodMode === 'year') {
-              setYear((prev) => prev + 1);
-            }
+          onContentSizeChange={(_, h) => {
+            contentHeightRef.current = h;
+            checkLazyLoad();
           }}
-          onPressPeriod={() => {
-            if (periodMode !== 'all') {
-              setPeriodPickerOpen(true);
-            }
+          onScroll={(e) => {
+            const y = e.nativeEvent.contentOffset.y;
+            scrollOffsetYRef.current = y;
+            checkLazyLoad(y);
           }}
-          onPressAnalytics={() =>
-            router.push({
-              pathname: '/analytics',
-              params: {
-                scope: periodMode,
-                month: monthKey,
-                year: String(periodMode === 'year' ? year : Number(monthKey.slice(0, 4))),
-              },
-            })
-          }
-          budgetProgress={monthlyBudgetProgress}
-          onPressBudget={() => router.push('/budgets')}
-        />
-
-        <RecurringQuickStrip />
-
-        {sections.length === 0 ? (
-          <View style={{ marginTop: theme.spacing.xl }}>
-            <EmptyState
-              icon="receipt-outline"
-              title={emptyTitle}
-              actionLabel="记一笔"
-              onAction={() => router.push('/record')}
+          contentContainerStyle={[
+            contentContainerLayoutStyle(contentLayout),
+            {
+              paddingTop: theme.spacing.sm,
+              paddingHorizontal: theme.spacing.lg,
+              paddingBottom: 100 + insets.bottom,
+            },
+          ]}
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={() => void handleRefresh()}
+              tintColor={theme.colors.action}
             />
-          </View>
-        ) : (
-          <View style={{ marginTop: theme.spacing.xl, gap: theme.spacing.lg }}>
-            {sections.map((section) => {
-              const showBalance = balanceDays.has(section.occurredOn);
-              const hasDayTotals = section.expenseCents > 0 || section.incomeCents > 0;
-              // 当日结余 = 当日收（含退款）− 当日支，单位分，可为负
-              const dayBalanceCents = section.incomeCents - section.expenseCents;
-              const rawDayBalanceText =
-                dayBalanceCents > 0
-                  ? `+${formatCentsToYuan(dayBalanceCents)}`
-                  : dayBalanceCents < 0
-                    ? `-${formatCentsToYuan(-dayBalanceCents)}`
-                    : formatCentsToYuan(0);
-              const displayDayBalance = maskSensitiveAmount(rawDayBalanceText, amountsHidden);
-              const displayDayExpense = maskSensitiveAmount(
-                formatCentsToYuan(section.expenseCents),
-                amountsHidden
-              );
-              const displayDayIncome = maskSensitiveAmount(
-                formatCentsToYuan(section.incomeCents),
-                amountsHidden
-              );
-              return (
-                <View key={section.occurredOn}>
-                  <View style={[styles.sectionHeader, { marginBottom: theme.spacing.sm }]}>
-                    <Text
-                      numberOfLines={1}
-                      style={{
-                        flexShrink: 1,
-                        color: theme.colors.textSecondary,
-                        fontSize: theme.fontSize.xs,
-                        fontWeight: theme.fontWeight.semibold,
-                      }}
-                    >
-                      {formatDaySectionTitle(section.occurredOn, undefined, {
-                        showYear: periodMode === 'all',
-                      })}
-                    </Text>
-
-                    {hasDayTotals ? (
-                      <Pressable
-                        style={({ pressed }) => [
-                          styles.sectionTotals,
-                          pressed && { opacity: theme.opacity.pressed },
-                        ]}
-                        accessibilityRole="button"
-                        accessibilityLabel={
-                          showBalance
-                            ? `当日结余 ${displayDayBalance}，点按切换为收支显示`
-                            : '当日收支小计，点按切换为结余显示'
-                        }
-                        hitSlop={10}
-                        onPress={() => toggleDayBalance(section.occurredOn)}
-                      >
-                        {showBalance ? (
-                          <Text
-                            style={[
-                              styles.tabular,
-                              {
-                                color:
-                                  dayBalanceCents > 0
-                                    ? theme.colors.income
-                                    : dayBalanceCents < 0
-                                      ? theme.colors.expense
-                                      : theme.colors.textMuted,
-                                fontSize: theme.fontSize.xs,
-                              },
-                            ]}
-                          >
-                            结余 {displayDayBalance}
-                          </Text>
-                        ) : (
-                          <>
-                            {section.expenseCents > 0 ? (
-                              <Text
-                                style={[
-                                  styles.tabular,
-                                  { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
-                                ]}
-                              >
-                                支 {displayDayExpense}
-                              </Text>
-                            ) : null}
-                            {section.incomeCents > 0 ? (
-                              <Text
-                                style={[
-                                  styles.tabular,
-                                  { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
-                                ]}
-                              >
-                                收 {displayDayIncome}
-                              </Text>
-                            ) : null}
-                          </>
-                        )}
-                      </Pressable>
-                    ) : null}
-                  </View>
-
-                  <View
-                    style={[
-                      styles.sectionCard,
-                      theme.elevation.card,
-                      {
-                        backgroundColor: theme.colors.surfaceRaised,
-                        borderRadius: theme.radius.lg,
-                      },
-                    ]}
-                  >
-                    {section.items.map((item, idx) => (
-                      <TransactionRow
-                        key={item.id}
-                        item={item}
-                        onPress={interactions.handleInspect}
-                        onEdit={interactions.handleEdit}
-                        onCopy={interactions.handleCopy}
-                        onRefund={interactions.handleRefund}
-                        onDelete={interactions.handleDelete}
-                        isSwipeOpen={isFocused && !isDrawerOpen && interactions.openSwipeId === item.id}
-                        onSwipeOpen={interactions.handleSwipeOpen}
-                        onSwipeClose={interactions.handleSwipeClose}
-                        pressMenuControls={interactions.pressMenuControls}
-                        showDivider={idx < section.items.length - 1}
-                      />
-                    ))}
-                  </View>
+          }
+          ListHeaderComponent={
+            <>
+              <MonthlySummaryHeader
+                mode={periodMode}
+                periodLabel={periodLabel}
+                summary={summary}
+                onPrevPeriod={() => {
+                  if (periodMode === 'month') {
+                    setMonthKey((prev) => shiftMonthKey(prev, -1));
+                  } else if (periodMode === 'year') {
+                    setYear((prev) => prev - 1);
+                  }
+                }}
+                onNextPeriod={() => {
+                  if (periodMode === 'month') {
+                    setMonthKey((prev) => shiftMonthKey(prev, 1));
+                  } else if (periodMode === 'year') {
+                    setYear((prev) => prev + 1);
+                  }
+                }}
+                onPressPeriod={() => {
+                  if (periodMode !== 'all') {
+                    setPeriodPickerOpen(true);
+                  }
+                }}
+                onPressAnalytics={() =>
+                  router.push({
+                    pathname: '/analytics',
+                    params: {
+                      scope: periodMode,
+                      month: monthKey,
+                      year: String(periodMode === 'year' ? year : Number(monthKey.slice(0, 4))),
+                    },
+                  })
+                }
+                budgetProgress={monthlyBudgetProgress}
+                onPressBudget={() => router.push('/budgets')}
+              />
+              <ContextualTipBanner
+                db={db}
+                tipId="ledger-analytics"
+                enabled={monthTipCount >= 10}
+                revision={revision}
+                message="点按上方深色总览卡可进入多维账务分析。"
+                style={{ marginTop: theme.spacing.sm }}
+              />
+              <RecurringQuickStrip />
+            </>
+          }
+          ListEmptyComponent={
+            <View style={{ marginTop: theme.spacing.xl }}>
+              <EmptyState
+                icon="receipt-outline"
+                title={emptyTitle}
+                actionLabel="记第一笔"
+                onAction={() => router.push('/record')}
+                secondaryActionLabel="导入微信/支付宝账单"
+                onSecondaryAction={() => router.push('/statement-import')}
+              />
+            </View>
+          }
+          ListFooterComponent={
+            <>
+              {loadingMore ? (
+                <View style={styles.lazyFooter}>
+                  <ActivityIndicator size="small" color={theme.colors.action} />
                 </View>
-              );
-            })}
-
-            {loadingMore ? (
-              <View style={styles.lazyFooter}>
-                <ActivityIndicator size="small" color={theme.colors.action} />
-              </View>
-            ) : !hasMore && items.length >= DEFAULT_LEDGER_PAGE_SIZE ? (
-              <Text style={[styles.lazyEndText, { color: theme.colors.placeholder }]}>
-                已加载全部 {summary.transactionCount} 笔账目
-              </Text>
-            ) : null}
-          </View>
-        )}
-      </ScrollView>
+              ) : !hasMore && items.length >= DEFAULT_LEDGER_PAGE_SIZE ? (
+                <Text style={[styles.lazyEndText, { color: theme.colors.placeholder }]}>
+                  已加载全部 {summary.transactionCount} 笔账目
+                </Text>
+              ) : null}
+              <ContextualTipBanner
+                db={db}
+                tipId="ledger-quick-sheet"
+                enabled={tipStats.totalCount >= 3}
+                revision={revision}
+                message="向上滑动底栏可随时呼出快捷记账面板。"
+                style={{ marginTop: theme.spacing.md }}
+              />
+            </>
+          }
+          renderItem={({ item: row }) => (
+            <LedgerFlatRowItem
+              row={row}
+              periodMode={periodMode}
+              balanceDays={balanceDays}
+              amountsHidden={amountsHidden}
+              showRowNote={showRowNote}
+              interactions={interactions}
+              isFocused={isFocused}
+              isDrawerOpen={isDrawerOpen}
+              onToggleDayBalance={toggleDayBalance}
+            />
+          )}
+        />
+      )}
 
       <PeriodPickerSheet
         visible={periodPickerOpen && periodMode !== 'all'}
@@ -530,24 +504,6 @@ const styles = StyleSheet.create({
   scroll: {
     flex: 1,
   },
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 4,
-  },
-  sectionTotals: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    minHeight: 32,
-    paddingVertical: 6,
-    paddingLeft: 12,
-  },
-  sectionCard: {
-    overflow: 'hidden',
-  },
   lazyFooter: {
     paddingVertical: 12,
     alignItems: 'center',
@@ -556,8 +512,5 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 12,
     paddingVertical: 8,
-  },
-  tabular: {
-    fontVariant: ['tabular-nums'],
   },
 });

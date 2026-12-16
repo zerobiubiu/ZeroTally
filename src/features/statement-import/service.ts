@@ -31,6 +31,14 @@ export interface StatementImportContext {
   batches: StatementBatchRecord[];
 }
 
+/** 只读读取最近一次账单导入批次（供设置抽屉显示最近导入时间） */
+export async function getLatestStatementBatch(
+  db: SqlExecutor
+): Promise<StatementBatchRecord | null> {
+  const batches = parseStatementBatches(await getAppSetting(db, STATEMENT_BATCHES_SETTING_KEY));
+  return batches[0] ?? null;
+}
+
 /** 读取所选账户的既有收支指纹（查重用）与历史导入批次。 */
 export async function loadStatementImportContext(
   db: SqlExecutor,

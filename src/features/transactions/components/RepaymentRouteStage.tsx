@@ -239,7 +239,7 @@ export function RepaymentRouteStage({
                 <Text
                   style={{
                     color: theme.colors.actionTextOnSubtle,
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: theme.fontWeight.semibold,
                   }}
                 >

@@ -265,7 +265,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  badgeText: { fontSize: 10, fontWeight: '600' },
+  badgeText: { fontSize: 12, fontWeight: '600' },
   typeStrip: {
     flexDirection: 'row',
     flexWrap: 'wrap',

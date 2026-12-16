@@ -192,7 +192,7 @@ export default function CashflowScreen(): React.JSX.Element {
           </View>
         ) : loadError ? (
           <SurfaceCard padding="md">
-            <Text style={{ color: theme.colors.expense, fontSize: 13 }}>{loadError}</Text>
+            <Text style={{ color: theme.colors.expense, fontSize: 14 }}>{loadError}</Text>
           </SurfaceCard>
         ) : report ? (
           <>
@@ -374,7 +374,7 @@ export default function CashflowScreen(): React.JSX.Element {
         }
         icon="trash-outline"
         tone="destructive"
-        confirmLabel="确认删除"
+        confirmLabel="删除这项订阅"
         loading={deleting}
         onCancel={() => {
           if (!deleting) setPendingDelete(null);

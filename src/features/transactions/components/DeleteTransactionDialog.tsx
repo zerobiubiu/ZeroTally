@@ -149,7 +149,7 @@ export function DeleteTransactionDialog({
       message={message}
       icon="trash-outline"
       tone="destructive"
-      confirmLabel="确认删除"
+      confirmLabel="删除这 1 笔"
       cancelLabel="取消"
       loading={loading}
       error={error}

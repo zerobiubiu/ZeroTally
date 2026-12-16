@@ -184,7 +184,7 @@ export function CategoryChildRow({
                   },
                 ]}
               >
-                <Text style={{ color: theme.colors.textMuted, fontSize: 10 }}>已停用</Text>
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>已停用</Text>
               </View>
             ) : null}
           </View>
@@ -211,7 +211,7 @@ export function CategoryChildRow({
               <Text
                 style={{
                   color: theme.colors.textSecondary,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: theme.fontWeight.semibold,
                 }}
               >
@@ -244,7 +244,7 @@ export function CategoryChildRow({
                     color: category.isArchived
                       ? theme.colors.incomeTextOnSubtle
                       : theme.colors.warningTextOnSubtle,
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: theme.fontWeight.semibold,
                   }}
                 >
@@ -273,7 +273,7 @@ export function CategoryChildRow({
               <Text
                 style={{
                   color: theme.colors.expenseTextOnSubtle,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: theme.fontWeight.semibold,
                 }}
               >

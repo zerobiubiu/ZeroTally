@@ -163,6 +163,9 @@
     { "name": "Light: transferBadgeText on transferSubtle", "fg": "#00266b", "bg": "#ebffff", "size": "normal" },
     { "name": "Light: warning on card", "fg": "#a54100", "bg": "#ffffff", "size": "normal" },
     { "name": "Light: warningBadgeText on warningSubtle", "fg": "#6b1c00", "bg": "#fffceb", "size": "normal" },
+    { "name": "Light: toastText on toastBg", "fg": "#fafdff", "bg": "#00522f", "size": "normal" },
+    { "name": "Light: toastAction on toastBg", "fg": "#98fffc", "bg": "#00522f", "size": "normal" },
+    { "name": "Light: textSecondary on chipInactive", "fg": "#494e62", "bg": "#eaedf1", "size": "normal" },
 
     { "name": "Dark: text on page", "fg": "#edf2f7", "bg": "#0f1216", "size": "normal" },
     { "name": "Dark: text on card", "fg": "#edf2f7", "bg": "#181c23", "size": "normal" },
@@ -193,6 +196,8 @@
     { "name": "Dark: transferBadgeText on transferSubtle", "fg": "#bfdbfe", "bg": "#172c47", "size": "normal" },
     { "name": "Dark: warning on card", "fg": "#fbbf24", "bg": "#181c23", "size": "normal" },
     { "name": "Dark: warning on warningSubtle", "fg": "#fbbf24", "bg": "#382813", "size": "normal" },
-    { "name": "Dark: warningBadgeText on warningSubtle", "fg": "#fde68a", "bg": "#382813", "size": "normal" }
+    { "name": "Dark: warningBadgeText on warningSubtle", "fg": "#fde68a", "bg": "#382813", "size": "normal" },
+    { "name": "Dark: toastText on toastBg", "fg": "#f0fdfa", "bg": "#102c29", "size": "normal" },
+    { "name": "Dark: toastAction on toastBg", "fg": "#86e8dc", "bg": "#102c29", "size": "normal" }
   ]
 }

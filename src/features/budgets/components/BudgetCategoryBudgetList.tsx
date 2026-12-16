@@ -202,8 +202,8 @@ export function BudgetCategoryBudgetList({
                             numberOfLines={1}
                             style={{
                               color: theme.colors.text,
-                              fontSize: 13,
-                              fontWeight: '500',
+                              fontSize: 14,
+                              fontWeight: theme.fontWeight.semibold,
                             }}
                           >
                             {child.name}
@@ -211,7 +211,7 @@ export function BudgetCategoryBudgetList({
                           <Text
                             style={[
                               styles.tabular,
-                              { color: theme.colors.textMuted, fontSize: 11, marginTop: 1 },
+                              { color: theme.colors.textMuted, fontSize: 12, marginTop: 1 },
                             ]}
                           >
                             已用 {maskSensitiveAmount(formatCentsToYuan(childSpent), amountsHidden)}
@@ -227,7 +227,7 @@ export function BudgetCategoryBudgetList({
                               {
                                 color:
                                   childBudget > 0 ? theme.colors.text : theme.colors.placeholder,
-                                fontSize: 13,
+                                fontSize: 14,
                                 fontWeight:
                                   childBudget > 0
                                     ? theme.fontWeight.semibold

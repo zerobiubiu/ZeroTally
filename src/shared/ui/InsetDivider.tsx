@@ -8,7 +8,7 @@ export interface InsetDividerProps {
 }
 
 /**
- * 卡片内部极浅缩进分割线。
+ * 卡片内部缩进分割线（统一使用 1px 实体线保证多行数据分隔清晰）。
  */
 export function InsetDivider({ inset = 16 }: InsetDividerProps): React.JSX.Element {
   const { theme } = useTheme();
@@ -27,6 +27,6 @@ export function InsetDivider({ inset = 16 }: InsetDividerProps): React.JSX.Eleme
 
 const styles = StyleSheet.create({
   line: {
-    height: StyleSheet.hairlineWidth,
+    height: 1,
   },
 });

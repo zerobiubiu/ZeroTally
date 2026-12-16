@@ -413,7 +413,7 @@ export function CategoryRootRow({
                           },
                         ]}
                       >
-                        <Text style={{ color: theme.colors.textMuted, fontSize: 10 }}>已停用</Text>
+                        <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>已停用</Text>
                       </View>
                     ) : childCount > 0 ? (
                       <View
@@ -434,7 +434,7 @@ export function CategoryRootRow({
                               color: expanded
                                 ? theme.colors.actionTextOnSubtle
                                 : theme.colors.textMuted,
-                              fontSize: 11,
+                              fontSize: 12,
                               fontWeight: theme.fontWeight.semibold,
                             },
                           ]}

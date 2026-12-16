@@ -4,7 +4,7 @@
  * - 右侧大号等宽金额展示、算式实时预览、空金额提示或当前分类标注
  */
 import React, { type ComponentRef, type RefObject } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CURRENCY_SYMBOL, formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
@@ -29,6 +29,8 @@ export interface RecordKeypadInputBarProps {
   previewCents: number | null;
   selectedCategoryLabel: string | null;
   formError: string | null;
+  /** 当前分类近 30 天高频历史备注（最多 4 条，聚焦备注时才展示） */
+  noteSuggestions?: readonly string[];
 }
 
 export function RecordKeypadInputBar({
@@ -51,6 +53,7 @@ export function RecordKeypadInputBar({
   previewCents,
   selectedCategoryLabel,
   formError,
+  noteSuggestions = [],
 }: RecordKeypadInputBarProps): React.JSX.Element {
   const { theme } = useTheme();
 
@@ -59,6 +62,7 @@ export function RecordKeypadInputBar({
       {/* 校验提示条 */}
       {formError ? (
         <View
+          accessibilityLiveRegion="polite"
           style={[
             styles.errorStrip,
             {
@@ -87,6 +91,53 @@ export function RecordKeypadInputBar({
             {formError}
           </Text>
         </View>
+      ) : null}
+
+      {/* 聚焦备注时在输入栏上方浮出该分类高频历史备注胶囊，点按填入并收起键盘 */}
+      {noteFocused && noteSuggestions.length > 0 ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          style={{ backgroundColor: theme.colors.surfaceRaised }}
+          contentContainerStyle={{
+            paddingHorizontal: theme.spacing.lg,
+            paddingVertical: theme.spacing.sm,
+            gap: theme.spacing.sm,
+          }}
+        >
+          {noteSuggestions.map((suggestion) => (
+            <Pressable
+              key={suggestion}
+              accessibilityRole="button"
+              accessibilityLabel={`填入备注 ${suggestion}`}
+              onPress={() => {
+                onChangeNote(suggestion);
+                onDismissSystemKeyboard();
+              }}
+              style={({ pressed }) => [
+                styles.suggestionChip,
+                {
+                  backgroundColor: theme.colors.chipInactive,
+                  borderRadius: theme.radius.full,
+                  paddingHorizontal: theme.spacing.md,
+                },
+                pressed && { opacity: theme.opacity.pressed },
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={{
+                  color: theme.colors.textSecondary,
+                  fontSize: theme.fontSize.xs,
+                  maxWidth: 180,
+                }}
+              >
+                {suggestion}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
       ) : null}
 
       {/* 输入抬头区：左备注（系统键盘），右金额 + 运算预览/当前分类（自制键盘） */}
@@ -243,6 +294,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 12,
+  },
+  suggestionChip: {
+    minHeight: 36,
+    justifyContent: 'center',
   },
   noteWrap: {
     flex: 1,

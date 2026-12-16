@@ -186,7 +186,7 @@ export function CloudSnapshotsSheet({
                       <Text
                         style={{
                           color: theme.colors.textMuted,
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: theme.fontWeight.semibold,
                         }}
                       >
@@ -207,7 +207,7 @@ export function CloudSnapshotsSheet({
                       <Text
                         style={{
                           color: theme.colors.actionTextOnSubtle,
-                          fontSize: 11,
+                          fontSize: 12,
                           fontWeight: theme.fontWeight.semibold,
                         }}
                       >

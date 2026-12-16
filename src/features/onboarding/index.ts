@@ -3,6 +3,9 @@
  */
 export * from './rules';
 export {
+  getContextualTipsSeen,
   getShouldShowFirstLaunchGuide,
+  isContextualTipSeen,
+  markContextualTipSeen,
   markFirstLaunchGuideSeen,
 } from './repository';

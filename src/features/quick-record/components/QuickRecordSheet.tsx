@@ -20,6 +20,8 @@ import {
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hapticLight } from '../../../shared/haptics/haptics';
+import { SHEET_MAX_WIDTH } from '../../../shared/layout/content-width-rules';
+import { useReducedMotion } from '../../../shared/motion/use-reduced-motion';
 import { useTheme } from '../../../theme/theme-context';
 import type { QuickRecordButtonItem } from '../types';
 import {
@@ -74,9 +76,11 @@ export function QuickRecordSheet({
   pullingOpen = false,
 }: QuickRecordSheetProps): React.JSX.Element | null {
   const { theme } = useTheme();
+  const reducedMotion = useReducedMotion();
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const sheetWidth = Math.min(windowWidth, SHEET_MAX_WIDTH);
 
   /** 单卡长按上下/左右微调实时态 */
   const [activeScrub, setActiveScrub] = useState<ActiveQuickScrubState | null>(null);
@@ -122,7 +126,7 @@ export function QuickRecordSheet({
     pullingOpen,
     pullProgress,
     gridSheetHeight,
-    windowWidth,
+    windowWidth: sheetWidth,
     pageCount: Math.max(1, pages.length),
     hasMultiplePages: pages.length > 1,
     composing,
@@ -183,12 +187,17 @@ export function QuickRecordSheet({
         styles.sheet,
         theme.elevation.floating,
         {
+          width: sheetWidth,
           height: gridSheetHeight,
+          alignSelf: 'center',
           backgroundColor: theme.colors.surfaceRaised,
           borderTopLeftRadius: theme.radius.lg,
           borderTopRightRadius: theme.radius.lg,
           paddingBottom: Math.max(insets.bottom, theme.spacing.sm),
-          transform: [{ translateY: baseTranslateY }, { translateY: gestures.expandLiftY }],
+          opacity: reducedMotion ? gestures.progress : 1,
+          transform: reducedMotion
+            ? [{ translateY: gestures.expandLiftY }]
+            : [{ translateY: baseTranslateY }, { translateY: gestures.expandLiftY }],
         },
       ]}
     >
@@ -212,7 +221,7 @@ export function QuickRecordSheet({
           itemCount={data.items.length}
           hasRecommendations={data.recommendations.length > 0}
           pages={pages}
-          windowWidth={windowWidth}
+          windowWidth={sheetWidth}
           clampedPageIndex={gestures.clampedPageIndex}
           pagerTranslateX={gestures.pagerTranslateX}
           horizontalPagerGesture={gestures.horizontalPagerGesture}

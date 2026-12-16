@@ -1,4 +1,5 @@
 import type { PinAttemptState, PrivacySecurityConfig, RelockTimeoutSeconds } from './types';
+export { maskSensitiveAmount } from '../../shared/privacy/mask';
 
 export const PRIVACY_SECURITY_SETTING_KEY = 'privacy_security_config_v1';
 
@@ -182,7 +183,3 @@ export function recordFailedPinAttempt(state: PinAttemptState, nowMs: number): P
   };
 }
 
-/** 隐私遮蔽格式化金额文本 */
-export function maskSensitiveAmount(formatted: string, hidden: boolean): string {
-  return hidden ? '****' : formatted;
-}

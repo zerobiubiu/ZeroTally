@@ -14,12 +14,12 @@ import { useDatabase } from '../../src/db/database-context';
 import { AccountRow } from '../../src/features/accounts/components/AccountRow';
 import { NetWorthCard } from '../../src/features/accounts/components/NetWorthCard';
 import {
-  ACCOUNT_DRAG_STRIDE,
   computeAutoScrollStep,
   computeDragTargetIndex,
   computeEffectiveDragOffset,
   computeRowShiftOffset,
   moveItemInArray,
+  resolveGroupRowStride,
 } from '../../src/features/accounts/rules/drag-sort-rules';
 import { groupForTemplate } from '../../src/features/accounts/rules';
 import {
@@ -33,9 +33,13 @@ import {
   type AccountGroupKey,
 } from '../../src/features/accounts/types';
 import { useMainDrawer } from '../../src/features/navigation/drawer-context';
+import { ContextualTipBanner } from '../../src/features/onboarding/components/ContextualTipBanner';
+import { contentContainerLayoutStyle } from '../../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../../src/shared/layout/use-content-width';
 import { hapticSelection, hapticSuccess } from '../../src/shared/haptics/haptics';
 import { AppIcon } from '../../src/shared/ui/AppIcon';
 import { EmptyState } from '../../src/shared/ui/EmptyState';
+import { AssetsSkeleton } from '../../src/shared/ui/Skeleton';
 import { useTheme } from '../../src/theme/theme-context';
 
 const EMPTY_OVERVIEW: AssetOverview = {
@@ -57,21 +61,25 @@ interface DragSortState {
   fromIndex: number;
   toIndex: number;
   activeCount: number;
+  rowStride: number;
 }
 
 export default function AssetsScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
   const { setAccountDragging } = useMainDrawer();
 
   const [overview, setOverview] = useState<AssetOverview>(EMPTY_OVERVIEW);
+  const [initialLoaded, setInitialLoaded] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
   // 组内拖拽排序状态与追随滚动容器
   const [dragState, setDragState] = useState<DragSortState | null>(null);
   const dragStateRef = useRef<DragSortState | null>(null);
+  const rowHeightsRef = useRef<Record<string, number>>({});
   const reorderSeqRef = useRef(0);
   const scrollViewRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const viewportBoxRef = useRef<ComponentRef<typeof View>>(null);
@@ -92,6 +100,7 @@ export default function AssetsScreen(): React.JSX.Element {
       const data = await getAssetOverview(db);
       if (active) {
         setOverview(data);
+        setInitialLoaded(true);
       }
     })();
     return () => {
@@ -172,7 +181,7 @@ export default function AssetsScreen(): React.JSX.Element {
       currentScrollY: scrollOffsetYRef.current,
       fromIndex: current.fromIndex,
       activeCount: current.activeCount,
-      rowStride: ACCOUNT_DRAG_STRIDE,
+      rowStride: current.rowStride,
     });
     activeDragY.setValue(effectiveOffsetY);
 
@@ -180,7 +189,7 @@ export default function AssetsScreen(): React.JSX.Element {
       effectiveOffsetY,
       fromIndex: current.fromIndex,
       activeCount: current.activeCount,
-      rowStride: ACCOUNT_DRAG_STRIDE,
+      rowStride: current.rowStride,
     });
     if (nextTo !== current.toIndex) {
       hapticSelection();
@@ -231,13 +240,18 @@ export default function AssetsScreen(): React.JSX.Element {
   const handleDragStart = useCallback(
     (groupKey: AccountGroupKey, accountId: string, fromIndex: number, absoluteY: number) => {
       measureViewport();
-      const activeCount = groupedAccountsRef.current.get(groupKey)?.length ?? 0;
+      const groupAccounts = groupedAccountsRef.current.get(groupKey) ?? [];
+      const activeCount = groupAccounts.length;
+      const rowStride = resolveGroupRowStride(
+        groupAccounts.map((account) => rowHeightsRef.current[account.id])
+      );
       const next: DragSortState = {
         groupKey,
         itemId: accountId,
         fromIndex,
         toIndex: fromIndex,
         activeCount,
+        rowStride,
       };
       dragStateRef.current = next;
       dragStartScrollYRef.current = scrollOffsetYRef.current;
@@ -250,6 +264,12 @@ export default function AssetsScreen(): React.JSX.Element {
     },
     [activeDragY, measureViewport, setAccountDragging, startAutoScrollLoop]
   );
+
+  const handleMeasureAccountHeight = useCallback((accountId: string, height: number) => {
+    if (height > 0) {
+      rowHeightsRef.current[accountId] = height;
+    }
+  }, []);
 
   const handleDragMove = useCallback(
     (translationY: number, absoluteY: number) => {
@@ -343,11 +363,14 @@ export default function AssetsScreen(): React.JSX.Element {
           onScroll={(e) => {
             scrollOffsetYRef.current = e.nativeEvent.contentOffset.y;
           }}
-          contentContainerStyle={{
-            paddingTop: theme.spacing.sm,
-            paddingHorizontal: theme.spacing.lg,
-            paddingBottom: 100 + insets.bottom,
-          }}
+          contentContainerStyle={[
+            contentContainerLayoutStyle(contentLayout),
+            {
+              paddingTop: theme.spacing.sm,
+              paddingHorizontal: theme.spacing.lg,
+              paddingBottom: 100 + insets.bottom,
+            },
+          ]}
           refreshControl={
             <RefreshControl
               refreshing={refreshing}
@@ -356,12 +379,26 @@ export default function AssetsScreen(): React.JSX.Element {
             />
           }
         >
-          <NetWorthCard
-            summary={overview.summary}
-            onPressTrend={() => router.push('/asset-trend')}
-          />
+          {!initialLoaded ? (
+            <AssetsSkeleton />
+          ) : (
+            <>
+              <NetWorthCard
+                summary={overview.summary}
+                onPressTrend={() => router.push('/asset-trend')}
+              />
+              <ContextualTipBanner
+                db={db}
+                tipId="assets-drag-sort"
+                enabled={
+                  overview.assetAccounts.length + overview.liabilityAccounts.length >= 3
+                }
+                revision={revision}
+                message="长按任意账户可在本组内拖动调整顺序。"
+                style={{ marginTop: theme.spacing.md }}
+              />
 
-          {!hasActiveAccounts ? (
+              {!hasActiveAccounts ? (
             <View style={{ marginTop: theme.spacing.xl }}>
               <EmptyState
                 icon="wallet-outline"
@@ -407,7 +444,7 @@ export default function AssetsScreen(): React.JSX.Element {
                         isDraggingThisGroup && !isDraggingThis
                           ? computeRowShiftOffset(
                               idx,
-                              ACCOUNT_DRAG_STRIDE,
+                              dragState.rowStride,
                               dragState.fromIndex,
                               dragState.toIndex
                             )
@@ -429,6 +466,7 @@ export default function AssetsScreen(): React.JSX.Element {
                           }
                           onDragMove={handleDragMove}
                           onDragEnd={handleDragEnd}
+                          onMeasureHeight={handleMeasureAccountHeight}
                         />
                       );
                     })}
@@ -438,7 +476,7 @@ export default function AssetsScreen(): React.JSX.Element {
             })
           )}
 
-          {overview.archivedAccounts.length > 0 ? (
+              {overview.archivedAccounts.length > 0 ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="查看已归档账户"
@@ -460,7 +498,9 @@ export default function AssetsScreen(): React.JSX.Element {
               </Text>
               <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
             </Pressable>
-          ) : null}
+              ) : null}
+            </>
+          )}
         </ScrollView>
       </View>
     </View>

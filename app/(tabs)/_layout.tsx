@@ -13,17 +13,15 @@ import {
   type TabNavigationState,
 } from 'expo-router';
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Animated, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../src/db/database-context';
 import {
   SwipeTabsBottomBar,
   SwipeTabsTopBar,
-  TAB_BAR_BODY_HEIGHT,
   TAB_FAB_LABEL_BLOCK_HEIGHT,
   TAB_FAB_OUTER_SIZE,
-  TAB_FAB_PROTRUSION,
 } from '../../src/features/navigation/components/SwipeTabsChrome';
 import {
   useSwipeTabsGestures,
@@ -58,12 +56,16 @@ import {
   computeSettingsDrawerWidth,
   SettingsDrawer,
 } from '../../src/features/settings/components/SettingsDrawer';
-import type { LedgerPeriodMode, TransactionPressMenuState } from '../../src/features/transactions';
+import {
+  deleteTransaction,
+  type LedgerPeriodMode,
+  type TransactionPressMenuState,
+} from '../../src/features/transactions';
 import { TransactionPressMenuOverlay } from '../../src/features/transactions/components/TransactionPressMenuOverlay';
 import { hapticLight, hapticSelection, hapticWarning } from '../../src/shared/haptics/haptics';
 import { formatCentsToYuan } from '../../src/shared/money/money';
-import { AppIcon } from '../../src/shared/ui/AppIcon';
 import { SafeScreen } from '../../src/shared/ui/SafeScreen';
+import { useToast } from '../../src/shared/ui/ToastProvider';
 import { useTheme } from '../../src/theme/theme-context';
 
 const DrawerGestureBridgeContext = createContext<DrawerGestureBridgeValue | null>(null);
@@ -246,6 +248,7 @@ export default function TabsLayout(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const { db, revision, notifyChange } = useDatabase();
   const { amountsHidden } = useSecurity();
+  const { showToast } = useToast();
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isPullingDrawer, setIsPullingDrawer] = useState(false);
@@ -260,14 +263,12 @@ export default function TabsLayout(): React.JSX.Element {
   const [isRadialOpen, setIsRadialOpen] = useState(false);
   const [radialItems, setRadialItems] = useState<QuickRecordButtonItem[]>([]);
   const [radialActiveIndex, setRadialActiveIndex] = useState<number | null>(null);
-  const [radialDoneNotice, setRadialDoneNotice] = useState<string | null>(null);
   const [showFirstLaunchGuide, setShowFirstLaunchGuide] = useState(false);
 
   const onboardingCheckedRef = useRef(false);
   const radialItemsRef = useRef<QuickRecordButtonItem[]>([]);
   const radialActiveIndexRef = useRef<number | null>(null);
   const radialSubmittingRef = useRef(false);
-  const radialToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (onboardingCheckedRef.current) return;
@@ -312,21 +313,6 @@ export default function TabsLayout(): React.JSX.Element {
     };
   }, [db, revision]);
 
-  useEffect(() => {
-    return () => {
-      if (radialToastTimerRef.current) clearTimeout(radialToastTimerRef.current);
-    };
-  }, []);
-
-  const showRadialDoneToast = useCallback((text: string) => {
-    if (radialToastTimerRef.current) clearTimeout(radialToastTimerRef.current);
-    setRadialDoneNotice(text);
-    radialToastTimerRef.current = setTimeout(() => {
-      setRadialDoneNotice(null);
-      radialToastTimerRef.current = null;
-    }, 1500);
-  }, []);
-
   const startRadialMenu = useCallback(() => {
     radialActiveIndexRef.current = null;
     setRadialActiveIndex(null);
@@ -355,13 +341,30 @@ export default function TabsLayout(): React.JSX.Element {
       radialSubmittingRef.current = true;
       void (async () => {
         try {
-          await executeQuickRecord(db, picked);
+          const created = await executeQuickRecord(db, picked);
           hapticLight();
           notifyChange();
           const sign = picked.type === 'expense' ? '-' : '+';
-          showRadialDoneToast(
-            `已记 · ${picked.name} ${maskSensitiveAmount(`${sign}${formatCentsToYuan(picked.amountCents)}`, amountsHidden)}`,
-          );
+          const message = `已记 · ${picked.name} ${maskSensitiveAmount(`${sign}${formatCentsToYuan(picked.amountCents)}`, amountsHidden)}`;
+          showToast({
+            message,
+            actionLabel: '撤销',
+            durationMs: 4500,
+            onAction: async () => {
+              try {
+                await deleteTransaction(db, created.id);
+                notifyChange();
+                showToast({ message: '已撤销这笔账目', durationMs: 2200 });
+              } catch (err) {
+                hapticWarning();
+                showToast({
+                  message: err instanceof Error ? err.message : '撤销失败',
+                  tone: 'warning',
+                  durationMs: 4000,
+                });
+              }
+            },
+          });
         } catch {
           hapticWarning();
         } finally {
@@ -369,7 +372,7 @@ export default function TabsLayout(): React.JSX.Element {
         }
       })();
     },
-    [amountsHidden, db, notifyChange, showRadialDoneToast],
+    [amountsHidden, db, notifyChange, showToast],
   );
 
   const openDrawer = useCallback(() => {
@@ -384,6 +387,7 @@ export default function TabsLayout(): React.JSX.Element {
     setIsQuickSheetOpen(true);
   }, []);
   const closeQuickSheet = useCallback(() => setIsQuickSheetOpen(false), []);
+
   const startQuickPull = useCallback(() => setIsPullingQuickSheet(true), []);
   const endQuickPull = useCallback(() => setIsPullingQuickSheet(false), []);
 
@@ -471,44 +475,6 @@ export default function TabsLayout(): React.JSX.Element {
             originBottom={radialOriginBottom}
           />
 
-          {radialDoneNotice ? (
-            <View
-              pointerEvents="none"
-              style={[
-                styles.radialDoneWrap,
-                { bottom: bottomInset + TAB_BAR_BODY_HEIGHT + TAB_FAB_PROTRUSION + 16 },
-              ]}
-            >
-              <View
-                style={[
-                  styles.radialDonePill,
-                  theme.elevation.floating,
-                  {
-                    backgroundColor: theme.colors.heroBg,
-                    borderColor: theme.colors.heroDivider,
-                    borderWidth: theme.mode === 'dark' ? theme.borderWidth.hairline : 0,
-                    borderRadius: theme.radius.full,
-                  },
-                ]}
-              >
-                <AppIcon name="checkmark-circle" size={16} color={theme.colors.heroText} />
-                <Text
-                  style={[
-                    styles.tabular,
-                    {
-                      color: theme.colors.heroText,
-                      fontSize: theme.fontSize.xs,
-                      fontWeight: theme.fontWeight.semibold,
-                      marginLeft: 6,
-                    },
-                  ]}
-                >
-                  {radialDoneNotice}
-                </Text>
-              </View>
-            </View>
-          ) : null}
-
           <SettingsDrawer
             open={isDrawerOpen}
             onClose={closeDrawer}
@@ -532,19 +498,4 @@ const styles = StyleSheet.create({
   viewport: { flex: 1, overflow: 'hidden' },
   track: { flex: 1, flexDirection: 'row' },
   page: { flex: 1 },
-  radialDoneWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    zIndex: 109,
-    elevation: 22,
-  },
-  radialDonePill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-  },
-  tabular: { fontVariant: ['tabular-nums'] },
 });

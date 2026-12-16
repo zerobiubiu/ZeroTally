@@ -26,7 +26,7 @@ export function SectionHeader({ title, right, style }: SectionHeaderProps): Reac
         {title}
       </Text>
       {typeof right === 'string' ? (
-        <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>{right}</Text>
+        <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>{right}</Text>
       ) : (
         right ?? null
       )}

@@ -513,6 +513,28 @@ export async function findAccountCycleRepayments(
   return rows.map(mapTransactionJoinRow);
 }
 
+/** 查询指定分类近一段时间内出现频次最高的历史备注（最多 limit 条，去重） */
+export async function findFrequentCategoryNotes(
+  db: SqlExecutor,
+  categoryId: string,
+  sinceIso: string,
+  limit: number
+): Promise<string[]> {
+  const rows = await db.getAll<{ note: string }>(
+    `SELECT note
+     FROM transactions
+     WHERE category_id = ?
+       AND occurred_on >= ?
+       AND type IN ('expense', 'income')
+       AND TRIM(note) <> ''
+     GROUP BY note
+     ORDER BY COUNT(*) DESC, MAX(occurred_on) DESC, MAX(created_at) DESC
+     LIMIT ?`,
+    [categoryId, sinceIso, limit]
+  );
+  return rows.map((row) => row.note.trim()).filter((note) => note.length > 0);
+}
+
 /** 读取账户参与的全部流水（计息分段与对方子账只读聚合用） */
 export async function findRawTransactionsByAccountId(
   db: SqlExecutor,

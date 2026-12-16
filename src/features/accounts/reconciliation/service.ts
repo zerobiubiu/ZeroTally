@@ -8,12 +8,33 @@ import { getAccountById } from '../service';
 import type { Account } from '../types';
 import {
   appendReconciliationRecord,
+  computeDaysSinceReconciliation,
   createReconciliationRecord,
   filterTransactionsSinceReconciliation,
   parseReconciliationRecords,
   RECONCILIATION_HISTORY_SETTING_KEY,
 } from './rules';
 import type { ReconciliationRecord } from './types';
+
+export interface ReconciliationStatusSummary {
+  latestCheckedAt: string | null;
+  daysSince: number | null;
+}
+
+/** 只读全局对账状态摘要：最近一次对账时间与距今天数（供设置抽屉显示） */
+export async function getReconciliationStatusSummary(
+  db: SqlExecutor,
+  nowMs: number = Date.now()
+): Promise<ReconciliationStatusSummary> {
+  const history = parseReconciliationRecords(
+    await getAppSetting(db, RECONCILIATION_HISTORY_SETTING_KEY)
+  );
+  const latest = history[0] ?? null;
+  return {
+    latestCheckedAt: latest?.checkedAt ?? null,
+    daysSince: computeDaysSinceReconciliation(latest?.checkedAt, nowMs),
+  };
+}
 
 export interface AccountReconciliationData {
   account: Account;

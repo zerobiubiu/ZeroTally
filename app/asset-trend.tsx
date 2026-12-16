@@ -256,7 +256,7 @@ export default function AssetTrendScreen(): React.JSX.Element {
             >
               月末净资产趋势
             </Text>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>点按柱查看当月明细</Text>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>点按柱查看当月明细</Text>
           </View>
 
           {points.length === 0 ? (
@@ -267,7 +267,7 @@ export default function AssetTrendScreen(): React.JSX.Element {
                 styles.card,
                 {
                   backgroundColor: theme.colors.surfaceRaised,
-                  borderRadius: 14,
+                  borderRadius: 16,
                   paddingHorizontal: isDense ? theme.spacing.sm : theme.spacing.lg,
                   paddingVertical: theme.spacing.lg,
                 },

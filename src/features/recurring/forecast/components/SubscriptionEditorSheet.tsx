@@ -406,7 +406,7 @@ export function SubscriptionEditorSheet({
         </Field>
 
         {subscription ? (
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
             当前费用 {formatCentsToYuan(subscription.amountCents)} · 修改后将用于后续预测
           </Text>
         ) : null}
@@ -441,7 +441,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
-    fontSize: 15,
+    fontSize: 16,
   },
   footer: {
     flexDirection: 'row',

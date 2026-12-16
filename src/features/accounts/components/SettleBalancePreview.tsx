@@ -274,7 +274,7 @@ export function SettleBalancePreview({
             numberOfLines={1}
             style={{
               color: theme.colors.textMuted,
-              fontSize: 11,
+              fontSize: 12,
               marginTop: 6,
             }}
           >

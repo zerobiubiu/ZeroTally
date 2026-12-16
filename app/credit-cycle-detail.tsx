@@ -13,6 +13,7 @@ import { CreditCycleSummaryCard } from '../src/features/accounts/components/Cred
 import { getAccountById, updateAccountStatementDayRule } from '../src/features/accounts/service';
 import type { Account, StatementDayRule } from '../src/features/accounts/types';
 import { useSecurity } from '../src/features/security/security-context';
+import { useLedgerRowNoteSetting } from '../src/features/settings';
 import { TransactionRow } from '../src/features/transactions/components/TransactionRow';
 import { useTransactionListInteractions } from '../src/features/transactions/components/useTransactionListInteractions';
 import { groupTransactionsByDay } from '../src/features/transactions/rules';
@@ -44,6 +45,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
   const { amountsHidden } = useSecurity();
+  const showRowNote = useLedgerRowNoteSetting(db, revision);
 
   const params = useLocalSearchParams<{
     accountId?: string | string[];
@@ -290,7 +292,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
               >
                 出账日当天消费
               </Text>
-              <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+              <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
                 每月 {account.statementDay} 日消费归属，切换后立即重算全部账期
               </Text>
             </View>
@@ -348,6 +350,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
                         onSwipeClose={interactions.handleSwipeClose}
                         pressMenuControls={interactions.pressMenuControls}
                         showDivider={idx < section.items.length - 1}
+                        showNote={showRowNote}
                       />
                     ))}
                   </SurfaceCard>
@@ -376,6 +379,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
                   onSwipeClose={interactions.handleSwipeClose}
                   pressMenuControls={interactions.pressMenuControls}
                   showDivider={idx < detail.repaymentItems.length - 1}
+                  showNote={showRowNote}
                 />
               ))}
             </SurfaceCard>
@@ -385,7 +389,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
         <Text
           style={{
             color: theme.colors.textMuted,
-            fontSize: 11,
+            fontSize: 12,
             lineHeight: 16,
             paddingHorizontal: 4,
           }}

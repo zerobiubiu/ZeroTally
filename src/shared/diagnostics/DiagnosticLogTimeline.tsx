@@ -121,7 +121,7 @@ export function DiagnosticStatsCard({
             {categorySummary.childCount} / 停用 {categorySummary.archivedCount}）· 种子标记{' '}
             {categorySummary.seededVersion ?? '未写入'}
           </Text>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
             v{appVersion} · {Platform.OS} {String(Platform.Version)} · Schema v{schemaVersion}
             {transactionCount !== undefined ? ` · 账目 ${transactionCount} 笔` : ''}
           </Text>
@@ -252,7 +252,7 @@ export function DiagnosticLogTimelineSection({
                       { backgroundColor: palette.bg, borderRadius: 6 },
                     ]}
                   >
-                    <Text style={{ color: palette.fg, fontSize: 10, fontWeight: '600' }}>
+                    <Text style={{ color: palette.fg, fontSize: 12, fontWeight: '600' }}>
                       {palette.label}
                     </Text>
                   </View>
@@ -261,13 +261,13 @@ export function DiagnosticLogTimelineSection({
                     style={{
                       flex: 1,
                       color: theme.colors.textSecondary,
-                      fontSize: 11,
+                      fontSize: 12,
                       fontWeight: '600',
                     }}
                   >
                     {item.module}:{item.event}
                   </Text>
-                  <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 11 }]}>
+                  <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
                     {formatShortTime(item.ts)}
                   </Text>
                 </View>
@@ -275,7 +275,7 @@ export function DiagnosticLogTimelineSection({
                 <Text
                   style={{
                     color: theme.colors.text,
-                    fontSize: 13,
+                    fontSize: 14,
                     marginTop: 4,
                     lineHeight: 18,
                   }}
@@ -297,7 +297,7 @@ export function DiagnosticLogTimelineSection({
                         selectable
                         style={{
                           color: theme.colors.textSecondary,
-                          fontSize: 11,
+                          fontSize: 12,
                           lineHeight: 16,
                         }}
                       >
@@ -309,7 +309,7 @@ export function DiagnosticLogTimelineSection({
                       numberOfLines={1}
                       style={{
                         color: theme.colors.textMuted,
-                        fontSize: 11,
+                        fontSize: 12,
                         marginTop: 3,
                       }}
                     >
@@ -329,7 +329,7 @@ export function DiagnosticLogTimelineSection({
 const styles = StyleSheet.create({
   statsGrid: { flexDirection: 'row' },
   statCell: { flex: 1, alignItems: 'center' },
-  statValue: { fontSize: 22, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  statValue: { fontSize: 24, fontWeight: '600', fontVariant: ['tabular-nums'] },
   statLabel: { fontSize: 12, marginTop: 2 },
   emptyBox: { paddingVertical: 28, alignItems: 'center' },
   logRow: { paddingHorizontal: 14, paddingVertical: 10 },

@@ -135,7 +135,7 @@ export function CategoryEditorFormPage({
           >
             {dialogTitle}
           </Text>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
             {dialogSubtitle}
           </Text>
         </View>
@@ -183,10 +183,10 @@ export function CategoryEditorFormPage({
             <AppIcon name={icon} size={26} color={effectiveColor} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={{ color: theme.colors.text, fontSize: 17, fontWeight: theme.fontWeight.semibold }}>
+            <Text style={{ color: theme.colors.text, fontSize: 18, fontWeight: theme.fontWeight.semibold }}>
               {name.trim() || '未命名分类'}
             </Text>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 3 }}>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 3 }}>
               {typeLabel} · {isChild ? '二级分类' : '一级分类'}
               {resolvedParent ? ` · ${resolvedParent.name}` : ''}
             </Text>
@@ -199,7 +199,7 @@ export function CategoryEditorFormPage({
                 borderRadius: theme.radius.full,
                 paddingHorizontal: 8,
                 paddingVertical: 4,
-                fontSize: 10,
+                fontSize: 12,
                 overflow: 'hidden',
               }}
             >
@@ -220,7 +220,7 @@ export function CategoryEditorFormPage({
             ]}
           >
             <AppIcon name="information-circle-outline" size={16} color={theme.colors.action} />
-            <Text style={{ flex: 1, color: theme.colors.textMuted, fontSize: 11, lineHeight: 16 }}>
+            <Text style={{ flex: 1, color: theme.colors.textMuted, fontSize: 12, lineHeight: 16 }}>
               已有 <Text style={{ color: theme.colors.textSecondary, fontWeight: theme.fontWeight.semibold }}>{usageCount} 笔</Text>
               账目使用此分类；修改图标和颜色会同步到这些记录。
             </Text>
@@ -256,7 +256,7 @@ export function CategoryEditorFormPage({
                 ]}
               >
                 <AppIcon name="ellipsis-horizontal" size={20} color={theme.colors.textMuted} />
-                <Text style={{ color: theme.colors.textSecondary, fontSize: 10, marginTop: 3 }}>
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 12, marginTop: 3 }}>
                   {moreTemplatesOpen ? '收起' : '更多'}
                 </Text>
               </Pressable>
@@ -280,7 +280,7 @@ export function CategoryEditorFormPage({
           <Text style={[styles.sectionLabel, { color: theme.colors.textMuted, marginTop: 0 }]}>
             名称
           </Text>
-          <Text style={{ color: theme.colors.placeholder, fontSize: 10 }}>
+          <Text style={{ color: theme.colors.placeholder, fontSize: 12 }}>
             {name.length}/{MAX_NAME_LENGTH}
           </Text>
         </View>
@@ -364,10 +364,10 @@ export function CategoryEditorFormPage({
             <AppIcon name={icon} size={20} color={effectiveColor} />
           </View>
           <View style={{ flex: 1 }}>
-            <Text style={{ color: theme.colors.text, fontSize: 13, fontWeight: theme.fontWeight.semibold }}>
+            <Text style={{ color: theme.colors.text, fontSize: 14, fontWeight: theme.fontWeight.semibold }}>
               {name.trim() || '分类名称'}
             </Text>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 10, marginTop: 2 }}>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
               {typeLabel} · {isChild ? (resolvedParent?.name ?? '二级分类') : '一级分类'}
             </Text>
           </View>
@@ -493,7 +493,7 @@ function TemplateChip({
         numberOfLines={1}
         style={{
           color: selected ? theme.colors.text : theme.colors.textSecondary,
-          fontSize: 10,
+          fontSize: 12,
           fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
           marginTop: 3,
         }}

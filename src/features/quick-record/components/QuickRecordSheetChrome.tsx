@@ -46,7 +46,7 @@ export function QuickRecordSheetHeader({
           <Text
             style={{
               color: theme.colors.action,
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: theme.fontWeight.semibold,
               marginTop: 4,
             }}
@@ -220,8 +220,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   headerIconBtn: {
-    width: 30,
-    height: 30,
+    width: 40,
+    height: 40,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',

@@ -151,7 +151,7 @@ export function SalaryPostSheet({
               { backgroundColor: theme.colors.surfaceGrouped, borderRadius: 10 },
             ]}
           >
-            <Text style={{ color: theme.colors.textSecondary, fontSize: 13 }}>实际到账日期</Text>
+            <Text style={{ color: theme.colors.textSecondary, fontSize: 14 }}>实际到账日期</Text>
             <View style={styles.dateRight}>
               <Text style={[styles.tabular, { color: theme.colors.text, fontSize: 14, fontWeight: '600' }]}>
                 {occurredOn}
@@ -161,7 +161,7 @@ export function SalaryPostSheet({
                   style={{
                     color:
                       preview.timingTag === 'early' ? theme.colors.income : theme.colors.warning,
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight: '600',
                   }}
                 >
@@ -234,13 +234,13 @@ export function SalaryPostSheet({
                 { backgroundColor: theme.colors.actionSurface, borderRadius: 10 },
               ]}
             >
-              <Text style={{ color: theme.colors.actionTextOnSubtle, fontSize: 13 }}>
+              <Text style={{ color: theme.colors.actionTextOnSubtle, fontSize: 14 }}>
                 本次实发入账
               </Text>
               <Text
                 style={[
                   styles.tabular,
-                  { color: theme.colors.action, fontSize: 20, fontWeight: '700' },
+                  { color: theme.colors.action, fontSize: 20, fontWeight: theme.fontWeight.semibold },
                 ]}
               >
                 +{formatCentsToYuan(preview.netAmountCents)}

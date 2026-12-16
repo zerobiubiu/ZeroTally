@@ -139,7 +139,7 @@ export function QuickScrubOverlay({
                   styles.tabular,
                   {
                     color: theme.colors.actionTextOnSubtle,
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: theme.fontWeight.semibold,
                   },
                 ]}
@@ -160,7 +160,7 @@ export function QuickScrubOverlay({
               <Text
                 style={{
                   color: theme.colors.actionTextOnSubtle,
-                  fontSize: 10,
+                  fontSize: 12,
                   fontWeight: theme.fontWeight.semibold,
                 }}
               >
@@ -190,7 +190,7 @@ export function QuickScrubOverlay({
                 {formattedAmount}
               </Text>
             </View>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
               快滑大步 · 慢滑精调 · 松手保存
             </Text>
           </View>
@@ -226,7 +226,7 @@ export function QuickScrubOverlay({
                 );
               })}
             </View>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
               {accounts.length > 1 ? '左右滑动切账户 · 松手保存' : '当前仅 1 个可用账户'}
             </Text>
           </View>
@@ -257,15 +257,15 @@ export function QuickScrubOverlay({
             <View style={styles.hintsRow}>
               <View style={[styles.hintChip, { backgroundColor: chipBg, borderRadius: theme.radius.full }]}>
                 <AppIcon name="swap-vertical" size={12} color={theme.colors.textSecondary} />
-                <Text style={{ color: theme.colors.textSecondary, fontSize: 11 }}>调金额</Text>
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>调金额</Text>
               </View>
               <View style={[styles.hintChip, { backgroundColor: chipBg, borderRadius: theme.radius.full }]}>
                 <AppIcon name="swap-horizontal" size={12} color={theme.colors.textSecondary} />
-                <Text style={{ color: theme.colors.textSecondary, fontSize: 11 }}>切账户</Text>
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>切账户</Text>
               </View>
               <View style={[styles.hintChip, { backgroundColor: chipBg, borderRadius: theme.radius.full }]}>
                 <AppIcon name="create-outline" size={12} color={theme.colors.textSecondary} />
-                <Text style={{ color: theme.colors.textSecondary, fontSize: 11 }}>松手编辑</Text>
+                <Text style={{ color: theme.colors.textSecondary, fontSize: 12 }}>松手编辑</Text>
               </View>
             </View>
           </View>

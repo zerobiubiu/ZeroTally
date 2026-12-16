@@ -2,7 +2,7 @@
 
 - **状态**：参考
 - **影响范围**：全项目（`app/`、`src/`）
-- **生效版本**：v2.15.0
+- **生效版本**：v2.16.0
 
 ## 结论概览
 
@@ -31,6 +31,20 @@
 | `src/db/` | 本地数据库基础设施 | `SqlExecutor` 契约、Schema v10 迁移（含 `app_settings`、`quick_templates`、账户三开关/账户信息/六模板类型/v10 信用账期 `statement_day_rule` 列与账期/利息/存款/提醒可空列及 `repayment`/`fee_of_id`/`cycle_statement_date`/`counterparty`/`adjustment` 调账四列与表级 `CHECK` 约束）、带 `categories_seeded_version` 防重放标记的幂等默认钱包与分类种子、Expo/Node 适配器、变更通知上下文（支持 `skipAutoBackup` 与到期提醒同步） | 业务领域校验与汇总计算 | `app/`、`src/features/*` |
 | `src/shared/` | 跨职责通用底层原语 | 金额「分」解析格式化与正数输入规整、日期月份工具、FNV-1a 校验指纹、剪贴板统一封装（`shared/clipboard/`）、版本号单一读取门面（`shared/version/`）、分层 Haptics 震动封装、本地脱敏诊断日志环形缓冲（`src/shared/diagnostics/`，含硬上限熔断与原子落盘）、15 大内置矢量图库与 333 项双模式矢量账户图标引擎（分类 13 组 700+ 项）、异形屏 `SafeScreen`、统一可拖拽 `BottomSheet`、`SlidingSegmentedControl`、支持深色模式的全局 `AppErrorBoundary` 及原子 UI 组件 | 任何记账或资产业务规则 | 全项目 |
 | `src/theme/` | 设计令牌与主题系统 | 浅色/深色语义配色、排版、间距、圆角、阴影与主题偏好（`system`/`light`/`dark`）持久化跟随；图标全彩/线框为逐图标选择（分类恒线框），无全局风格开关 | 业务逻辑与数据读写 | `app/`、`src/features/*`、`src/shared/ui/` |
+
+### v2.16.0 新增与扩展职责
+
+| 目录 / 模块 | 职责与关键口径 | 公开接口 / 实现位置 |
+| --- | --- | --- |
+| `src/shared/motion/` | 系统「减弱动态效果」订阅（`useReducedMotion`）与统一动效时长/弹簧预设；开启时弹性缩放与长距离位移降级为 120ms 短时淡入淡出，手指跟手拖拽不取消 | `use-reduced-motion.ts`、`presets.ts` |
+| `src/shared/layout/` | 宽屏内容宽度规则：窗口宽度 >= 600dp 时核心内容居中等宽 680dp、底部弹窗/快捷面板等宽 520dp | `content-width-rules.ts`、`use-content-width.ts` |
+| `src/shared/ui/` 扩展 | 全局 `ToastProvider/useToast` 纵向堆叠提示与撤销（最多 3 条活动提示 + 待展示队列溢出堆叠、倒计时圆环、渐隐退出）、`Skeleton`/`LedgerSkeleton`/`AssetsSkeleton`、`MoneyText`（脱敏 + 读屏金额）、`StatusBadge`、`FormField`；`shared/privacy/mask.ts` 供 `features/security` 与共享组件共用 | `ToastProvider.tsx`、`toast-queue.ts`、`Skeleton.tsx`、`MoneyText.tsx`、`StatusBadge.tsx`、`FormField.tsx`、`src/shared/privacy/mask.ts` |
+| `src/features/settings/` 扩展 | 交互偏好持久化（明细行备注摘要、全局触感反馈总开关、情景提示已读集合）与四组状态摘要聚合 Hook（仅经各 feature 公开只读门面）；设置抽屉外观置顶并重构为账务工具 / 财务规划 / 数据与安全 / 偏好与帮助四组 | `repository.ts`、`use-ledger-row-note-setting.ts`、`components/useSettingsStatusSummaries.ts`、`components/InteractivePreferencesSection.tsx` |
+| `src/features/onboarding/` 扩展 | 首启 3 要素卡片、情景式 `ContextualTipBanner` 与已读幂等规则（记满 3 笔、账户数 >= 3、单月记满 10 笔） | `rules.ts`、`repository.ts`、`ContextualTipBanner.tsx` |
+| `src/features/transactions/` 扩展 | 常规单笔删除资格规则与 `restoreTransaction`（保留原 ID 原样恢复并重放余额增量）；记一笔分类近 30 天高频备注查询；总览大字号堆叠规则；明细页扁平 `FlatList` 与日小计纯文本切换；记一笔顶栏三栏等宽固定结构（分类管理常驻，无闪电入口） | `delete-undo-rules.ts`、`service/delete.ts`、`service/queries.ts`、`layout-rules.ts`、`components/RecordTopBar.tsx`、`app/(tabs)/index.tsx` |
+| `src/features/accounts/` 扩展 | 账户行/交易行弹性最小高度与缩进分割线；账户拖拽按实测行高动态步距；账户表单低频卡信息默认折叠；账户详情顶栏仅保留无文字看板图标（编辑/归档走账户信息与表单，对账走设置抽屉）；归档撤销 | `AccountRow.tsx`、`AccountDetailHeroCard.tsx`、`AccountDetailTransactionsSection.tsx`、`AccountFormBankInfoCard.tsx`、`useAccountManageActions.ts`、`rules/drag-sort-rules.ts` |
+| `src/features/statement-import/` 扩展 | 新增公开门面 `index.ts`、三步进度指示组件、预览筛选胶囊与最近批次状态查询 | `index.ts`、`service.ts`、`components/StatementImportStepper.tsx` |
+| 只读状态摘要扩展接口 | `recurring/service/store.ts` 待入账计数、`reimbursement/service.ts` 报销状态、`cloud-backup/service/status.ts` 同步摘要、`accounts/reconciliation/service.ts` 对账距今天数；设置抽屉状态摘要与全局撤销 | `getPendingRecurringCount`、`getReimbursementStatusSummary`、`getCloudBackupStatusSummary`、`getReconciliationStatusSummary`、`src/shared/ui/toast-queue.ts` |
 
 ### v2.15.0 新增与扩展职责
 
@@ -73,7 +87,7 @@ flowchart TD
 
 ## Feature 内部结构与公共 API
 
-- 全部 16 个 feature 均提供 `index.ts` 公共门面导出公开类型、规则与服务接口；`app/` 页面层通过公开门面或 `service.ts` 调用，不直连内部 `repository.ts`。`statement-import` 为 v2.15.0 新增的独立职责目录；对账、备份保护、现金流预测分别归属 `accounts/reconciliation`、`export/protection` 与 `recurring/forecast`，不形成跨职责循环依赖。
+- 全部 feature 均提供 `index.ts` 公共门面导出公开类型、规则与服务接口（`statement-import` 在 v2.16.0 补齐门面）；`app/` 页面层通过公开门面或 `service.ts` 调用，不直连内部 `repository.ts`。`shared/motion`、`shared/layout`、`shared/ui` 不依赖 `features/` 或 `db/`；`SettingsPanel` 状态摘要仅聚合各 feature 只读公开门面，不直连内部 `repository.ts`。对账、备份保护、现金流预测分别归属 `accounts/reconciliation`、`export/protection` 与 `recurring/forecast`，不形成跨职责循环依赖。
 - `transactions`：`service.ts` 仅作为 barrel，用例实现按 `write` / `refund` / `repayment` / `batch` / `delete` / `settle` / `queries` 拆分在 `service/` 下，跨用例共用辅助集中在 `service/shared.ts`；长按菜单类型 `TransactionPressMenuState` 归属 `row-actions-rules.ts`，消除与 `navigation` 的循环依赖。
 - `accounts`：规则全部收敛到 `accounts/rules/`（已移除旧根目录兼容垫片），由 `rules/index.ts` 统一出口。
 - `cloud-backup` 与 `recurring`：服务层按子职责分别拆分为 `service/{shared,pending-state,endpoints,sync,auto-backup}.ts` 与 `service/{store,plans,posting}.ts`，根目录 `service.ts` 保持向后兼容 barrel。

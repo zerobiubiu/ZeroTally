@@ -61,7 +61,7 @@ export function AccountIconGridList({
             numberOfLines={1}
             style={{
               color: selected ? theme.colors.actionTextOnSubtle : theme.colors.textSecondary,
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
               marginTop: 5,
             }}

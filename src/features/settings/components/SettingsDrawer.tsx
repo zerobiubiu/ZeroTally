@@ -14,6 +14,8 @@ import {
   View,
 } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import { MOTION_DURATION } from '../../../shared/motion/presets';
+import { useReducedMotion } from '../../../shared/motion/use-reduced-motion';
 import { useTheme } from '../../../theme/theme-context';
 import { SettingsPanel } from './SettingsPanel';
 
@@ -37,6 +39,7 @@ export function SettingsDrawer({
   draggingOpen = false,
 }: SettingsDrawerProps): React.JSX.Element | null {
   const { theme } = useTheme();
+  const reducedMotion = useReducedMotion();
   const { width: windowWidth } = useWindowDimensions();
   const drawerWidth = computeSettingsDrawerWidth(windowWidth);
 
@@ -69,15 +72,15 @@ export function SettingsDrawer({
     if (open) {
       Animated.timing(progress, {
         toValue: 1,
-        duration: 240,
-        easing: Easing.out(Easing.cubic),
+        duration: reducedMotion ? MOTION_DURATION.reduced : 240,
+        easing: reducedMotion ? Easing.linear : Easing.out(Easing.cubic),
         useNativeDriver: true,
       }).start();
     } else {
       Animated.timing(progress, {
         toValue: 0,
-        duration: 200,
-        easing: Easing.in(Easing.cubic),
+        duration: reducedMotion ? MOTION_DURATION.reduced : 200,
+        easing: reducedMotion ? Easing.linear : Easing.in(Easing.cubic),
         useNativeDriver: true,
       }).start(({ finished }) => {
         if (finished && !openRef.current && !draggingOpenRef.current) {
@@ -85,7 +88,7 @@ export function SettingsDrawer({
         }
       });
     }
-  }, [draggingOpen, mounted, open, progress]);
+  }, [draggingOpen, mounted, open, progress, reducedMotion]);
 
   // 抽屉展开时拦截 Android 返回键，只收起抽屉不退出应用
   useEffect(() => {
@@ -189,11 +192,12 @@ export function SettingsDrawer({
             {
               width: drawerWidth,
               backgroundColor: theme.colors.surface,
-              borderTopRightRadius: theme.radius.lg,
-              borderBottomRightRadius: theme.radius.lg,
-              transform: [{ translateX }],
-            },
-          ]}
+                borderTopRightRadius: theme.radius.lg,
+                borderBottomRightRadius: theme.radius.lg,
+                opacity: reducedMotion ? progress : 1,
+                transform: reducedMotion ? undefined : [{ translateX }],
+              },
+            ]}
         >
           <SettingsPanel variant="drawer" onClose={onClose} />
         </Animated.View>

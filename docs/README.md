@@ -7,6 +7,7 @@
 | 分类目录 | 用途 | 入口文档 |
 | --- | --- | --- |
 | `architecture/` | 系统架构、模块边界、核心规则与变更局部性说明（现状文档） | [architecture/README.md](architecture/README.md) |
+| `design/` | UI/UX 设计优化方案、人机交互规范演进提案与可用性审计 | [design/README.md](design/README.md) |
 | `decisions/` | 关键技术与结构决策记录（不可变历史文档） | [decisions/README.md](decisions/README.md) |
 | `changes/` | 源码改动随行变更记录与验证报告（不可变历史文档） | [changes/README.md](changes/README.md) |
 | `troubleshooting/` | 长期、可复现问题的排查与解决方案 | [troubleshooting/README.md](troubleshooting/README.md) |
@@ -17,6 +18,8 @@
 | 路径 | 类型 | 状态 | 概览 |
 | --- | --- | --- | --- |
 | [architecture/overview.md](architecture/overview.md) | 参考说明 | 参考 | 模块职责边界、用例与规则索引、依赖方向、变更场景模拟 |
+| [design/0001-modern-hci-ux-redesign-proposal.md](design/0001-modern-hci-ux-redesign-proposal.md) | 设计方案 | 已执行（部分交互条款由 0002 修订） | 基于人机交互指南与代码实证的零破坏整体 UI/UX 现代化优化方案与四阶段路线图（基准 v2.15.0，v2.16.0 已落地） |
+| [design/0002-ux-interaction-guardrails.md](design/0002-ux-interaction-guardrails.md) | 设计护栏 | 生效参考 | 用户明确要求的 UI 交互稳定性红线与禁止项清单（修改顶栏/底栏/记一笔/Toast/设置抽屉前必读，基准 v2.16.0） |
 | [decisions/0001-tech-stack-and-architecture.md](decisions/0001-tech-stack-and-architecture.md) | 架构决策 | 已执行 | 技术栈选型、金额分存储、负债净值符号约定与 SQLite 抽象决策（包管理器部分由 0002 替代） |
 | [decisions/0002-switch-package-manager-to-bun.md](decisions/0002-switch-package-manager-to-bun.md) | 架构决策 | 已执行 | 将包管理器更换为 Bun 并显式启用 hoisted 扁平布局 |
 | [changes/0001-initial-mvp.md](changes/0001-initial-mvp.md) | 变更记录 | 已执行 | v0.1.0 首版功能实现清单与验证记录 |
@@ -107,6 +110,8 @@
 | [changes/0086-ledger-row-account-and-refund-states.md](changes/0086-ledger-row-account-and-refund-states.md) | 变更记录 | 已执行 | 明细行重做为「账户压在金额下方、标题下方不留空、退款状态整行显示」，备注从行内移出；含超额退款与追加退款动作（v2.14.0） |
 | [changes/0087-full-audit-remediation-and-modularization.md](changes/0087-full-audit-remediation-and-modularization.md) | 变更记录 | 已执行 | 全仓系统性问题审计整改：应用锁与安全加固、云备份与原生安全收口、账务事务一致性修复、全页面隐私遮罩、架构边界收敛与超限页面组件模块化拆分（v2.14.1） |
 | [changes/0088-full-upgrade-backup-import-reconciliation-insights.md](changes/0088-full-upgrade-backup-import-reconciliation-insights.md) | 变更记录 | 已执行 | 全量升级：外部账单导入与对账、备份加密保护与回滚点、预算/房贷/现金流/资产洞察增强、依赖与 CI 升级、页面组件模块化（v2.15.0） |
+| [changes/0089-modern-hci-ux-redesign.md](changes/0089-modern-hci-ux-redesign.md) | 变更记录 | 已执行 | 现代化人机交互整体设计优化 M1–M4：顶栏/抽屉显性化与状态摘要、全局撤销提示条、共享 UI 与令牌扩展、Reduce Motion/大字号/宽屏适配、记一笔历史备注、导入分步与情景引导（v2.16.0） |
+| [changes/0090-ux-review-corrections-and-guardrails.md](changes/0090-ux-review-corrections-and-guardrails.md) | 变更记录 | 已执行 | 设计评审修正：顶栏纯粹化、账户详情仅看板图标、设置抽屉外观置顶与分组调整、日小计纯文本、底栏一次性箭头提示与 UI 优化、Toast 纵向堆叠/溢出堆叠/倒计时圆环/渐隐、分隔线增强与设计护栏文档 |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 | [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 

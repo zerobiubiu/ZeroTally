@@ -5,15 +5,17 @@
  * - 彩色底禁止灰字：标签统一使用同色相浅阶 heroSubtext；数字使用 tabular-nums 对齐
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { hapticLight, hapticSelection } from '../../../shared/haptics/haptics';
+import { useReducedMotion } from '../../../shared/motion/use-reduced-motion';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
 import type { BudgetProgress } from '../../budgets/types';
 import { maskSensitiveAmount } from '../../security/rules';
 import { useSecurity } from '../../security/security-context';
+import { shouldStackSummaryColumns } from '../layout-rules';
 import type { LedgerPeriodMode, MonthlySummary } from '../types';
 
 interface MonthlySummaryHeaderProps {
@@ -44,6 +46,9 @@ export function MonthlySummaryHeader({
   onPressBudget,
 }: MonthlySummaryHeaderProps): React.JSX.Element {
   const { theme } = useTheme();
+  const { fontScale } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
+  const stackSummary = shouldStackSummaryColumns(fontScale);
   const { config, amountsHidden, toggleAmountsHidden } = useSecurity();
   const [labelTranslateX] = useState(() => new Animated.Value(0));
   const draggingRef = useRef(false);
@@ -57,6 +62,10 @@ export function MonthlySummaryHeader({
 
   const animateStepTransition = useCallback(
     (direction: 'prev' | 'next') => {
+      if (reducedMotion) {
+        labelTranslateX.setValue(0);
+        return;
+      }
       // 切期后让新日期文字从切换反方向柔和滑入归零
       labelTranslateX.setValue(direction === 'next' ? 24 : -24);
       Animated.spring(labelTranslateX, {
@@ -67,7 +76,7 @@ export function MonthlySummaryHeader({
         mass: 0.8,
       }).start();
     },
-    [labelTranslateX]
+    [labelTranslateX, reducedMotion]
   );
 
   const handleStepPrev = useCallback(() => {
@@ -83,6 +92,10 @@ export function MonthlySummaryHeader({
   }, [animateStepTransition]);
 
   const springLabelBack = useCallback(() => {
+    if (reducedMotion) {
+      labelTranslateX.setValue(0);
+      return;
+    }
     Animated.spring(labelTranslateX, {
       toValue: 0,
       useNativeDriver: true,
@@ -90,7 +103,7 @@ export function MonthlySummaryHeader({
       damping: 28,
       mass: 0.85,
     }).start();
-  }, [labelTranslateX]);
+  }, [labelTranslateX, reducedMotion]);
 
   // 顶部日期行左右滑动切换周期：activeOffsetX ±8px 比外层翻页/抽屉（±14px）更早抢占，彻底隔离冲突
   const periodSwipeGesture = usePanGesture({
@@ -104,6 +117,10 @@ export function MonthlySummaryHeader({
     },
     onUpdate: (event) => {
       if (!draggingRef.current) {
+        return;
+      }
+      if (reducedMotion) {
+        labelTranslateX.setValue(0);
         return;
       }
       const damped = Math.max(
@@ -261,7 +278,7 @@ export function MonthlySummaryHeader({
           pressed && onPressAnalytics ? { opacity: theme.opacity.pressed } : null,
         ]}
       >
-        <View style={styles.primaryRow}>
+        <View style={[styles.primaryRow, stackSummary && styles.primaryColumn]}>
           <View style={{ flex: 1 }}>
             <Text
               style={{
@@ -289,7 +306,7 @@ export function MonthlySummaryHeader({
             </Text>
           </View>
 
-          <View style={styles.rightCueRow}>
+          <View style={[styles.rightCueRow, stackSummary && styles.rightCueBelow]}>
             {config.showAmountPrivacyToggle ? (
               <Pressable
                 accessibilityRole="button"
@@ -340,7 +357,7 @@ export function MonthlySummaryHeader({
           ]}
         />
 
-        <View style={styles.metricsRow}>
+        <View style={[styles.metricsRow, stackSummary && styles.metricsColumn]}>
           <View style={styles.metricCol}>
             <Text
               style={{
@@ -410,7 +427,7 @@ export function MonthlySummaryHeader({
           ]}
         >
           <View style={styles.budgetBarHead}>
-            <Text style={{ color: theme.colors.heroSubtext, fontSize: 11 }}>
+            <Text style={{ color: theme.colors.heroSubtext, fontSize: theme.fontSize.xs }}>
               月预算 {budgetProgress.usedPercent}%
             </Text>
             <Text
@@ -421,7 +438,7 @@ export function MonthlySummaryHeader({
                     budgetProgress.status === 'exceeded'
                       ? theme.colors.expenseSubtle
                       : theme.colors.heroText,
-                  fontSize: 11,
+                  fontSize: theme.fontSize.xs,
                   fontWeight: theme.fontWeight.semibold,
                 },
               ]}
@@ -465,8 +482,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   periodArrow: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -476,7 +493,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   periodTitleBtn: {
-    minHeight: 36,
+    minHeight: 44,
     paddingHorizontal: 10,
     flexDirection: 'row',
     alignItems: 'center',
@@ -488,18 +505,29 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 12,
   },
+  primaryColumn: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+  },
   rightCueRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
+  rightCueBelow: {
+    alignSelf: 'flex-start',
+  },
   eyeBtn: {
-    padding: 4,
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   analyticsCue: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 4,
+    minHeight: 44,
+    paddingVertical: 10,
   },
   divider: {
     height: 1,
@@ -507,6 +535,10 @@ const styles = StyleSheet.create({
   metricsRow: {
     flexDirection: 'row',
     gap: 16,
+  },
+  metricsColumn: {
+    flexDirection: 'column',
+    gap: 12,
   },
   metricCol: {
     flex: 1,

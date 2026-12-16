@@ -47,6 +47,8 @@ export interface SlidingSegmentedControlProps<T extends string> {
   trackTone?: 'surface' | 'surfaceRaised';
   /** 标签字号级别（默认 sm） */
   textSize?: 'xs' | 'sm' | 'base';
+  /** 固定导航壳层可限制系统字体放大上限（不传则跟随系统） */
+  maxFontSizeMultiplier?: number;
   /** 禁用状态 */
   disabled?: boolean;
   /** 附加外容器样式（如外边距） */
@@ -65,6 +67,7 @@ export function SlidingSegmentedControl<T extends string>({
   shape = 'pill',
   trackTone = 'surfaceRaised',
   textSize = 'sm',
+  maxFontSizeMultiplier,
   disabled = false,
   style,
 }: SlidingSegmentedControlProps<T>): React.JSX.Element {
@@ -298,6 +301,7 @@ export function SlidingSegmentedControl<T extends string>({
             >
               <Text
                 numberOfLines={1}
+                maxFontSizeMultiplier={maxFontSizeMultiplier}
                 style={[
                   styles.optionLabel,
                   {

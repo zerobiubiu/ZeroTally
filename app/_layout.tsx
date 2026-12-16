@@ -15,9 +15,14 @@ import { processAutoDueRecurringPlans } from '../src/features/recurring/service'
 import { subscribeReminderNotificationTap } from '../src/features/reminders/native-reminder';
 import { AppLockOverlay } from '../src/features/security/components/AppLockOverlay';
 import { SecurityProvider, useSecurity } from '../src/features/security/security-context';
-import { getThemePreferenceSetting } from '../src/features/settings';
+import {
+  getHapticsEnabledSetting,
+  getThemePreferenceSetting,
+} from '../src/features/settings';
 import { flushDiagnosticLogsSync, logError } from '../src/shared/diagnostics/logger';
+import { setHapticsEnabled } from '../src/shared/haptics/haptics';
 import { AppErrorBoundary } from '../src/shared/ui/AppErrorBoundary';
+import { ToastProvider } from '../src/shared/ui/ToastProvider';
 import { ThemeProvider, useTheme } from '../src/theme/theme-context';
 
 /** 账本变动后防抖触发自动云备份的延迟毫秒数 */
@@ -111,9 +116,13 @@ function RootNavigator(): React.JSX.Element {
     }
     let active = true;
     void (async () => {
-      const savedPref = await getThemePreferenceSetting(db);
+      const [savedPref, hapticsEnabled] = await Promise.all([
+        getThemePreferenceSetting(db),
+        getHapticsEnabledSetting(db),
+      ]);
       if (active) {
         setPreference(savedPref);
+        setHapticsEnabled(hapticsEnabled);
       }
     })();
     return () => {
@@ -242,8 +251,9 @@ function RootNavigator(): React.JSX.Element {
 
   return (
     <>
-      <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
-      <Stack
+      <ToastProvider>
+        <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
+        <Stack
         screenOptions={{
           headerStyle: { backgroundColor: theme.colors.surfaceRaised },
           headerTintColor: theme.colors.text,
@@ -446,7 +456,8 @@ function RootNavigator(): React.JSX.Element {
             title: '设置',
           }}
         />
-      </Stack>
+        </Stack>
+      </ToastProvider>
       <AppLockOverlay />
     </>
   );

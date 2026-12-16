@@ -292,7 +292,7 @@ export function RecurringEditorFields({
                         color: active
                           ? theme.colors.actionTextOnSubtle
                           : theme.colors.textSecondary,
-                        fontSize: 13,
+                        fontSize: 14,
                         fontWeight: active ? theme.fontWeight.semibold : theme.fontWeight.regular,
                       }}
                     >

@@ -330,7 +330,7 @@ export default function DiagnosticsScreen(): React.JSX.Element {
                   />
                 ))}
               </View>
-              <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+              <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
                 超出任一上限时自动丢弃最旧记录，绝不阻塞记账
               </Text>
             </View>

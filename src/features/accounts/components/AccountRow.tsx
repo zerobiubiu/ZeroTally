@@ -9,7 +9,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { hapticMedium } from '../../../shared/haptics/haptics';
+import { useReducedMotion } from '../../../shared/motion/use-reduced-motion';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { InsetDivider } from '../../../shared/ui/InsetDivider';
+import { MoneyText } from '../../../shared/ui/MoneyText';
 import { isFullColorBrandIconName } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
@@ -37,6 +40,8 @@ interface AccountRowProps {
   onDragStart?: (accountId: string, fromIndex: number, absoluteY: number) => void;
   onDragMove?: (translationY: number, absoluteY: number) => void;
   onDragEnd?: () => void;
+  /** 行高测量回调（大字号下行高变化时动态修正拖拽步距） */
+  onMeasureHeight?: (accountId: string, height: number) => void;
 }
 
 export function AccountRow({
@@ -52,8 +57,10 @@ export function AccountRow({
   onDragStart,
   onDragMove,
   onDragEnd,
+  onMeasureHeight,
 }: AccountRowProps): React.JSX.Element {
   const { theme } = useTheme();
+  const reducedMotion = useReducedMotion();
   const { amountsHidden } = useSecurity();
   const categoryMeta = getAccountCategoryMeta(account.category);
   const balanceInfo = describeAccountBalance(account);
@@ -93,17 +100,24 @@ export function AccountRow({
   }, [index]);
 
   useEffect(() => {
-    if (!isDraggingThis) {
-      Animated.spring(dragScale, {
-        toValue: 1,
-        useNativeDriver: true,
-        stiffness: 320,
-        damping: 26,
-      }).start();
+    if (isDraggingThis) return;
+    if (reducedMotion) {
+      dragScale.setValue(1);
+      return;
     }
-  }, [dragScale, isDraggingThis]);
+    Animated.spring(dragScale, {
+      toValue: 1,
+      useNativeDriver: true,
+      stiffness: 320,
+      damping: 26,
+    }).start();
+  }, [dragScale, isDraggingThis, reducedMotion]);
 
   useEffect(() => {
+    if (reducedMotion) {
+      shiftY.setValue(shiftOffsetY);
+      return;
+    }
     Animated.spring(shiftY, {
       toValue: shiftOffsetY,
       useNativeDriver: true,
@@ -111,7 +125,7 @@ export function AccountRow({
       damping: 32,
       mass: 0.8,
     }).start();
-  }, [shiftOffsetY, shiftY]);
+  }, [reducedMotion, shiftOffsetY, shiftY]);
 
   const dragPan = usePanGesture({
     enabled: canDragSort,
@@ -122,12 +136,16 @@ export function AccountRow({
       draggingLocalRef.current = true;
       didGestureRef.current = true;
       hapticMedium();
-      Animated.spring(dragScale, {
-        toValue: 1.02,
-        useNativeDriver: true,
-        stiffness: 320,
-        damping: 26,
-      }).start();
+      if (reducedMotion) {
+        dragScale.setValue(1);
+      } else {
+        Animated.spring(dragScale, {
+          toValue: 1.02,
+          useNativeDriver: true,
+          stiffness: 320,
+          damping: 26,
+        }).start();
+      }
       onDragStart?.(account.id, indexRef.current, event.absoluteY);
     },
     onUpdate: (event) => {
@@ -160,27 +178,30 @@ export function AccountRow({
   const maskedAmountText = maskSensitiveAmount(balanceInfo.amountText, amountsHidden);
 
   const rowContent = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={`${account.name}，${balanceInfo.caption} ${maskedAmountText}`}
-      onPress={() => {
-        if (draggingLocalRef.current || didGestureRef.current) {
-          return;
-        }
-        onPress(account);
-      }}
-      style={({ pressed }) => [
-        styles.row,
-        {
-          paddingHorizontal: theme.spacing.lg,
-          paddingVertical: theme.spacing.md,
-          borderBottomColor: theme.colors.border,
-          borderBottomWidth: showDivider ? theme.borderWidth.hairline : 0,
-          opacity: account.isArchived ? 0.72 : 1,
-        },
-        pressed && { opacity: theme.opacity.pressed },
-      ]}
+    <View
+      style={{ backgroundColor: theme.colors.surfaceRaised }}
+      onLayout={(event) => onMeasureHeight?.(account.id, event.nativeEvent.layout.height)}
     >
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`${account.name}，${balanceInfo.caption} ${maskedAmountText}`}
+        accessibilityHint={canDragSort ? '长按可在本组内拖动调整顺序' : undefined}
+        onPress={() => {
+          if (draggingLocalRef.current || didGestureRef.current) {
+            return;
+          }
+          onPress(account);
+        }}
+        style={({ pressed }) => [
+          styles.row,
+          {
+            paddingHorizontal: theme.spacing.lg,
+            paddingVertical: theme.spacing.md,
+            opacity: account.isArchived ? 0.72 : 1,
+          },
+          pressed && { opacity: theme.opacity.pressed },
+        ]}
+      >
       <View
         style={[
           styles.iconBadge,
@@ -219,18 +240,15 @@ export function AccountRow({
       </View>
 
       <View style={styles.right}>
-        <Text
-          style={[
-            styles.amount,
-            {
-              color: balanceInfo.isDebt ? theme.colors.expense : theme.colors.text,
-              fontSize: theme.fontSize.base,
-              fontWeight: theme.fontWeight.semibold,
-            },
-          ]}
-        >
-          {maskSensitiveAmount(balanceInfo.amountText, amountsHidden)}
-        </Text>
+        <MoneyText
+          text={balanceInfo.amountText}
+          amountsHidden={amountsHidden}
+          tone={balanceInfo.isDebt ? 'expense' : 'default'}
+          fontSize={theme.fontSize.base}
+          kind="balance"
+          numberOfLines={1}
+          style={styles.amount}
+        />
         <Text
           style={{
             color: theme.colors.textMuted,
@@ -242,7 +260,9 @@ export function AccountRow({
           {balanceInfo.caption}
         </Text>
       </View>
-    </Pressable>
+      </Pressable>
+      {showDivider ? <InsetDivider inset={theme.spacing.lg} /> : null}
+    </View>
   );
 
   if (!dragEnabled) {
@@ -286,8 +306,8 @@ export function AccountRow({
 
 const styles = StyleSheet.create({
   row: {
-    // 固定行高与 ACCOUNT_ROW_HEIGHT 严格一致，保证拖拽步距计算不漂移
-    height: 72,
+    // 基准最小高度 72；大字号下行高自然延展，拖拽步距按实际测量高度计算
+    minHeight: 72,
     flexDirection: 'row',
     alignItems: 'center',
   },

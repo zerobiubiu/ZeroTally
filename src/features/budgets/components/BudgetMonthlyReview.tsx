@@ -69,7 +69,7 @@ export function BudgetMonthlyReview({ items }: { items: readonly BudgetReviewIte
                   {maskSensitiveAmount(formatCentsToYuan(spentCents), amountsHidden)}
                 </Text>
                 {categoryCount > 0 ? (
-                  <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 1 }}>
+                  <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 1 }}>
                     分类预算 {categoryCount} 项
                   </Text>
                 ) : null}

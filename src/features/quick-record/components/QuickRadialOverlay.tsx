@@ -283,7 +283,7 @@ export function QuickRadialOverlay({
                   numberOfLines={1}
                   style={{
                     color: isSelected ? theme.colors.onAction : theme.colors.text,
-                    fontSize: 10,
+                    fontSize: 12,
                     fontWeight: theme.fontWeight.semibold,
                   }}
                 >

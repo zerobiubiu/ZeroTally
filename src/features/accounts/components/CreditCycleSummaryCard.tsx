@@ -154,7 +154,7 @@ export function CreditCycleSummaryCard({
         ]}
       >
         <View style={styles.breakdownCol}>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>消费总额</Text>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>消费总额</Text>
           <Text
             numberOfLines={1}
             style={[
@@ -172,7 +172,7 @@ export function CreditCycleSummaryCard({
         </View>
 
         <View style={styles.breakdownCol}>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>退款抵扣</Text>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>退款抵扣</Text>
           <Text
             numberOfLines={1}
             style={[
@@ -190,7 +190,7 @@ export function CreditCycleSummaryCard({
         </View>
 
         <View style={styles.breakdownCol}>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>已抵扣还款</Text>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>已抵扣还款</Text>
           <Text
             numberOfLines={1}
             style={[

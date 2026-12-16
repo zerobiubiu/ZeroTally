@@ -153,7 +153,7 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
               </View>
               <MortgageRatePanel plan={plan} todayIso={todayIso} />
 
-              <Text style={{ color: theme.colors.textMuted, fontSize: 11, lineHeight: 16 }}>
+              <Text style={{ color: theme.colors.textMuted, fontSize: 12, lineHeight: 16 }}>
                 本表按当前剩余本金、分段利率与期数推算，实际金额以银行账单为准；若本期已过还款日仍未入账，首期即本期应还，已入账则从下期开始。实际入账与提前还款也使用对应到期月份的执行利率。
               </Text>
             </View>
@@ -175,7 +175,7 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
                 >
                   第 {item.period} 期 · {item.dueOn}
                 </Text>
-                <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
                   本金 {maskSensitiveAmount(formatCentsToYuan(item.principalCents), amountsHidden)} · 利息{' '}
                   {maskSensitiveAmount(formatCentsToYuan(item.interestCents), amountsHidden)}
                 </Text>
@@ -189,7 +189,7 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
                 >
                   {maskSensitiveAmount(formatCentsToYuan(item.paymentCents), amountsHidden)}
                 </Text>
-                <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 2 }}>
+                <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
                   剩本金 {maskSensitiveAmount(formatCentsToYuan(item.remainingPrincipalCents), amountsHidden)}
                 </Text>
               </View>
@@ -205,13 +205,13 @@ function Metric({ label, value }: { label: string; value: string }): React.JSX.E
   const { theme } = useTheme();
   return (
     <View style={styles.flex}>
-      <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>{label}</Text>
+      <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>{label}</Text>
       <Text
         style={[
           styles.tabular,
           {
             color: theme.colors.text,
-            fontSize: 15,
+            fontSize: 16,
             fontWeight: theme.fontWeight.semibold,
             marginTop: 2,
           },

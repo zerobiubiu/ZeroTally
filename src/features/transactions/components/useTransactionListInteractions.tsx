@@ -9,6 +9,12 @@ import { Dimensions, Platform, StatusBar as RNStatusBar } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../../db/database-context';
 import { hapticLight, hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
+import { useToast } from '../../../shared/ui/ToastProvider';
+import { getReimbursementReferenceForTransaction } from '../../reimbursement';
+import {
+  canDeleteDirectlyWithUndo,
+  toTransactionSnapshot,
+} from '../delete-undo-rules';
 import {
   computePressMenuLayout,
   hitTestPressMenuOption,
@@ -16,7 +22,7 @@ import {
   type TransactionPressMenuControls,
   type TransactionPressMenuState,
 } from '../row-actions-rules';
-import { deleteTransaction } from '../service';
+import { deleteTransaction, restoreTransaction } from '../service';
 import type { TransactionListItem } from '../types';
 import { DeleteTransactionDialog } from './DeleteTransactionDialog';
 import { RefundSheet, type RefundSheetTarget } from './RefundSheet';
@@ -52,6 +58,7 @@ export function useTransactionListInteractions(
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { db, notifyChange } = useDatabase();
+  const { showToast } = useToast();
   const externalHostRef = useRef(options?.externalPressMenuHost);
   useEffect(() => {
     externalHostRef.current = options?.externalPressMenuHost;
@@ -139,11 +146,62 @@ export function useTransactionListInteractions(
     setRefundTarget({ mode: 'create', expense: item });
   }, []);
 
-  const handleDelete = useCallback((item: TransactionListItem) => {
-    setOpenSwipeId(null);
-    setDeleteError(null);
-    setDeleteTarget(item);
-  }, []);
+  const handleDirectDeleteWithUndo = useCallback(
+    async (item: TransactionListItem) => {
+      let hasReimbursementLink = false;
+      try {
+        hasReimbursementLink =
+          (await getReimbursementReferenceForTransaction(db, item.id)) !== null;
+      } catch {
+        hasReimbursementLink = true;
+      }
+      if (hasReimbursementLink) {
+        setDeleteTarget(item);
+        return;
+      }
+      const snapshot = toTransactionSnapshot(item);
+      setDetailItem((current) => (current?.id === item.id ? null : current));
+      try {
+        await deleteTransaction(db, item.id);
+        notifyChange();
+        showToast({
+          message: '已删除 1 笔账目',
+          actionLabel: '撤销',
+          durationMs: 5000,
+          onAction: async () => {
+            try {
+              await restoreTransaction(db, snapshot);
+              notifyChange();
+              showToast({ message: '已恢复这笔账目', durationMs: 2500 });
+            } catch (err) {
+              showToast({
+                message: err instanceof Error ? err.message : '恢复失败',
+                tone: 'warning',
+                durationMs: 4000,
+              });
+            }
+          },
+        });
+      } catch (err) {
+        setDeleteError(err instanceof Error ? err.message : '无法删除该记录');
+        setDeleteTarget(item);
+      }
+    },
+    [db, notifyChange, showToast]
+  );
+
+  const handleDelete = useCallback(
+    (item: TransactionListItem) => {
+      setOpenSwipeId(null);
+      setDeleteError(null);
+      if (canDeleteDirectlyWithUndo(item)) {
+        void handleDirectDeleteWithUndo(item);
+        return;
+      }
+      setDeleteTarget(item);
+    },
+    [handleDirectDeleteWithUndo]
+  );
 
   const dismissPressMenu = useCallback(() => {
     pressMenuEverHighlightedRef.current = false;

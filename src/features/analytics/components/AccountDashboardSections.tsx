@@ -34,7 +34,7 @@ export function AccountDashboardCategorySection({
         >
           支出分类构成
         </Text>
-        <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>全部历史 · 退款已抵扣</Text>
+        <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>全部历史 · 退款已抵扣</Text>
       </View>
 
       {expenseCategories.length === 0 ? (

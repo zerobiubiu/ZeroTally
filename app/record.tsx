@@ -18,14 +18,8 @@ import { useDatabase } from '../src/db/database-context';
 import { isTransferOnlyTemplate } from '../src/features/accounts/rules';
 import { orderAccountsForRecording } from '../src/features/accounts/rules/account-order-rules';
 import type { Account } from '../src/features/accounts/types';
-import { buildCategoryTree } from '../src/features/categories/rules';
 import type { Category } from '../src/features/categories/types';
-import {
-  applyAmountKey,
-  centsToAmountExpression,
-  evaluateAmountExpression,
-  type AmountKey,
-} from '../src/features/transactions/amount-expression';
+import { evaluateAmountExpression } from '../src/features/transactions/amount-expression';
 import { DatePickerSheet } from '../src/features/transactions/components/DatePickerSheet';
 import { DeleteTransactionDialog } from '../src/features/transactions/components/DeleteTransactionDialog';
 import { RecordKeypad } from '../src/features/transactions/components/RecordKeypad';
@@ -45,14 +39,17 @@ import {
   EMPTY_CATEGORY_ACCOUNT_MEMORY,
   isAccountSelectableForTxType,
   recordCategoryAccountMemory,
-  resolveRememberedAccountId,
 } from '../src/features/transactions/rules';
+import { showRecordSaveFeedback } from '../src/features/transactions/components/record-save-feedback';
+import { useRecordFormHandlers } from '../src/features/transactions/components/useRecordFormHandlers';
+import { useRecordNoteSuggestions } from '../src/features/transactions/components/useRecordNoteSuggestions';
 import {
   createTransaction,
   deleteTransaction,
   getCounterpartyBreakdown,
   updateTransaction,
 } from '../src/features/transactions/service';
+import { useSecurity } from '../src/features/security/security-context';
 import type {
   CategoryAccountMemory,
   TransactionListItem,
@@ -67,6 +64,7 @@ import {
 } from '../src/shared/haptics/haptics';
 import { MAX_AMOUNT_CENTS } from '../src/shared/money/money';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
+import { useToast } from '../src/shared/ui/ToastProvider';
 import { useTheme } from '../src/theme/theme-context';
 
 function firstParam(value: string | string[] | undefined): string | undefined {
@@ -78,6 +76,8 @@ export default function RecordScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
+  const { showToast } = useToast();
+  const { amountsHidden } = useSecurity();
 
   const dismiss = useRecordDismissGestures(() => router.back());
   const topInset =
@@ -111,7 +111,6 @@ export default function RecordScreen(): React.JSX.Element {
   const [counterparty, setCounterparty] = useState('');
   const [counterpartyNames, setCounterpartyNames] = useState<readonly string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
-  const [savedNotice, setSavedNotice] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -131,12 +130,6 @@ export default function RecordScreen(): React.JSX.Element {
     Boolean(editId || copyFromId || prefilledAccountId),
   );
   const initializedKeyRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    if (!savedNotice) return;
-    const timer = setTimeout(() => setSavedNotice(null), 1800);
-    return () => clearTimeout(timer);
-  }, [savedNotice]);
 
   useEffect(() => {
     let active = true;
@@ -195,6 +188,13 @@ export default function RecordScreen(): React.JSX.Element {
       [txType, categories, categoryId, expandedRootId],
     );
 
+  const noteSuggestions = useRecordNoteSuggestions(
+    db,
+    txType,
+    effectiveCategoryId,
+    revision
+  );
+
   const effectiveToAccountId = useMemo(() => {
     if (txType !== 'transfer') return '';
     if (toAccountId && toAccountId !== accountId && accounts.some((a) => a.id === toAccountId)) {
@@ -205,107 +205,37 @@ export default function RecordScreen(): React.JSX.Element {
 
   const evaluatedAmountCents = useMemo(() => evaluateAmountExpression(amountExpr), [amountExpr]);
 
-  const handleSwapTransferAccounts = () => {
-    if (!accountId || !effectiveToAccountId) return;
-    const prevFrom = accountId;
-    setAccountId(effectiveToAccountId);
-    setToAccountId(prevFrom);
-    setFormError(null);
-  };
-
-  const handleSelectTxType = (nextType: RecordableTransactionType) => {
-    Keyboard.dismiss();
-    if (nextType === txType) return;
-    hapticSelection();
-    setTxType(nextType);
-    setExpandedRootId(undefined);
-    setFormError(null);
-
-    if (nextType === 'transfer') {
-      setActiveTransferSlot('source');
-    } else {
-      const nextDefaultCategoryId =
-        buildCategoryTree(categories.filter((c) => c.type === nextType))[0]?.category.id ?? null;
-      setCategoryId(nextDefaultCategoryId);
-
-      if (!isEditing && !prefilledAccountId) {
-        setAccountLocked(false);
-        const rememberedAccountId = resolveRememberedAccountId({
-          txType: nextType,
-          categoryId: nextDefaultCategoryId,
-          categories,
-          accounts,
-          memory: accountMemory,
-        });
-        if (rememberedAccountId) setAccountId(rememberedAccountId);
-      }
-      setAccountId((prev) => {
-        const current = accounts.find((a) => a.id === prev);
-        if (current && isAccountSelectableForTxType(current, nextType)) return prev;
-        return accounts.find((a) => isAccountSelectableForTxType(a, nextType))?.id ?? prev;
-      });
-    }
-  };
-
-  const handleSelectCategory = (pickedCategoryId: string) => {
-    Keyboard.dismiss();
-    setCategoryId(pickedCategoryId);
-    if (formError) setFormError(null);
-    if (!accountLocked && txType !== 'transfer') {
-      const rememberedAccountId = resolveRememberedAccountId({
-        txType,
-        categoryId: pickedCategoryId,
-        categories,
-        accounts,
-        memory: accountMemory,
-      });
-      if (rememberedAccountId && rememberedAccountId !== accountId) {
-        setAccountId(rememberedAccountId);
-      }
-    }
-  };
-
-  const handleSelectKeypadAccount = (pickedId: string) => {
-    if (txType === 'transfer') {
-      if (activeTransferSlot === 'source') {
-        if (pickedId === effectiveToAccountId) handleSwapTransferAccounts();
-        else {
-          setAccountId(pickedId);
-          setFormError(null);
-        }
-      } else if (pickedId === accountId) {
-        handleSwapTransferAccounts();
-      } else {
-        setToAccountId(pickedId);
-        setFormError(null);
-      }
-      return;
-    }
-    setAccountId(pickedId);
-    setAccountLocked(true);
-    setFormError(null);
-  };
-
-  const handlePressKey = (key: AmountKey) => {
-    setAmountExpr((prev) => applyAmountKey(prev, key));
-    if (formError) setFormError(null);
-  };
-
-  const handleEvaluateExpression = () => {
-    const result = evaluateAmountExpression(amountExpr);
-    if (result === null || result <= 0) {
-      hapticWarning();
-      setFormError('计算结果须大于 0');
-      return;
-    }
-    if (result > MAX_AMOUNT_CENTS) {
-      hapticWarning();
-      setFormError('金额超出上限');
-      return;
-    }
-    setAmountExpr(centsToAmountExpression(result));
-    setFormError(null);
-  };
+  const {
+    handleSwapTransferAccounts,
+    handleSelectTxType,
+    handleSelectCategory,
+    handleSelectKeypadAccount,
+    handlePressKey,
+    handleEvaluateExpression,
+  } = useRecordFormHandlers({
+    txType,
+    setTxType,
+    activeTransferSlot,
+    setActiveTransferSlot,
+    accountId,
+    setAccountId,
+    effectiveToAccountId,
+    setToAccountId,
+    amountExpr,
+    setAmountExpr,
+    categoryId,
+    setCategoryId,
+    setExpandedRootId,
+    setAccountLocked,
+    accountLocked,
+    isEditing,
+    prefilledAccountId,
+    categories,
+    accounts,
+    accountMemory,
+    formError,
+    setFormError,
+  });
 
   const ledgerAccount =
     txType === 'transfer'
@@ -361,8 +291,13 @@ export default function RecordScreen(): React.JSX.Element {
         counterparty: ledgerAccount ? counterparty : '',
       };
 
-      if (editId) await updateTransaction(db, editId, payload);
-      else await createTransaction(db, payload);
+      let createdTransactionId: string | null = null;
+      if (editId) {
+        await updateTransaction(db, editId, payload);
+      } else {
+        const created = await createTransaction(db, payload);
+        createdTransactionId = created.id;
+      }
 
       hapticSuccess();
       notifyChange();
@@ -382,8 +317,19 @@ export default function RecordScreen(): React.JSX.Element {
         setAmountExpr('');
         setNote('');
         setCounterparty('');
-        setSavedNotice('已保存，继续记下一笔');
-      } else {
+      }
+      showRecordSaveFeedback({
+        db,
+        notifyChange,
+        showToast,
+        txType,
+        amountCents,
+        categoryLabel: selectedCategoryInfo?.label ?? '账目',
+        amountsHidden,
+        createdTransactionId,
+        continueRecording,
+      });
+      if (!(continueRecording && !editId)) {
         router.back();
       }
     } catch (err) {
@@ -503,7 +449,6 @@ export default function RecordScreen(): React.JSX.Element {
               counterparty={counterparty}
               onChangeCounterparty={setCounterparty}
               counterpartyNames={counterpartyNames}
-              savedNotice={savedNotice}
             />
 
             <RecordKeypad
@@ -552,6 +497,7 @@ export default function RecordScreen(): React.JSX.Element {
               }}
               selectedCategoryLabel={keypadSubtitle}
               formError={formError}
+              noteSuggestions={noteSuggestions}
             />
           </KeyboardAvoidingView>
 
@@ -578,6 +524,7 @@ export default function RecordScreen(): React.JSX.Element {
             }}
             onConfirm={() => void handleConfirmDelete()}
           />
+
         </SafeScreen>
       </Animated.View>
     </View>

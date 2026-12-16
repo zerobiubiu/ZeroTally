@@ -81,14 +81,9 @@ export const accountDetailStyles = StyleSheet.create({
     alignItems: 'center',
     gap: 12,
   },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
   headerBtn: {
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },

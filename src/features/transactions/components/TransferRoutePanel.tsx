@@ -157,7 +157,7 @@ export function TransferRoutePanel({
               <Text
                 style={{
                   color: accentText,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: theme.fontWeight.semibold,
                 }}
               >
@@ -165,7 +165,7 @@ export function TransferRoutePanel({
               </Text>
             </View>
           ) : (
-            <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>点此切换</Text>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>点此切换</Text>
           )}
         </View>
 

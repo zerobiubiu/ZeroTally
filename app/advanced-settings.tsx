@@ -30,6 +30,7 @@ import {
 import { AdvancedBackupActionSheets } from '../src/features/settings/components/AdvancedBackupActionSheets';
 import { AdvancedBackupSection } from '../src/features/settings/components/AdvancedBackupSection';
 import { ClearLedgerDialog } from '../src/features/settings/components/ClearLedgerDialog';
+import { InteractivePreferencesSection } from '../src/features/settings/components/InteractivePreferencesSection';
 import { getDiagnosticConfig } from '../src/features/settings';
 import { logWarn } from '../src/shared/diagnostics/logger';
 import {
@@ -38,6 +39,8 @@ import {
   hapticSuccess,
   hapticWarning,
 } from '../src/shared/haptics/haptics';
+import { contentContainerLayoutStyle } from '../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../src/shared/layout/use-content-width';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { SectionHeader } from '../src/shared/ui/SectionHeader';
@@ -48,6 +51,7 @@ import { useTheme } from '../src/theme/theme-context';
 export default function AdvancedSettingsScreen(): React.JSX.Element {
   const { theme, setPreference } = useTheme();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
   const [diagnosticsUnlocked, setDiagnosticsUnlocked] = useState(false);
@@ -331,12 +335,17 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
 
       <ScrollView
         style={styles.flex}
-        contentContainerStyle={{
-          padding: 16,
-          paddingBottom: Math.max(insets.bottom, 16) + 24,
-          gap: 16,
-        }}
+        contentContainerStyle={[
+          contentContainerLayoutStyle(contentLayout),
+          {
+            padding: 16,
+            paddingBottom: Math.max(insets.bottom, 16) + 24,
+            gap: 16,
+          },
+        ]}
       >
+        <InteractivePreferencesSection />
+
         <View>
           <SectionHeader title="本地备份与恢复" />
           <AdvancedBackupSection
@@ -425,7 +434,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
         }
         icon="push-outline"
         tone="primary"
-        confirmLabel="确认恢复"
+        confirmLabel="覆盖并恢复账本"
         loading={importing}
         error={importError}
         onCancel={() => {
@@ -511,7 +520,7 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
         }
         icon="refresh-outline"
         tone="warning"
-        confirmLabel="确认恢复"
+        confirmLabel="恢复这份回滚点"
         loading={restoringRollback}
         error={rollbackError}
         onCancel={() => {

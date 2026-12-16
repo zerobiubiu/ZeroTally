@@ -7,6 +7,7 @@ import { getAccountById } from '../accounts/service';
 import { createTransaction, deleteTransaction } from '../transactions/service';
 import {
   getReimbursementOverview,
+  getReimbursementReferenceForTransaction,
   markExpenseForReimbursement,
   settleReimbursement,
 } from './service';
@@ -65,6 +66,11 @@ describe('reimbursement 可选报销追踪服务集成测试（真实 SQLite）'
     expect(settled1.status).toBe('reimbursed');
     expect(settled1.settlementMode).toBe('refund');
     expect(settled1.settlementTransactionId).toBeTruthy();
+    expect(await getReimbursementReferenceForTransaction(db, exp1.id)).toBe('expense');
+    expect(
+      await getReimbursementReferenceForTransaction(db, settled1.settlementTransactionId!)
+    ).toBe('settlement');
+    expect(await getReimbursementReferenceForTransaction(db, 'tx_not_referenced')).toBeNull();
 
     // 模式 2：记为报销收入
     const settled2 = await settleReimbursement(db, {

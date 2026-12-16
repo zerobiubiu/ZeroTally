@@ -14,6 +14,8 @@ import {
 } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hapticLight, hapticSelection } from '../haptics/haptics';
+import { MOTION_DURATION } from '../motion/presets';
+import { useReducedMotion } from '../motion/use-reduced-motion';
 import {
   clampBottomSheetDragOffset,
   resolveBodyPanActivationMode,
@@ -47,6 +49,7 @@ export function useBottomSheetController({
 }: UseBottomSheetControllerParams) {
   const insets = useSafeAreaInsets();
   const { height: windowHeight } = useWindowDimensions();
+  const reducedMotion = useReducedMotion();
 
   const topInset =
     Platform.OS === 'android'
@@ -125,41 +128,37 @@ export function useBottomSheetController({
         : Math.max(320, sheetHeightRef.current);
       const restY = expandable ? collapsedOffsetRef.current : 0;
 
-      translateY.setValue(startFrom);
       backdropAnim.setValue(0);
 
-      Animated.parallel([
+      if (reducedMotion) {
+        translateY.setValue(restY);
         Animated.timing(backdropAnim, {
           toValue: 1,
-          duration: 210,
+          duration: MOTION_DURATION.reduced,
           useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: restY,
-          duration: 260,
-          easing: Easing.out(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start();
+        }).start();
+      } else {
+        translateY.setValue(startFrom);
+        Animated.parallel([
+          Animated.timing(backdropAnim, {
+            toValue: 1,
+            duration: 210,
+            useNativeDriver: true,
+          }),
+          Animated.timing(translateY, {
+            toValue: restY,
+            duration: 260,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]).start();
+      }
     } else if (!closingRef.current) {
       closingRef.current = true;
       const dismissTo = expandable
         ? expandedHeightRef.current
         : Math.max(320, sheetHeightRef.current);
-
-      Animated.parallel([
-        Animated.timing(backdropAnim, {
-          toValue: 0,
-          duration: 160,
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: dismissTo,
-          duration: 190,
-          easing: Easing.in(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start(() => {
+      const finishClose = () => {
         closingRef.current = false;
         if (!visibleRef.current) {
           keyboardVisibleRef.current = false;
@@ -167,9 +166,31 @@ export function useBottomSheetController({
           setKeyboardHeight(0);
           setMounted(false);
         }
-      });
+      };
+
+      if (reducedMotion) {
+        Animated.timing(backdropAnim, {
+          toValue: 0,
+          duration: MOTION_DURATION.reduced,
+          useNativeDriver: true,
+        }).start(finishClose);
+      } else {
+        Animated.parallel([
+          Animated.timing(backdropAnim, {
+            toValue: 0,
+            duration: 160,
+            useNativeDriver: true,
+          }),
+          Animated.timing(translateY, {
+            toValue: dismissTo,
+            duration: 190,
+            easing: Easing.in(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]).start(finishClose);
+      }
     }
-  }, [mounted, visible, expandable, translateY, backdropAnim]);
+  }, [mounted, visible, expandable, translateY, backdropAnim, reducedMotion]);
 
   const animateToSnap = useCallback(
     (targetExpanded: boolean, withHaptic = false) => {
@@ -179,6 +200,11 @@ export function useBottomSheetController({
       setExpanded(targetExpanded);
       if (withHaptic && changed) {
         hapticSelection();
+      }
+      if (reducedMotion) {
+        translateY.setValue(targetY);
+        backdropAnim.setValue(1);
+        return;
       }
       Animated.parallel([
         Animated.spring(translateY, {
@@ -195,7 +221,7 @@ export function useBottomSheetController({
         }),
       ]).start();
     },
-    [backdropAnim, translateY],
+    [backdropAnim, reducedMotion, translateY],
   );
 
   useEffect(() => {
@@ -233,20 +259,7 @@ export function useBottomSheetController({
       const dismissTo = expandable
         ? expandedHeight
         : Math.max(320, sheetHeightRef.current);
-
-      Animated.parallel([
-        Animated.timing(backdropAnim, {
-          toValue: 0,
-          duration: 160,
-          useNativeDriver: true,
-        }),
-        Animated.timing(translateY, {
-          toValue: dismissTo,
-          duration: 190,
-          easing: Easing.in(Easing.cubic),
-          useNativeDriver: true,
-        }),
-      ]).start(() => {
+      const finishDismiss = () => {
         closingRef.current = false;
         expandedRef.current = false;
         keyboardVisibleRef.current = false;
@@ -258,9 +271,31 @@ export function useBottomSheetController({
         setMounted(false);
         onCloseRef.current();
         afterClose?.();
-      });
+      };
+
+      if (reducedMotion) {
+        Animated.timing(backdropAnim, {
+          toValue: 0,
+          duration: MOTION_DURATION.reduced,
+          useNativeDriver: true,
+        }).start(finishDismiss);
+      } else {
+        Animated.parallel([
+          Animated.timing(backdropAnim, {
+            toValue: 0,
+            duration: 160,
+            useNativeDriver: true,
+          }),
+          Animated.timing(translateY, {
+            toValue: dismissTo,
+            duration: 190,
+            easing: Easing.in(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ]).start(finishDismiss);
+      }
     },
-    [backdropAnim, expandable, expandedHeight, translateY],
+    [backdropAnim, expandable, expandedHeight, reducedMotion, translateY],
   );
 
   const toggleExpanded = useCallback(() => {
@@ -462,6 +497,7 @@ export function useBottomSheetController({
     renderedSheetHeight,
     translateY,
     backdropAnim,
+    reducedMotion,
     headerPanGesture,
     bodyScrollGesture,
     dismiss,

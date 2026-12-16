@@ -1,7 +1,6 @@
 /**
  * 删除账户三重安全确认流程（编辑账户页专用）：
- * 1. 归档引导（guide）：温和主按钮「归档账户」+「取消删除」，下方弱化「继续删除」；
- * 1b. 归档确认（archive-confirm）：与第一步严格互斥（全屏任意时刻至多挂载 1 个 Modal），可恢复操作仅需此一次确认；
+ * 1. 归档引导（guide）：温和主按钮「归档账户」直接归档并由全局撤销条兜底，下方弱化「继续删除」；
  * 2. 安全校验（code）：随机 4 位数字验证码，完全匹配方可进入下一步（与清空账本同款式）；
  * 3. 最终确认（final）：明示连带清除的精确流水笔数（含跨账户悬空退款），确认后一次性事务删除。
  */
@@ -26,7 +25,7 @@ function generateFourDigitCode(): string {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
-type DeleteStep = 'guide' | 'archive-confirm' | 'code' | 'final';
+type DeleteStep = 'guide' | 'code' | 'final';
 
 export interface AccountDeleteFlowProps {
   account: Account;
@@ -136,12 +135,13 @@ export function AccountDeleteFlow({
         confirmLabel={account.isArchived ? '取消删除' : '归档账户'}
         cancelLabel={account.isArchived ? undefined : '取消删除'}
         hideCancel={account.isArchived}
+        loading={loading}
+        error={error}
         onConfirm={() => {
           if (account.isArchived) {
             handleCancel();
           } else {
-            setError(null);
-            setStep('archive-confirm');
+            void handleArchive();
           }
         }}
         onCancel={handleCancel}
@@ -160,25 +160,6 @@ export function AccountDeleteFlow({
             </Text>
           </Pressable>
         }
-      />
-
-      {/* 第一步分支：归档确认（严格互斥，与直接点归档一致仅需一次确认） */}
-      <ConfirmDialog
-        visible={step === 'archive-confirm'}
-        title="归档账户"
-        message="归档后不参与总资产 / 净资产统计，不出现在可选账户中，历史明细完整保留，可随时恢复。"
-        icon="archive-outline"
-        tone="warning"
-        confirmLabel="确认归档"
-        loading={loading}
-        error={error}
-        onCancel={() => {
-          if (!loading) {
-            setError(null);
-            setStep('guide');
-          }
-        }}
-        onConfirm={() => void handleArchive()}
       />
 
       {/* 第二步：4 位安全验证码（与清空账本同款式） */}

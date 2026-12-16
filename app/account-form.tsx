@@ -25,7 +25,8 @@ import { useAccountForm } from '../src/features/accounts/components/useAccountFo
 import { useSecurity } from '../src/features/security/security-context';
 import { DatePickerSheet } from '../src/features/transactions/components/DatePickerSheet';
 import { getTodayIsoDate } from '../src/shared/date/date';
-import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
+import { contentContainerLayoutStyle } from '../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../src/shared/layout/use-content-width';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { useTheme } from '../src/theme/theme-context';
 
@@ -36,6 +37,7 @@ function firstParam(value: string | string[] | undefined): string | undefined {
 export default function AccountFormScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const router = useRouter();
   const { db, notifyChange } = useDatabase();
   const { amountsHidden } = useSecurity();
@@ -91,7 +93,7 @@ export default function AccountFormScreen(): React.JSX.Element {
           style={styles.flex}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          contentContainerStyle={styles.scrollContent}
+          contentContainerStyle={[styles.scrollContent, contentContainerLayoutStyle(contentLayout)]}
         >
           <AccountFormCoreSection
             isEditing={form.isEditing}
@@ -128,6 +130,7 @@ export default function AccountFormScreen(): React.JSX.Element {
           />
 
           <AccountFormBankInfoCard
+            isEditing={form.isEditing}
             cardNumber={form.cardNumber}
             onChangeCardNumber={form.setCardNumber}
             bankName={form.bankName}
@@ -190,8 +193,7 @@ export default function AccountFormScreen(): React.JSX.Element {
                 if (form.loadedAccount?.isArchived) {
                   void form.handleRestore();
                 } else {
-                  form.setArchiveError(null);
-                  form.setArchiveConfirmOpen(true);
+                  void form.handleArchive();
                 }
               }}
               onPressDelete={() => {
@@ -223,24 +225,6 @@ export default function AccountFormScreen(): React.JSX.Element {
         selectedDate={selectedDateValue}
         onSelect={form.handleSelectDate}
         onClose={() => form.setDatePickerOpen(false)}
-      />
-
-      <ConfirmDialog
-        visible={form.archiveConfirmOpen}
-        title="归档账户"
-        message="归档后不参与总资产 / 净资产统计，不出现在可选账户中，历史明细完整保留，可随时恢复。"
-        icon="archive-outline"
-        tone="warning"
-        confirmLabel="确认归档"
-        loading={form.archiveLoading}
-        error={form.archiveError}
-        onCancel={() => {
-          if (!form.archiveLoading) {
-            form.setArchiveConfirmOpen(false);
-            form.setArchiveError(null);
-          }
-        }}
-        onConfirm={() => void form.handleArchiveConfirm()}
       />
 
       {form.deleteFlowOpen && form.loadedAccount ? (

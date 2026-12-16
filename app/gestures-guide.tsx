@@ -68,7 +68,7 @@ export default function GesturesGuideScreen(): React.JSX.Element {
                           <Text
                             style={{
                               color: theme.colors.textSecondary,
-                              fontSize: 11,
+                              fontSize: 12,
                               fontWeight: theme.fontWeight.semibold,
                             }}
                           >

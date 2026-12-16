@@ -1,5 +1,10 @@
 import type { SqlExecutor } from '../../../db/types';
-import { getMonthDateRange, getTodayIsoDate, getYearDateRange } from '../../../shared/date/date';
+import {
+  getMonthDateRange,
+  getTodayIsoDate,
+  getYearDateRange,
+  shiftIsoDate,
+} from '../../../shared/date/date';
 import {
   allocateRepaymentToCycles,
   dueDateForBillingCycle,
@@ -13,6 +18,7 @@ import {
   findAllTransactions,
   findCategoryAccountMemory,
   findEarliestExpenseDate,
+  findFrequentCategoryNotes,
   findRawTransactionsByAccountId,
   findRefundDetailsByOriginalId,
   findRepaymentFeeRows,
@@ -386,4 +392,15 @@ export async function getMergedCounterpartyBreakdown(
     ...item,
     mergedCents: merged.get(item.counterparty) ?? item.balanceCents,
   }));
+}
+
+/** 读取指定分类近 30 天高频备注，供记一笔备注输入区智能胶囊选字 */
+export async function getFrequentCategoryNotes(
+  db: SqlExecutor,
+  categoryId: string,
+  options?: { sinceIso?: string; limit?: number }
+): Promise<string[]> {
+  const sinceIso = options?.sinceIso ?? shiftIsoDate(getTodayIsoDate(), -30);
+  const limit = Math.max(1, Math.min(8, options?.limit ?? 4));
+  return findFrequentCategoryNotes(db, categoryId, sinceIso, limit);
 }

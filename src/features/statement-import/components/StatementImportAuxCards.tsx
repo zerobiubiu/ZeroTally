@@ -34,6 +34,8 @@ export interface StatementImportAuxCardsProps {
   onClearSelection: () => void;
   onCancelPreview: () => void;
   onUndoRequest: (batch: StatementBatchRecord) => void;
+  /** 预览区筛选胶囊（由页面提供，位于摘要卡与导入历史之间） */
+  previewFilterControls?: React.ReactNode;
 }
 
 /** 解析结果摘要卡与导入历史批次列表。 */
@@ -49,6 +51,7 @@ export function StatementImportAuxCards({
   onClearSelection,
   onCancelPreview,
   onUndoRequest,
+  previewFilterControls,
 }: StatementImportAuxCardsProps): React.JSX.Element {
   const { theme } = useTheme();
 
@@ -76,7 +79,7 @@ export function StatementImportAuxCards({
           </Text>
           {parsed.skippedReasons.length > 0 ? (
             <Text
-              style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 4, lineHeight: 16 }}
+              style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 4, lineHeight: 16 }}
             >
               跳过原因：
               {parsed.skippedReasons
@@ -91,7 +94,7 @@ export function StatementImportAuxCards({
               style={{
                 color: theme.colors.warningTextOnSubtle,
                 backgroundColor: theme.colors.warningSubtle,
-                fontSize: 11,
+                fontSize: 12,
                 lineHeight: 16,
                 padding: 8,
                 borderRadius: 8,
@@ -124,6 +127,9 @@ export function StatementImportAuxCards({
               style={styles.flex}
             />
           </View>
+          {previewFilterControls ? (
+            <View style={{ marginTop: 12 }}>{previewFilterControls}</View>
+          ) : null}
         </SurfaceCard>
       ) : (
         <Text style={{ color: theme.colors.textMuted, fontSize: 12, paddingHorizontal: 4 }}>
@@ -143,8 +149,8 @@ export function StatementImportAuxCards({
                       numberOfLines={1}
                       style={{
                         color: theme.colors.text,
-                        fontSize: 13,
-                        fontWeight: '500',
+                        fontSize: 14,
+                        fontWeight: theme.fontWeight.semibold,
                       }}
                     >
                       {batch.filename}
@@ -153,7 +159,7 @@ export function StatementImportAuxCards({
                       numberOfLines={1}
                       style={{
                         color: theme.colors.textMuted,
-                        fontSize: 11,
+                        fontSize: 12,
                         marginTop: 2,
                       }}
                     >

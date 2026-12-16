@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
 import { hapticLight } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
@@ -12,6 +12,7 @@ import { formatCardNumberInput } from '../rules/form-rules';
 import { ACCOUNT_FORM_CARD_RADIUS, accountFormStyles as styles } from './AccountFormStyles';
 
 interface AccountFormBankInfoCardProps {
+  isEditing?: boolean;
   cardNumber: string;
   onChangeCardNumber: (value: string) => void;
   bankName: string;
@@ -27,8 +28,10 @@ interface AccountFormBankInfoCardProps {
 
 /**
  * 通用账户信息卡片（全模板可填：卡号、银行、开户日期、开户行、对方/归属人）。
+ * 新建态默认折叠为单行「补充卡号与开户信息（选填）」，编辑态已有任一字段非空时自动展开。
  */
 export function AccountFormBankInfoCard({
+  isEditing = false,
   cardNumber,
   onChangeCardNumber,
   bankName,
@@ -46,19 +49,67 @@ export function AccountFormBankInfoCard({
     backgroundColor: theme.colors.surfaceRaised,
     borderRadius: ACCOUNT_FORM_CARD_RADIUS,
   };
+  const filledCount = [cardNumber, bankName, bankBranch, openedOn, counterparty].filter(
+    (value) => value.trim().length > 0
+  ).length;
+  const [expanded, setExpanded] = useState(false);
+  const autoExpandedRef = useRef(false);
+
+  useEffect(() => {
+    if (!autoExpandedRef.current && isEditing && filledCount > 0) {
+      autoExpandedRef.current = true;
+      setExpanded(true);
+    }
+  }, [filledCount, isEditing]);
 
   return (
     <View style={styles.moduleGap}>
-      <Text
-        style={[
-          styles.sectionTitle,
-          styles.sectionTitleCard,
-          { color: theme.colors.textMuted },
-        ]}
-      >
-        账户信息 · 选填
-      </Text>
       <View style={[styles.card, cardSurfaceStyle]}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="补充卡号与开户信息（选填）"
+          accessibilityState={{ expanded }}
+          onPress={() => {
+            hapticLight();
+            setExpanded((prev) => !prev);
+          }}
+          style={({ pressed }) => [
+            styles.bankInfoToggle,
+            { paddingHorizontal: 16 },
+            pressed && { opacity: theme.opacity.pressed },
+          ]}
+        >
+          <Text
+            style={{
+              flex: 1,
+              color: theme.colors.textSecondary,
+              fontSize: theme.fontSize.sm,
+              fontWeight: theme.fontWeight.semibold,
+            }}
+          >
+            补充卡号与开户信息（选填）
+          </Text>
+          {filledCount > 0 ? (
+            <Text
+              style={{
+                color: theme.colors.textMuted,
+                fontSize: theme.fontSize.xs,
+                marginRight: 6,
+              }}
+            >
+              已填 {filledCount} 项
+            </Text>
+          ) : null}
+          <AppIcon
+            name={expanded ? 'chevron-up' : 'chevron-down'}
+            size={18}
+            color={theme.colors.textMuted}
+          />
+        </Pressable>
+        {expanded ? (
+          <>
+        <View style={[styles.insetDivider, { backgroundColor: theme.colors.divider }]} />
+
         {/* 第 1 行（整行）：卡号，每 4 位自动空格 + 等宽数字 */}
         <View style={styles.compactRow}>
           <Text style={[styles.fixedLabel, { color: theme.colors.textSecondary }]}>卡号</Text>
@@ -198,6 +249,8 @@ export function AccountFormBankInfoCard({
             style={[styles.rowInput, { color: theme.colors.text }]}
           />
         </View>
+          </>
+        ) : null}
       </View>
     </View>
   );

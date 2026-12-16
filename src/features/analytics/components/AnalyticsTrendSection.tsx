@@ -110,7 +110,7 @@ export function AnalyticsTrendSection({
           >
             {kind === 'expense' ? '本月单日支出' : '本月单日收入'}
           </Text>
-          <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 11 }]}>
+          <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
             {kind === 'expense' && (report?.dailyAvgExpenseCents ?? 0) > 0
               ? `日均 ${money(report?.dailyAvgExpenseCents ?? 0)}`
               : '点按任意日期查看当日拆解'}
@@ -122,7 +122,7 @@ export function AnalyticsTrendSection({
             styles.card,
             {
               backgroundColor: theme.colors.surfaceRaised,
-              borderRadius: 14,
+              borderRadius: 16,
               paddingHorizontal: theme.spacing.md,
               paddingVertical: theme.spacing.md,
             },
@@ -216,7 +216,7 @@ export function AnalyticsTrendSection({
                                 : isToday
                                   ? theme.colors.text
                                   : theme.colors.textMuted,
-                              fontSize: 10,
+                              fontSize: 12,
                               fontWeight:
                                 selected || isToday
                                   ? theme.fontWeight.semibold
@@ -283,7 +283,7 @@ export function AnalyticsTrendSection({
                         <Text
                           style={{
                             color: theme.colors.actionTextOnSubtle,
-                            fontSize: 11,
+                            fontSize: 12,
                             fontWeight: theme.fontWeight.semibold,
                           }}
                         >
@@ -300,7 +300,7 @@ export function AnalyticsTrendSection({
 
                   <View style={styles.selectedDayMetrics}>
                     <View style={styles.selectedDayMetricCell}>
-                      <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>当日支出</Text>
+                      <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>当日支出</Text>
                       <Text
                         style={[
                           styles.tabular,
@@ -319,7 +319,7 @@ export function AnalyticsTrendSection({
                       </Text>
                     </View>
                     <View style={styles.selectedDayMetricCell}>
-                      <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>当日收入</Text>
+                      <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>当日收入</Text>
                       <Text
                         style={[
                           styles.tabular,
@@ -338,7 +338,7 @@ export function AnalyticsTrendSection({
                       </Text>
                     </View>
                     <View style={styles.selectedDayMetricCell}>
-                      <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>当日结余</Text>
+                      <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>当日结余</Text>
                       <Text
                         style={[
                           styles.tabular,
@@ -392,7 +392,7 @@ export function AnalyticsTrendSection({
           styles.card,
           {
             backgroundColor: theme.colors.surfaceRaised,
-            borderRadius: 14,
+            borderRadius: 16,
             paddingHorizontal: isDenseYearTrend ? theme.spacing.sm : theme.spacing.lg,
             paddingVertical: theme.spacing.lg,
           },

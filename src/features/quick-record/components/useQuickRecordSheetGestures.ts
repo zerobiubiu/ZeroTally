@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, BackHandler, Easing, Keyboard } from 'react-native';
 import { usePanGesture } from 'react-native-gesture-handler';
 import { hapticLight, hapticSelection } from '../../../shared/haptics/haptics';
+import { MOTION_DURATION } from '../../../shared/motion/presets';
+import { useReducedMotion } from '../../../shared/motion/use-reduced-motion';
 
 const MAX_PULL_UP_LIFT = 112;
 const EXPAND_HINT_THRESHOLD = 52;
@@ -42,6 +44,7 @@ export function useQuickRecordSheetGestures({
   onDismissComposer,
   onCloseAnimationFinished,
 }: UseQuickRecordSheetGesturesParams) {
+  const reducedMotion = useReducedMotion();
   const shouldShow = open || pullingOpen;
 
   const [mounted, setMounted] = useState(shouldShow);
@@ -109,25 +112,34 @@ export function useQuickRecordSheetGestures({
 
     if (open) {
       expandLiftY.setValue(0);
-      Animated.spring(progress, {
-        toValue: 1,
-        useNativeDriver: true,
-        stiffness: 300,
-        damping: 30,
-        mass: 0.9,
-      }).start();
+      if (reducedMotion) {
+        Animated.timing(progress, {
+          toValue: 1,
+          duration: MOTION_DURATION.reduced,
+          useNativeDriver: true,
+        }).start();
+      } else {
+        Animated.spring(progress, {
+          toValue: 1,
+          useNativeDriver: true,
+          stiffness: 300,
+          damping: 30,
+          mass: 0.9,
+        }).start();
+      }
     } else {
       Keyboard.dismiss();
+      const closeDuration = reducedMotion ? MOTION_DURATION.reduced : 190;
       Animated.parallel([
         Animated.timing(progress, {
           toValue: 0,
-          duration: 190,
-          easing: Easing.in(Easing.cubic),
+          duration: closeDuration,
+          easing: reducedMotion ? Easing.linear : Easing.in(Easing.cubic),
           useNativeDriver: true,
         }),
         Animated.timing(expandLiftY, {
           toValue: 0,
-          duration: 160,
+          duration: reducedMotion ? MOTION_DURATION.reduced : 160,
           useNativeDriver: true,
         }),
       ]).start(({ finished }) => {
@@ -139,7 +151,7 @@ export function useQuickRecordSheetGestures({
         }
       });
     }
-  }, [expandLiftY, mounted, open, progress, pullingOpen]);
+  }, [expandLiftY, mounted, open, progress, pullingOpen, reducedMotion]);
 
   // Android 硬件返回键：编辑态先退回网格态，网格态则关闭半屏窗
   useEffect(() => {
@@ -181,6 +193,14 @@ export function useQuickRecordSheetGestures({
         hapticSelection();
       }
       const clampedVel = Math.max(-3, Math.min(3, velocityPxPerSec / 1000));
+      if (reducedMotion) {
+        Animated.timing(pagerTranslateX, {
+          toValue: -clamped * windowWidthRef.current,
+          duration: MOTION_DURATION.reduced,
+          useNativeDriver: true,
+        }).start();
+        return;
+      }
       Animated.spring(pagerTranslateX, {
         toValue: -clamped * windowWidthRef.current,
         useNativeDriver: true,
@@ -190,7 +210,7 @@ export function useQuickRecordSheetGestures({
         velocity: clampedVel,
       }).start();
     },
-    [pagerTranslateX]
+    [pagerTranslateX, reducedMotion]
   );
 
   // 网格态全区竖向手势：面板任意位置向下滑关，向上滑二次展开完整记一笔
@@ -246,13 +266,21 @@ export function useQuickRecordSheetGestures({
           onClose();
           return;
         }
-        Animated.spring(progress, {
-          toValue: 1,
-          useNativeDriver: true,
-          stiffness: 300,
-          damping: 30,
-          mass: 0.9,
-        }).start();
+        if (reducedMotion) {
+          Animated.timing(progress, {
+            toValue: 1,
+            duration: MOTION_DURATION.reduced,
+            useNativeDriver: true,
+          }).start();
+        } else {
+          Animated.spring(progress, {
+            toValue: 1,
+            useNativeDriver: true,
+            stiffness: 300,
+            damping: 30,
+            mass: 0.9,
+          }).start();
+        }
         return;
       }
 
@@ -265,35 +293,59 @@ export function useQuickRecordSheetGestures({
 
       expandHintFiredRef.current = false;
       setReadyToExpandFull(false);
-      Animated.spring(expandLiftY, {
-        toValue: 0,
-        useNativeDriver: true,
-        stiffness: 320,
-        damping: 30,
-        mass: 0.9,
-      }).start();
+      if (reducedMotion) {
+        Animated.timing(expandLiftY, {
+          toValue: 0,
+          duration: MOTION_DURATION.reduced,
+          useNativeDriver: true,
+        }).start();
+      } else {
+        Animated.spring(expandLiftY, {
+          toValue: 0,
+          useNativeDriver: true,
+          stiffness: 320,
+          damping: 30,
+          mass: 0.9,
+        }).start();
+      }
     },
     onFinalize: () => {
       if (draggingVerticalRef.current) {
         draggingVerticalRef.current = false;
         expandHintFiredRef.current = false;
         setReadyToExpandFull(false);
-        Animated.parallel([
-          Animated.spring(progress, {
-            toValue: openRef.current ? 1 : 0,
-            useNativeDriver: true,
-            stiffness: 300,
-            damping: 30,
-            mass: 0.9,
-          }),
-          Animated.spring(expandLiftY, {
-            toValue: 0,
-            useNativeDriver: true,
-            stiffness: 320,
-            damping: 30,
-            mass: 0.9,
-          }),
-        ]).start();
+        const target = openRef.current ? 1 : 0;
+        if (reducedMotion) {
+          Animated.parallel([
+            Animated.timing(progress, {
+              toValue: target,
+              duration: MOTION_DURATION.reduced,
+              useNativeDriver: true,
+            }),
+            Animated.timing(expandLiftY, {
+              toValue: 0,
+              duration: MOTION_DURATION.reduced,
+              useNativeDriver: true,
+            }),
+          ]).start();
+        } else {
+          Animated.parallel([
+            Animated.spring(progress, {
+              toValue: target,
+              useNativeDriver: true,
+              stiffness: 300,
+              damping: 30,
+              mass: 0.9,
+            }),
+            Animated.spring(expandLiftY, {
+              toValue: 0,
+              useNativeDriver: true,
+              stiffness: 320,
+              damping: 30,
+              mass: 0.9,
+            }),
+          ]).start();
+        }
       }
     },
   });

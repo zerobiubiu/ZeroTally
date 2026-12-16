@@ -66,7 +66,7 @@ export function TransactionDetailRelatedSection({
                   ? '待报销'
                   : '报销追踪'}
             </Text>
-            <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 1 }}>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 1 }}>
               {reimbursementRecord?.status === 'reimbursed'
                 ? `已于 ${reimbursementRecord.settledOn ?? '-'} 完成核销`
                 : reimbursementRecord?.status === 'pending'

@@ -288,7 +288,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
             <View
               style={[
                 styles.summaryCard,
-                { backgroundColor: theme.colors.surfaceRaised, borderRadius: 14 },
+                { backgroundColor: theme.colors.surfaceRaised, borderRadius: 16 },
               ]}
             >
               <View style={styles.summaryGrid}>
@@ -386,7 +386,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
               <View
                 style={[
                   styles.listCard,
-                  { backgroundColor: theme.colors.surfaceRaised, borderRadius: 14 },
+                  { backgroundColor: theme.colors.surfaceRaised, borderRadius: 16 },
                 ]}
               >
                 {activeList.map((view, idx) => {
@@ -436,7 +436,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
                             numberOfLines={1}
                             style={[
                               styles.tabular,
-                              { color: theme.colors.textMuted, fontSize: 11, marginTop: 2 },
+                              { color: theme.colors.textMuted, fontSize: 12, marginTop: 2 },
                             ]}
                           >
                             {isPending

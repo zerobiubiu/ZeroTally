@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   ACCOUNT_DRAG_STRIDE,
+  resolveGroupRowStride,
   computeAutoScrollStep,
   computeDragTargetIndex,
   computeEffectiveDragOffset,
@@ -9,6 +10,12 @@ import {
 } from './rules/drag-sort-rules';
 
 describe('accounts 组内拖拽排序与边缘追随滚动规则', () => {
+  it('按实测行高计算拖拽步距，无有效数据回退 72', () => {
+    expect(resolveGroupRowStride([])).toBe(ACCOUNT_DRAG_STRIDE);
+    expect(resolveGroupRowStride([undefined, NaN, 0])).toBe(ACCOUNT_DRAG_STRIDE);
+    expect(resolveGroupRowStride([72, 80, 88])).toBe(80);
+    expect(resolveGroupRowStride([73.5, 74.5])).toBe(74);
+  });
   it('手指靠近顶部或底部边缘时按距离二次曲线加速滚动，中部保持静止且不越界', () => {
     // 视口中部：不滚动
     expect(

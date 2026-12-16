@@ -29,6 +29,25 @@ import type {
 
 export { getReimbursementConfig, saveReimbursementConfig };
 
+/** 只读报销模块状态摘要（供设置抽屉显示启用态与待报销笔数） */
+export interface ReimbursementStatusSummary {
+  enabled: boolean;
+  pendingCount: number;
+}
+
+export async function getReimbursementStatusSummary(
+  db: SqlExecutor
+): Promise<ReimbursementStatusSummary> {
+  const [config, records] = await Promise.all([
+    getReimbursementConfig(db),
+    listRawReimbursementRecords(db),
+  ]);
+  return {
+    enabled: config.enabled,
+    pendingCount: records.filter((record) => record.status === 'pending').length,
+  };
+}
+
 /** 查询单笔支出的报销模块开关与报销状态（供交易详情浮窗调用，屏蔽底层仓储） */
 export async function getReimbursementDetailForExpense(
   db: SqlExecutor,
@@ -39,6 +58,27 @@ export async function getReimbursementDetailForExpense(
     getReimbursementRecordByTxId(db, transactionId),
   ]);
   return { enabled: config.enabled, record };
+}
+
+export type ReimbursementTransactionReference = 'expense' | 'settlement';
+
+/**
+ * 判断交易是否被任意报销记录引用（原支出或核销流水）。
+ * 删除引用中的交易会触发报销关联清理，因此该结果不受报销功能开关影响。
+ */
+export async function getReimbursementReferenceForTransaction(
+  db: SqlExecutor,
+  transactionId: string
+): Promise<ReimbursementTransactionReference | null> {
+  const records = await listRawReimbursementRecords(db);
+  const record = records.find(
+    (item) =>
+      item.transactionId === transactionId || item.settlementTransactionId === transactionId
+  );
+  if (!record) {
+    return null;
+  }
+  return record.transactionId === transactionId ? 'expense' : 'settlement';
 }
 
 export interface ReimbursementItemView {

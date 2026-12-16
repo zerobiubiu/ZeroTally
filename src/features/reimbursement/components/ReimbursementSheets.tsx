@@ -76,7 +76,7 @@ export function ReimbursementPickerSheet({
                 <Text
                   style={[
                     styles.tabular,
-                    { color: theme.colors.textMuted, fontSize: 11, marginTop: 2 },
+                    { color: theme.colors.textMuted, fontSize: 12, marginTop: 2 },
                   ]}
                 >
                   {tx.occurredOn} · {tx.accountName}
@@ -269,13 +269,13 @@ export function ReimbursementSettleSheet({
                   { backgroundColor: theme.colors.surfaceGrouped, borderRadius: 10 },
                 ]}
               >
-                <Text style={{ color: theme.colors.textMuted, fontSize: 13 }}>到账日期</Text>
+                <Text style={{ color: theme.colors.textMuted, fontSize: 14 }}>到账日期</Text>
                 <Text
                   style={[
                     styles.tabular,
                     {
                       color: theme.colors.text,
-                      fontSize: 13,
+                      fontSize: 14,
                       fontWeight: theme.fontWeight.semibold,
                     },
                   ]}

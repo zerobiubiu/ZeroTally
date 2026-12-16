@@ -358,7 +358,7 @@ export function QuickRecordTile({
                   styles.crispText,
                   {
                     color: theme.colors.textSecondary,
-                    fontSize: 11,
+                    fontSize: 12,
                   },
                 ]}
               >
@@ -455,7 +455,7 @@ export function QuickRecordTile({
                       isScrubbingThis && scrubPreview?.axis === 'account'
                         ? theme.colors.action
                         : theme.colors.textMuted,
-                    fontSize: 11,
+                    fontSize: 12,
                     fontWeight:
                       isScrubbingThis && scrubPreview?.axis === 'account'
                         ? theme.fontWeight.semibold

@@ -1,12 +1,14 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 固定 60dp 两行 2×2：上行分类标题 15/600 + 右端金额 15/600；下行左端时间/退款槽 12 + 右端动账账户 12
+ * - 自适应最小 60dp 两行 2×2：上行分类标题 16/600 + 右端金额 16/600；下行左端时间/退款/备注槽 12 + 右端动账账户 12
  * - 支持 iOS 风格左滑手势与长按 300ms 竖向操作菜单（minDistance 恒 99999 防微抖抢单击）
+ * - 行内分割改用 InsetDivider 缩进细线，行高随系统大字号自然延展
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, useCompetingGestures, usePanGesture } from 'react-native-gesture-handler';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { InsetDivider } from '../../../shared/ui/InsetDivider';
 import { useTheme } from '../../../theme/theme-context';
 import { useSecurity } from '../../security/security-context';
 import { buildRowActions, rowActionColors, type RowAction } from '../row-actions-rules';
@@ -39,6 +41,8 @@ interface TransactionRowProps {
   onSwipeClose?: (id: string) => void;
   /** 长按滑选菜单控制通道（由交互 Hook 提供；缺省时行仅保留点按与左滑） */
   pressMenuControls?: TransactionPressMenuControls;
+  /** 是否在下行左槽展示备注摘要（默认开启，可被设置偏好关闭） */
+  showNote?: boolean;
 }
 
 export function TransactionRow({
@@ -54,6 +58,7 @@ export function TransactionRow({
   onSwipeOpen,
   onSwipeClose,
   pressMenuControls,
+  showNote = true,
 }: TransactionRowProps): React.JSX.Element {
   const { theme } = useTheme();
   const { amountsHidden } = useSecurity();
@@ -200,7 +205,9 @@ export function TransactionRow({
   });
 
   const rowGestures = useCompetingGestures(longPressPanGesture, panGesture);
-  const view = buildTransactionRowPresentation(item, theme, amountsHidden, perspectiveAccountId);
+  const view = buildTransactionRowPresentation(item, theme, amountsHidden, perspectiveAccountId, {
+    showNote,
+  });
 
   const handleRowPress = () => {
     if (didSwipeRef.current || didLongPressRef.current) {
@@ -214,21 +221,21 @@ export function TransactionRow({
   };
 
   const rowBody = (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={view.accessibilityLabel}
-      onPress={handleRowPress}
-      style={({ pressed }) => [
-        styles.row,
-        {
-          backgroundColor: theme.colors.surfaceRaised,
-          paddingHorizontal: 14,
-          borderBottomColor: theme.colors.border,
-          borderBottomWidth: showDivider ? theme.borderWidth.hairline : 0,
-        },
-        pressed && !isSwipeOpen && { opacity: theme.opacity.pressed },
-      ]}
-    >
+    <View style={{ backgroundColor: theme.colors.surfaceRaised }}>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={view.accessibilityLabel}
+        accessibilityHint="点按查看详情，左滑或长按可修改、复制、删除"
+        onPress={handleRowPress}
+        style={({ pressed }) => [
+          styles.row,
+          {
+            backgroundColor: theme.colors.surfaceRaised,
+            paddingHorizontal: 14,
+          },
+          pressed && !isSwipeOpen && { opacity: theme.opacity.pressed },
+        ]}
+      >
       <View
         style={[
           styles.iconBadge,
@@ -247,8 +254,8 @@ export function TransactionRow({
               styles.titleText,
               {
                 color: view.isFullyRefunded ? theme.colors.textSecondary : theme.colors.text,
-                fontSize: 15,
-                lineHeight: 20,
+                fontSize: theme.fontSize.base,
+                lineHeight: 22,
                 fontWeight: theme.fontWeight.semibold,
               },
             ]}
@@ -261,9 +268,11 @@ export function TransactionRow({
               styles.amountText,
               {
                 color: view.isFullyRefunded ? theme.colors.textMuted : view.amountColor,
-                fontSize: 15,
-                lineHeight: 20,
-                fontWeight: view.isFullyRefunded ? '500' : theme.fontWeight.semibold,
+                fontSize: theme.fontSize.base,
+                lineHeight: 22,
+                fontWeight: view.isFullyRefunded
+                  ? theme.fontWeight.regular
+                  : theme.fontWeight.semibold,
                 textDecorationLine: view.isFullyRefunded ? 'line-through' : 'none',
               },
             ]}
@@ -305,7 +314,9 @@ export function TransactionRow({
           </Text>
         </View>
       </View>
-    </Pressable>
+      </Pressable>
+      {showDivider ? <InsetDivider inset={14} /> : null}
+    </View>
   );
 
   if (!swipeEnabled) {
@@ -406,7 +417,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   actionInner: { alignItems: 'center', justifyContent: 'center' },
-  row: { height: 60, flexDirection: 'row', alignItems: 'center', gap: 11 },
+  row: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 11, paddingVertical: 10 },
   iconBadge: {
     width: 38,
     height: 38,

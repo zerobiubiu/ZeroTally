@@ -10,7 +10,7 @@ export interface SurfaceCardProps {
 }
 
 /**
- * 统一无外描边纯白卡片容器（14px 圆角，依赖画布底色差构建层级）。
+ * 统一无外描边纯白卡片容器（16px 圆角，依赖画布底色差构建层级）。
  */
 export function SurfaceCard({
   children,
@@ -26,7 +26,7 @@ export function SurfaceCard({
         styles.card,
         {
           backgroundColor: theme.colors.surfaceRaised,
-          borderRadius: 14,
+          borderRadius: theme.radius.lg,
           padding: paddingValue,
         },
         style,

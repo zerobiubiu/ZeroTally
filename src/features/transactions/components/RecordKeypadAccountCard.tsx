@@ -89,7 +89,7 @@ export function RecordKeypadLeadingAccountCard({
             numberOfLines={1}
             style={{
               color: selected ? chipColors.text : theme.colors.textMuted,
-              fontSize: 11,
+              fontSize: 12,
               marginTop: 1,
             }}
           >
@@ -183,7 +183,7 @@ export function RecordKeypadAccountCard({
             <Text
               style={{
                 color: theme.colors.textMuted,
-                fontSize: 10,
+                fontSize: 12,
                 fontWeight: theme.fontWeight.semibold,
                 marginLeft: 4,
               }}
@@ -198,7 +198,7 @@ export function RecordKeypadAccountCard({
             styles.tabular,
             {
               color: selected ? chipColors.text : theme.colors.textMuted,
-              fontSize: 11,
+              fontSize: 12,
               marginTop: 1,
             },
           ]}

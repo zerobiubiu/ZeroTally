@@ -79,7 +79,7 @@ export function CategoryEditorPlacementCard({
               <Text
                 style={{
                   color: !isChild ? theme.colors.text : theme.colors.textMuted,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: !isChild ? theme.fontWeight.semibold : theme.fontWeight.regular,
                 }}
               >
@@ -101,7 +101,7 @@ export function CategoryEditorPlacementCard({
               <Text
                 style={{
                   color: isChild ? theme.colors.text : theme.colors.textMuted,
-                  fontSize: 11,
+                  fontSize: 12,
                   fontWeight: isChild ? theme.fontWeight.semibold : theme.fontWeight.regular,
                 }}
               >
@@ -110,7 +110,7 @@ export function CategoryEditorPlacementCard({
             </Pressable>
           </View>
         ) : (
-          <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
             {parentCategory ? `${parentCategory.name} 下` : '一级分类'}
           </Text>
         )}
@@ -120,7 +120,7 @@ export function CategoryEditorPlacementCard({
         <>
           <View style={[styles.placementDivider, { backgroundColor: theme.colors.divider }]} />
           <View style={styles.placementLine}>
-            <Text style={{ flex: 1, color: theme.colors.textMuted, fontSize: 11 }}>
+            <Text style={{ flex: 1, color: theme.colors.textMuted, fontSize: 12 }}>
               所属一级
             </Text>
             <Text style={{ color: theme.colors.text, fontSize: 12, fontWeight: theme.fontWeight.semibold }}>
@@ -135,7 +135,7 @@ export function CategoryEditorPlacementCard({
               }}
               hitSlop={6}
             >
-              <Text style={{ color: theme.colors.action, fontSize: 11, fontWeight: theme.fontWeight.semibold }}>
+              <Text style={{ color: theme.colors.action, fontSize: 12, fontWeight: theme.fontWeight.semibold }}>
                 更换 ›
               </Text>
             </Pressable>
@@ -203,7 +203,7 @@ export function CategoryEditorPlacementCard({
                 style={{
                   flex: 1,
                   color: theme.colors.warningTextOnSubtle,
-                  fontSize: 11,
+                  fontSize: 12,
                   lineHeight: 16,
                 }}
               >

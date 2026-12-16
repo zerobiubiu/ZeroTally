@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { SqlExecutor } from '../../../db/types';
+import { useToast } from '../../../shared/ui/ToastProvider';
 import { deleteAccountWithTransactions } from '../../transactions/service';
 import { archiveAccount, restoreAccount } from '../service';
 import type { Account } from '../types';
@@ -22,25 +23,45 @@ export function useAccountManageActions({
   onExitBack,
   onExitDeleted,
 }: UseAccountManageActionsParams) {
-  const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
+  const { showToast } = useToast();
   const [archiveLoading, setArchiveLoading] = useState(false);
-  const [archiveError, setArchiveError] = useState<string | null>(null);
   const [restoreLoading, setRestoreLoading] = useState(false);
   const [deleteFlowOpen, setDeleteFlowOpen] = useState(false);
   const [manageError, setManageError] = useState<string | null>(null);
 
-  const handleArchiveConfirm = async () => {
+  const handleArchive = async () => {
     if (!loadedAccount || archiveLoading) {
       return;
     }
+    const accountId = loadedAccount.id;
     setArchiveLoading(true);
-    setArchiveError(null);
+    setManageError(null);
     try {
-      await archiveAccount(db, loadedAccount.id);
+      await archiveAccount(db, accountId);
       notifyChange();
+      showToast({
+        message: '已归档账户',
+        actionLabel: '撤销',
+        durationMs: 4500,
+        onAction: async () => {
+          try {
+            await restoreAccount(db, accountId);
+            notifyChange();
+            showToast({ message: '已恢复账户', durationMs: 2200 });
+          } catch (err) {
+            showToast({
+              message: err instanceof Error ? err.message : '恢复账户失败',
+              tone: 'warning',
+              durationMs: 4000,
+            });
+          }
+        },
+      });
       onExitBack();
     } catch (err) {
-      setArchiveError(err instanceof Error ? err.message : '归档账户失败');
+      const message = err instanceof Error ? err.message : '归档账户失败';
+      setManageError(message);
+      showToast({ message, tone: 'warning', durationMs: 4000 });
     } finally {
       setArchiveLoading(false);
     }
@@ -67,8 +88,27 @@ export function useAccountManageActions({
     if (!loadedAccount) {
       return;
     }
-    await archiveAccount(db, loadedAccount.id);
+    const accountId = loadedAccount.id;
+    await archiveAccount(db, accountId);
     notifyChange();
+    showToast({
+      message: '已归档账户',
+      actionLabel: '撤销',
+      durationMs: 4500,
+      onAction: async () => {
+        try {
+          await restoreAccount(db, accountId);
+          notifyChange();
+          showToast({ message: '已恢复账户', durationMs: 2200 });
+        } catch (err) {
+          showToast({
+            message: err instanceof Error ? err.message : '恢复账户失败',
+            tone: 'warning',
+            durationMs: 4000,
+          });
+        }
+      },
+    });
   };
 
   const handleDeleteAccount = async () => {
@@ -85,17 +125,13 @@ export function useAccountManageActions({
   };
 
   return {
-    archiveConfirmOpen,
-    setArchiveConfirmOpen,
     archiveLoading,
-    archiveError,
-    setArchiveError,
     restoreLoading,
     deleteFlowOpen,
     setDeleteFlowOpen,
     manageError,
     setManageError,
-    handleArchiveConfirm,
+    handleArchive,
     handleRestore,
     handleArchiveAccountForDeleteFlow,
     handleDeleteAccount,

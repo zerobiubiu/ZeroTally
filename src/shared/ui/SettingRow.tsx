@@ -34,7 +34,7 @@ export function SettingSwitchRow({
           <Text
             style={{
               color: theme.colors.text,
-              fontSize: 15,
+              fontSize: theme.fontSize.base,
               fontWeight: theme.fontWeight.semibold,
             }}
           >
@@ -103,6 +103,9 @@ export function SettingLinkRow({
   compact = false,
 }: SettingLinkRowProps): React.JSX.Element {
   const { theme } = useTheme();
+  const resolvedAccessibilityLabel = [accessibilityLabel ?? title, valueText, subtitle]
+    .filter((part): part is string => Boolean(part))
+    .join('，');
 
   const iconPalette = (() => {
     switch (iconTone) {
@@ -137,7 +140,7 @@ export function SettingLinkRow({
           numberOfLines={1}
           style={{
             color: destructive ? theme.colors.expense : theme.colors.text,
-            fontSize: compact ? theme.fontSize.sm : 15,
+            fontSize: compact ? theme.fontSize.sm : theme.fontSize.base,
             fontWeight: theme.fontWeight.semibold,
           }}
         >
@@ -162,7 +165,12 @@ export function SettingLinkRow({
       ) : (
         <View style={styles.rightWrap}>
           {valueText ? (
-            <Text style={{ color: theme.colors.textMuted, fontSize: 13 }}>{valueText}</Text>
+            <Text
+              numberOfLines={1}
+              style={{ color: theme.colors.textMuted, fontSize: theme.fontSize.xs }}
+            >
+              {valueText}
+            </Text>
           ) : null}
           {showChevron ? (
             <AppIcon
@@ -181,7 +189,8 @@ export function SettingLinkRow({
       {onPress ? (
         <Pressable
           accessibilityRole={accessibilityRole}
-          accessibilityLabel={accessibilityLabel ?? title}
+          accessibilityLabel={resolvedAccessibilityLabel}
+          accessibilityState={{ disabled }}
           disabled={disabled}
           onPress={onPress}
           style={({ pressed }) => [

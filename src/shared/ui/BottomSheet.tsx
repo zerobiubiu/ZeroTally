@@ -326,7 +326,10 @@ export function BottomSheet({
             includeBottomInset && !renderedFooter
               ? Math.max(controller.insets.bottom, theme.spacing.lg)
               : 0,
-          transform: [{ translateY: controller.translateY }],
+          opacity: controller.reducedMotion ? controller.backdropAnim : 1,
+          transform: controller.reducedMotion
+            ? undefined
+            : [{ translateY: controller.translateY }],
         },
         expandable
           ? { height: controller.renderedSheetHeight }
@@ -434,6 +437,9 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-end',
   },
   sheet: {
+    width: '100%',
+    maxWidth: 520,
+    alignSelf: 'center',
     overflow: 'visible',
   },
   overdragFiller: {

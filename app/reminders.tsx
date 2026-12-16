@@ -10,7 +10,6 @@ import {
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -30,6 +29,7 @@ import {
 import type { DailyReminderConfig } from '../src/features/reminders/types';
 import { hapticLight, hapticSuccess } from '../src/shared/haptics/haptics';
 import { Button } from '../src/shared/ui/Button';
+import { FormField } from '../src/shared/ui/FormField';
 import { InlineNotice } from '../src/shared/ui/InlineNotice';
 import { InsetDivider } from '../src/shared/ui/InsetDivider';
 import { OptionChip } from '../src/shared/ui/OptionChip';
@@ -154,7 +154,7 @@ export default function RemindersScreen(): React.JSX.Element {
                         <Text
                           style={{
                             color: theme.colors.textSecondary,
-                            fontSize: 13,
+                            fontSize: 14,
                             fontWeight: theme.fontWeight.semibold,
                           }}
                         >
@@ -188,7 +188,7 @@ export default function RemindersScreen(): React.JSX.Element {
                         <Text
                           style={{
                             color: theme.colors.textSecondary,
-                            fontSize: 13,
+                            fontSize: 14,
                             fontWeight: theme.fontWeight.semibold,
                           }}
                         >
@@ -216,28 +216,21 @@ export default function RemindersScreen(): React.JSX.Element {
                       ))}
                     </View>
 
-                    <View style={{ gap: 6 }}>
-                      <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>提醒文案</Text>
-                      <TextInput
-                        value={config.message}
-                        onChangeText={(txt) =>
-                          setConfig((prev) => ({
-                            ...prev,
-                            message: txt.slice(0, MAX_REMINDER_MESSAGE_LENGTH),
-                          }))
-                        }
-                        placeholder={DEFAULT_DAILY_REMINDER_CONFIG.message}
-                        placeholderTextColor={theme.colors.placeholder}
-                        style={[
-                          styles.msgInput,
-                          {
-                            backgroundColor: theme.colors.surfaceGrouped,
-                            color: theme.colors.text,
-                            borderRadius: 10,
-                          },
-                        ]}
-                      />
-                    </View>
+                    <FormField
+                      label="提醒文案"
+                      value={config.message}
+                      onChangeText={(txt) =>
+                        setConfig((prev) => ({
+                          ...prev,
+                          message: txt.slice(0, MAX_REMINDER_MESSAGE_LENGTH),
+                        }))
+                      }
+                      hint="将显示在每日提醒通知中"
+                      inputProps={{
+                        placeholder: DEFAULT_DAILY_REMINDER_CONFIG.message,
+                        maxLength: MAX_REMINDER_MESSAGE_LENGTH,
+                      }}
+                    />
 
                     <Button
                       label={saving ? '保存中...' : '保存提醒时间'}
@@ -260,7 +253,7 @@ export default function RemindersScreen(): React.JSX.Element {
               <View
                 style={[
                   styles.widgetPreview,
-                  { backgroundColor: theme.colors.heroBg, borderRadius: 14 },
+                  { backgroundColor: theme.colors.heroBg, borderRadius: 16 },
                 ]}
               >
                 <View style={styles.widgetTop}>
@@ -293,7 +286,7 @@ export default function RemindersScreen(): React.JSX.Element {
 
                 <View style={styles.widgetMetrics}>
                   <View style={{ flex: 1 }}>
-                    <Text style={{ color: theme.colors.heroSubtext, fontSize: 11 }}>本月支出</Text>
+                    <Text style={{ color: theme.colors.heroSubtext, fontSize: 12 }}>本月支出</Text>
                     <Text
                       style={[
                         styles.tabular,
@@ -309,7 +302,7 @@ export default function RemindersScreen(): React.JSX.Element {
                     </Text>
                   </View>
                   <View style={{ flex: 1 }}>
-                    <Text style={{ color: theme.colors.heroSubtext, fontSize: 11 }}>本月收入</Text>
+                    <Text style={{ color: theme.colors.heroSubtext, fontSize: 12 }}>本月收入</Text>
                     <Text
                       style={[
                         styles.tabular,
@@ -369,11 +362,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-  },
-  msgInput: {
-    height: 44,
-    paddingHorizontal: 12,
-    fontSize: 14,
   },
   widgetPreview: {
     padding: 14,

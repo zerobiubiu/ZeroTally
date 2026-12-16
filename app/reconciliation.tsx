@@ -230,7 +230,7 @@ export default function ReconciliationScreen(): React.JSX.Element {
             选择对账账户
           </Text>
           {accounts.length === 0 ? (
-            <Text style={{ color: theme.colors.textMuted, fontSize: 13 }}>暂无账户</Text>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 14 }}>暂无账户</Text>
           ) : (
             <ScrollView horizontal showsHorizontalScrollIndicator={false}>
               <View style={{ flexDirection: 'row', gap: 8 }}>
@@ -361,7 +361,7 @@ export default function ReconciliationScreen(): React.JSX.Element {
                           amountsHidden
                         )}
                   </Text>
-                  <Text style={{ color: theme.colors.textMuted, fontSize: 11, marginTop: 4 }}>
+                  <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 4 }}>
                     负差额表示实际余额低于账面（负债账户即欠款更多），保存记录不会自动改动余额。
                   </Text>
                 </View>

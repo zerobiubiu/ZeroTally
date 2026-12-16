@@ -199,7 +199,7 @@ export function SearchFilterSheet({
                 style={[
                   styles.tabular,
                   {
-                    fontSize: 13,
+                    fontSize: 14,
                     color: draftStartDate ? theme.colors.text : theme.colors.placeholder,
                   },
                 ]}
@@ -225,7 +225,7 @@ export function SearchFilterSheet({
                 style={[
                   styles.tabular,
                   {
-                    fontSize: 13,
+                    fontSize: 14,
                     color: draftEndDate ? theme.colors.text : theme.colors.placeholder,
                   },
                 ]}
@@ -307,7 +307,7 @@ export function SearchFilterSheet({
                     draftAccountId === null
                       ? theme.colors.actionTextOnSubtle
                       : theme.colors.textSecondary,
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight:
                     draftAccountId === null ? theme.fontWeight.semibold : theme.fontWeight.regular,
                 }}
@@ -340,7 +340,7 @@ export function SearchFilterSheet({
                       color: selected
                         ? theme.colors.actionTextOnSubtle
                         : theme.colors.textSecondary,
-                      fontSize: 13,
+                      fontSize: 14,
                       fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
                     }}
                   >
@@ -379,7 +379,7 @@ export function SearchFilterSheet({
                     draftCategoryId === null
                       ? theme.colors.actionTextOnSubtle
                       : theme.colors.textSecondary,
-                  fontSize: 13,
+                  fontSize: 14,
                   fontWeight:
                     draftCategoryId === null ? theme.fontWeight.semibold : theme.fontWeight.regular,
                 }}
@@ -412,7 +412,7 @@ export function SearchFilterSheet({
                       color: selected
                         ? theme.colors.actionTextOnSubtle
                         : theme.colors.textSecondary,
-                      fontSize: 13,
+                      fontSize: 14,
                       fontWeight: selected ? theme.fontWeight.semibold : theme.fontWeight.regular,
                     }}
                   >

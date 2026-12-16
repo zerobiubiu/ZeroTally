@@ -1,7 +1,7 @@
 /**
- * 首次启动极轻量手势引导弹层：
+ * 首次启动极轻量引导弹层：
  * - 仅在全新安装或首次见到时展示一次，关闭后持久化标记不再打扰
- * - 单屏展示 5 个核心顺手手势，一键「开始记账」即可进入，并支持跳转完整手势技巧页
+ * - 只保留 3 张认知卡片（本地数据、开始记账、账单导入），手势技巧改由情景提示按需出现
  */
 import React, { useMemo } from 'react';
 import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -9,7 +9,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { Button } from '../../../shared/ui/Button';
 import { useTheme } from '../../../theme/theme-context';
-import { getFirstLaunchHighlightTips } from '../rules';
+import { FIRST_LAUNCH_CARDS } from '../rules';
 
 export interface FirstLaunchGuideSheetProps {
   visible: boolean;
@@ -24,7 +24,7 @@ export function FirstLaunchGuideSheet({
 }: FirstLaunchGuideSheetProps): React.JSX.Element | null {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
-  const tips = useMemo(() => getFirstLaunchHighlightTips(), []);
+  const tips = useMemo(() => FIRST_LAUNCH_CARDS, []);
 
   if (!visible) {
     return null;
@@ -52,7 +52,7 @@ export function FirstLaunchGuideSheet({
             theme.elevation.floating,
             {
               backgroundColor: theme.colors.surfaceRaised,
-              borderRadius: 18,
+              borderRadius: 16,
               marginBottom: Math.max(insets.bottom, 16),
             },
           ]}
@@ -74,7 +74,7 @@ export function FirstLaunchGuideSheet({
                   fontWeight: theme.fontWeight.semibold,
                 }}
               >
-                顺手记账小技巧
+                欢迎使用 ZeroTally
               </Text>
               <Text
                 style={{
@@ -83,7 +83,7 @@ export function FirstLaunchGuideSheet({
                   marginTop: 2,
                 }}
               >
-                全部数据默认仅存本机，这 {tips.length} 个手势让日常记账更轻快
+                先了解这 {tips.length} 件事，其余随时可在设置中查阅
               </Text>
             </View>
           </View>
@@ -109,33 +109,15 @@ export function FirstLaunchGuideSheet({
                   <AppIcon name={tip.icon} size={17} color={theme.colors.action} />
                 </View>
                 <View style={{ flex: 1 }}>
-                  <View style={styles.tipTitleLine}>
-                    <Text
-                      style={{
-                        color: theme.colors.text,
-                        fontSize: theme.fontSize.sm,
-                        fontWeight: theme.fontWeight.semibold,
-                      }}
-                    >
-                      {tip.title}
-                    </Text>
-                    <View
-                      style={[
-                        styles.gesturePill,
-                        { backgroundColor: theme.colors.actionSurface, borderRadius: 6 },
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          color: theme.colors.action,
-                          fontSize: 11,
-                          fontWeight: theme.fontWeight.semibold,
-                        }}
-                      >
-                        {tip.gesture}
-                      </Text>
-                    </View>
-                  </View>
+                  <Text
+                    style={{
+                      color: theme.colors.text,
+                      fontSize: theme.fontSize.sm,
+                      fontWeight: theme.fontWeight.semibold,
+                    }}
+                  >
+                    {tip.title}
+                  </Text>
                   <Text
                     style={{
                       color: theme.colors.textMuted,
@@ -233,7 +215,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   moreBtn: {
-    minHeight: 32,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
   },

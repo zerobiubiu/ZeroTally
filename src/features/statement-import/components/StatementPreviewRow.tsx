@@ -2,8 +2,9 @@ import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
+import { MoneyText } from '../../../shared/ui/MoneyText';
+import { StatusBadge } from '../../../shared/ui/StatusBadge';
 import { useTheme } from '../../../theme/theme-context';
-import { maskSensitiveAmount } from '../../security/rules';
 import { useSecurity } from '../../security/security-context';
 import type { StatementDraftRow } from '../types';
 
@@ -71,7 +72,7 @@ export function StatementPreviewRow({
           numberOfLines={1}
           style={{
             color: theme.colors.textMuted,
-            fontSize: 11,
+            fontSize: 12,
             marginTop: 2,
           }}
         >
@@ -79,26 +80,30 @@ export function StatementPreviewRow({
           {row.counterparty && row.note ? ` · ${row.note}` : ''}
         </Text>
         {row.duplicate ? (
-          <Text style={{ color: theme.colors.warning, fontSize: 11, marginTop: 2 }}>
-            疑似重复 · 默认不勾选，如确需重复入账请先勾选
-          </Text>
+          <View style={styles.duplicateRow}>
+            <StatusBadge
+              label="疑似重复"
+              tone="warning"
+              icon="copy-outline"
+              size="sm"
+            />
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
+              默认不勾选，确需重复入账请先勾选
+            </Text>
+          </View>
         ) : null}
       </View>
 
       <View style={styles.right}>
-        <Text
-          style={[
-            styles.tabular,
-            {
-              color: isExpense ? theme.colors.expense : theme.colors.income,
-              fontSize: 14,
-              fontWeight: theme.fontWeight.semibold,
-            },
-          ]}
-        >
-          {isExpense ? '-' : '+'}
-          {maskSensitiveAmount(formatCentsToYuan(row.amountCents), amountsHidden)}
-        </Text>
+        <MoneyText
+          text={`${isExpense ? '-' : '+'}${formatCentsToYuan(row.amountCents)}`}
+          amountsHidden={amountsHidden}
+          tone={isExpense ? 'expense' : 'income'}
+          fontSize={14}
+          kind={isExpense ? 'expense' : 'income'}
+          numberOfLines={1}
+          style={styles.tabular}
+        />
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={`切换收支类型，当前为${isExpense ? '支出' : '收入'}`}
@@ -120,7 +125,7 @@ export function StatementPreviewRow({
               color: isExpense
                 ? theme.colors.expenseTextOnSubtle
                 : theme.colors.actionTextOnSubtle,
-              fontSize: 11,
+              fontSize: 12,
               fontWeight: theme.fontWeight.semibold,
             }}
           >
@@ -138,7 +143,7 @@ export function StatementPreviewRow({
             numberOfLines={1}
             style={{
               color: row.categoryId ? theme.colors.textSecondary : theme.colors.expense,
-              fontSize: 11,
+              fontSize: 12,
               maxWidth: 78,
             }}
           >
@@ -168,6 +173,13 @@ const styles = StyleSheet.create({
     minHeight: 44,
     justifyContent: 'center',
     paddingRight: 2,
+  },
+  duplicateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginTop: 4,
   },
   right: {
     alignItems: 'flex-end',

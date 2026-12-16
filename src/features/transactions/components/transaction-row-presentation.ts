@@ -14,7 +14,7 @@ export interface TransactionRowPresentation {
   leftSlot: string;
   leftSlotTone: 'time' | 'partial' | 'muted' | 'accent';
   leftSlotColor: string;
-  leftSlotWeight: AppTheme['fontWeight']['regular'] | '500';
+  leftSlotWeight: AppTheme['fontWeight']['regular'] | AppTheme['fontWeight']['semibold'];
   amountColor: string;
   displayAmountText: string;
   badgeBg: string;
@@ -30,7 +30,9 @@ export function buildTransactionRowPresentation(
   theme: AppTheme,
   amountsHidden: boolean,
   perspectiveAccountId?: string,
+  options?: { showNote?: boolean }
 ): TransactionRowPresentation {
+  const showNote = options?.showNote !== false;
   const isTransfer = item.type === 'transfer';
   const isRefund = item.type === 'refund';
   const isRepayment = item.type === 'repayment';
@@ -85,7 +87,10 @@ export function buildTransactionRowPresentation(
     leftSlot = month > 0 && day ? `原支出 ${month}月${day}日` : '原支出';
     leftSlotTone = 'muted';
   } else {
-    leftSlot = formatLocalTimeOrBackdate(item.occurredOn, item.createdAt);
+    const timeLabel = formatLocalTimeOrBackdate(item.occurredOn, item.createdAt);
+    const noteSummary = item.note.trim();
+    leftSlot =
+      showNote && noteSummary.length > 0 ? `${timeLabel} · ${noteSummary}` : timeLabel;
     leftSlotTone = 'time';
   }
 
@@ -156,12 +161,14 @@ export function buildTransactionRowPresentation(
   }
 
   const displayAmountText = maskSensitiveAmount(amountText, amountsHidden);
+  const noteIncludedInLeftSlot =
+    leftSlotTone === 'time' && showNote && item.note.trim().length > 0;
   const accessibilityLabel = [
     title,
     leftSlot,
     displayAmountText,
     accountLine,
-    item.note ? `备注 ${item.note}` : null,
+    item.note && !noteIncludedInLeftSlot ? `备注 ${item.note}` : null,
   ]
     .filter(Boolean)
     .join('，');
@@ -171,8 +178,11 @@ export function buildTransactionRowPresentation(
       ? theme.colors.action
       : leftSlotTone === 'partial'
         ? theme.colors.text
-        : theme.colors.textSecondary;
-  const leftSlotWeight = leftSlotTone === 'time' ? theme.fontWeight.regular : '500';
+        : leftSlotTone === 'time' && noteIncludedInLeftSlot
+          ? theme.colors.textMuted
+          : theme.colors.textSecondary;
+  const leftSlotWeight =
+    leftSlotTone === 'time' ? theme.fontWeight.regular : theme.fontWeight.semibold;
 
   return {
     title,

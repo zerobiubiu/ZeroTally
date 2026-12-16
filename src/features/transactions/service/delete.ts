@@ -22,6 +22,7 @@ import {
   findRefundRowsByOriginalId,
   findRepaymentFeeRows,
   findTransactionById,
+  insertTransactionRow,
 } from '../repository';
 import {
   collectCascadeRemovals,
@@ -123,6 +124,50 @@ async function disableRecurringPlansForDeletedAccount(
       mergeInto,
     });
   }
+}
+
+/**
+ * 恢复一笔刚被删除的普通账目（保留原 ID，供底部撤销条原样回滚）。
+ * 仅用于无关联退款/手续费/报销的普通支出、收入或转账，恢复后重新应用余额增量。
+ */
+export async function restoreTransaction(
+  db: SqlExecutor,
+  snapshot: Transaction
+): Promise<Transaction> {
+  const now = new Date().toISOString();
+  let restored: Transaction | null = null;
+  let beforeBalances: (string | number | null)[] = [];
+  let afterBalances: (string | number | null)[] = [];
+
+  return traceWriteOperation({
+    module: 'transactions',
+    event: 'transaction_restored',
+    message: '恢复已删除账目',
+    context: () => ({
+      input: { id: snapshot.id, type: snapshot.type, amountCents: snapshot.amountCents },
+      ...(restored ? { after: transactionLogSnapshot(restored) } : {}),
+      accountBalances: { before: beforeBalances, after: afterBalances },
+    }),
+    run: async (step) =>
+      db.withTransaction(async (tx) => {
+        const existing = await findTransactionById(tx, snapshot.id);
+        if (existing) {
+          throw new Error('账目已存在，无需恢复');
+        }
+        const record: Transaction = { ...snapshot, updatedAt: now };
+        await insertTransactionRow(tx, record);
+        step('写回账目行', { transactionId: record.id, type: record.type });
+        const deltas = computeBalanceDeltas(record);
+        beforeBalances = await readBalanceSnapshots(tx, deltas);
+        for (const delta of deltas) {
+          await applyAccountBalanceDelta(tx, delta.accountId, delta.deltaCents, now);
+        }
+        afterBalances = await readBalanceSnapshots(tx, deltas);
+        step('恢复余额增量', { deltas });
+        restored = record;
+        return record;
+      }),
+  });
 }
 
 /**

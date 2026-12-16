@@ -118,3 +118,14 @@ export function filterTransactionsSinceReconciliation<
     isTransactionAfterReconciliation(transaction, lastRecord)
   );
 }
+
+/** 计算最近一次对账距当前时刻的整天数（向下取整，非负；非法时间返回 null） */
+export function computeDaysSinceReconciliation(
+  checkedAtIso: string | null | undefined,
+  nowMs: number = Date.now()
+): number | null {
+  if (!checkedAtIso) return null;
+  const ts = Date.parse(checkedAtIso);
+  if (!Number.isFinite(ts)) return null;
+  return Math.max(0, Math.floor((nowMs - ts) / 86_400_000));
+}

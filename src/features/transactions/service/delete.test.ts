@@ -13,6 +13,7 @@ import {
   deleteAccountWithTransactions,
   deleteTransaction,
   listAccountTransactions,
+  restoreTransaction,
 } from '../service';
 import { createTransactionsTestContext } from './test-helpers';
 
@@ -28,6 +29,30 @@ describe('transactions 删除账目与账户集成测试（真实 SQLite）', ()
 
   afterEach(() => {
     close();
+  });
+
+  it('普通单笔删除后可按原快照恢复，保留原 ID 并重放余额增量', async () => {
+    const before = await getAccountById(db, 'acc_wechat');
+    const created = await createTransaction(db, {
+      type: 'expense',
+      amountCents: 3_000,
+      categoryId: 'cat_exp_food',
+      accountId: 'acc_wechat',
+      toAccountId: null,
+      occurredOn: '2026-11-21',
+      note: '午餐',
+    });
+    const afterCreate = await getAccountById(db, 'acc_wechat');
+    expect(afterCreate?.balanceCents).toBe((before?.balanceCents ?? 0) - 3_000);
+
+    await deleteTransaction(db, created.id);
+    expect((await getAccountById(db, 'acc_wechat'))?.balanceCents).toBe(before?.balanceCents);
+    expect(await listAccountTransactions(db, 'acc_wechat')).toHaveLength(0);
+
+    const restored = await restoreTransaction(db, created);
+    expect(restored.id).toBe(created.id);
+    expect((await getAccountById(db, 'acc_wechat'))?.balanceCents).toBe(afterCreate?.balanceCents);
+    expect(await listAccountTransactions(db, 'acc_wechat')).toHaveLength(1);
   });
 
   it('删除账户连带清除全部关联流水并回滚对手方余额，不可选账户拒绝新账目', async () => {

@@ -186,13 +186,13 @@ export function MortgageRatePanel({
         {summary ? (
           <View style={[styles.metricsRow, { marginTop: 12 }]}>
             <View style={styles.flex}>
-              <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>下一期月供</Text>
+              <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>下一期月供</Text>
               <Text
                 style={[
                   styles.tabular,
                   {
                     color: theme.colors.text,
-                    fontSize: 15,
+                    fontSize: 16,
                     fontWeight: theme.fontWeight.semibold,
                     marginTop: 2,
                   },
@@ -202,13 +202,13 @@ export function MortgageRatePanel({
               </Text>
             </View>
             <View style={styles.flex}>
-              <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>剩余总利息</Text>
+              <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>剩余总利息</Text>
               <Text
                 style={[
                   styles.tabular,
                   {
                     color: theme.colors.text,
-                    fontSize: 15,
+                    fontSize: 16,
                     fontWeight: theme.fontWeight.semibold,
                     marginTop: 2,
                   },
@@ -233,7 +233,7 @@ export function MortgageRatePanel({
                 <Text
                   style={[
                     styles.tabular,
-                    { color: theme.colors.text, fontSize: 13, flex: 1 },
+                    { color: theme.colors.text, fontSize: 14, flex: 1 },
                   ]}
                 >
                   {item.effectiveFrom} 起 · 年利率 {(item.annualRateBps / 100).toFixed(2)}%
@@ -297,7 +297,7 @@ export function MortgageRatePanel({
                   <Text
                     style={{
                       color: theme.colors.text,
-                      fontSize: 13,
+                      fontSize: 14,
                       fontWeight: theme.fontWeight.semibold,
                     }}
                   >
@@ -307,7 +307,7 @@ export function MortgageRatePanel({
                   <Text
                     style={[
                       styles.tabular,
-                      { color: theme.colors.textMuted, fontSize: 11, marginTop: 2, lineHeight: 17 },
+                      { color: theme.colors.textMuted, fontSize: 12, marginTop: 2, lineHeight: 17 },
                     ]}
                   >
                     记录于 {version.capturedAt.slice(0, 10)} · 剩余{' '}
@@ -515,7 +515,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
-    fontSize: 15,
+    fontSize: 16,
   },
   footer: {
     flexDirection: 'row',

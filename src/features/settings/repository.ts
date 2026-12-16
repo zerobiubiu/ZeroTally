@@ -13,6 +13,9 @@ const THEME_PREFERENCE_KEY = 'theme_preference';
 export const DIAGNOSTICS_CONFIG_KEY = 'diagnostics_config';
 const CLOUD_BACKUP_CONFIG_KEY = 'cloud_backup_config';
 export const SETTLE_CATEGORY_MEMORY_KEY = 'settle_category_memory_v1';
+export const LEDGER_ROW_NOTE_SETTING_KEY = 'ledger_row_note_enabled';
+export const HAPTICS_SETTING_KEY = 'haptics_enabled';
+export const CONTEXTUAL_TIPS_SETTING_KEY = 'contextual_tips_seen_v1';
 
 /**
  * 允许随全量备份导出/恢复的非敏感账本与偏好配置键白名单：
@@ -34,6 +37,9 @@ export const EXPORTABLE_SETTING_KEYS: readonly string[] = [
   'category_recent_icons_v1',
   'statement_batches_v1',
   'reconciliation_history_v1',
+  LEDGER_ROW_NOTE_SETTING_KEY,
+  HAPTICS_SETTING_KEY,
+  CONTEXTUAL_TIPS_SETTING_KEY,
 ];
 
 const EXPORTABLE_SETTING_KEY_SET = new Set(EXPORTABLE_SETTING_KEYS);
@@ -51,6 +57,7 @@ const JSON_OBJECT_OR_ARRAY_SETTING_KEYS = new Set<string>([
   'category_recent_icons_v1',
   'statement_batches_v1',
   'reconciliation_history_v1',
+  CONTEXTUAL_TIPS_SETTING_KEY,
 ]);
 
 /** 单条可导入配置值长度硬上限（8 MiB），兼顾长周期大量报销/周期配置完整往返并阻断畸形超大文本 */
@@ -247,6 +254,40 @@ export async function getThemePreferenceSetting(db: SqlExecutor): Promise<ThemeP
     return raw;
   }
   return 'system';
+}
+
+/** 明细行是否在左下槽展示备注摘要（默认开启，可关闭回到极简 2×2） */
+export async function getLedgerRowNoteSetting(db: SqlExecutor): Promise<boolean> {
+  return (await getAppSetting(db, LEDGER_ROW_NOTE_SETTING_KEY)) !== '0';
+}
+
+export async function setLedgerRowNoteSetting(
+  db: SqlExecutor,
+  enabled: boolean,
+  updatedAt?: string,
+  options?: SetAppSettingOptions
+): Promise<void> {
+  await setAppSetting(db, LEDGER_ROW_NOTE_SETTING_KEY, enabled ? '1' : '0', updatedAt, {
+    event: 'ledger_row_note_updated',
+    ...options,
+  });
+}
+
+/** 全局触感反馈开关（默认开启） */
+export async function getHapticsEnabledSetting(db: SqlExecutor): Promise<boolean> {
+  return (await getAppSetting(db, HAPTICS_SETTING_KEY)) !== '0';
+}
+
+export async function setHapticsEnabledSetting(
+  db: SqlExecutor,
+  enabled: boolean,
+  updatedAt?: string,
+  options?: SetAppSettingOptions
+): Promise<void> {
+  await setAppSetting(db, HAPTICS_SETTING_KEY, enabled ? '1' : '0', updatedAt, {
+    event: 'haptics_enabled_updated',
+    ...options,
+  });
 }
 
 export async function setThemePreferenceSetting(

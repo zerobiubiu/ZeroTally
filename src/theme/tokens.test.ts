@@ -75,6 +75,10 @@ describe('theme 语义令牌与 WCAG 2.1 AA 对比度门禁', () => {
         ['transferTextOnSubtle on transferSubtle', c.transferTextOnSubtle, c.transferSubtle],
         ['warning on surfaceRaised', c.warning, c.surfaceRaised],
         ['warningTextOnSubtle on warningSubtle', c.warningTextOnSubtle, c.warningSubtle],
+        ['toastText on toastBg', c.toastText, c.toastBg],
+        ['toastAction on toastBg', c.toastAction, c.toastBg],
+        ['actionTextOnSubtle on actionSubtle', c.actionTextOnSubtle, c.actionSubtle],
+        ['textSecondary on chipInactive', c.textSecondary, c.chipInactive],
       ];
       for (const [name, fg, bg] of pairs) {
         const ratio = contrastRatio(fg, bg);
@@ -86,5 +90,17 @@ describe('theme 语义令牌与 WCAG 2.1 AA 对比度门禁', () => {
 
     checkSet('Light', LIGHT_COLORS);
     checkSet('Dark', DARK_COLORS);
+  });
+
+  it('骨架屏占位色与卡片表面可辨且为合法色值', () => {
+    for (const [label, c] of [
+      ['Light', LIGHT_COLORS],
+      ['Dark', DARK_COLORS],
+    ] as const) {
+      expect(c.skeleton, `${label} skeleton`).toMatch(/^#[0-9a-fA-F]{6}$/);
+      expect(c.skeletonHighlight, `${label} skeletonHighlight`).toMatch(/^#[0-9a-fA-F]{6}$/);
+      expect(c.skeleton.toLowerCase()).not.toBe(c.surfaceRaised.toLowerCase());
+      expect(c.skeletonHighlight.toLowerCase()).not.toBe(c.skeleton.toLowerCase());
+    }
   });
 });

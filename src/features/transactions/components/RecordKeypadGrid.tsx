@@ -6,6 +6,7 @@ import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
+import { useReducedMotion } from '../../../shared/motion/use-reduced-motion';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
 import type { AmountKey } from '../amount-expression';
@@ -40,6 +41,7 @@ export function RecordKeypadGrid({
   onSave,
 }: RecordKeypadGridProps): React.JSX.Element {
   const { theme } = useTheme();
+  const reducedMotion = useReducedMotion();
   const insets = useSafeAreaInsets();
 
   const handleDigitKey = (key: AmountKey) => {
@@ -81,13 +83,14 @@ export function RecordKeypadGrid({
         styles.keyCap,
         theme.elevation.card,
         {
-          backgroundColor: theme.colors.surfaceRaised,
+          backgroundColor: pressed ? theme.colors.chipInactive : theme.colors.surfaceRaised,
           borderRadius: theme.radius.md,
         },
-        pressed && { opacity: theme.opacity.pressed },
+        pressed && !reducedMotion && { transform: [{ scale: 0.97 }] },
       ]}
     >
       <Text
+        maxFontSizeMultiplier={1.25}
         style={[
           styles.tabular,
           {
@@ -114,13 +117,18 @@ export function RecordKeypadGrid({
           styles.keyCap,
           theme.elevation.card,
           {
-            backgroundColor: active ? theme.colors.actionSubtle : theme.colors.surfaceRaised,
+            backgroundColor: pressed
+              ? theme.colors.chipInactive
+              : active
+                ? theme.colors.actionSubtle
+                : theme.colors.surfaceRaised,
             borderRadius: theme.radius.md,
           },
-          pressed && { opacity: theme.opacity.pressed },
+          pressed && !reducedMotion && { transform: [{ scale: 0.97 }] },
         ]}
       >
         <Text
+          maxFontSizeMultiplier={1.25}
           style={{
             color: active ? theme.colors.actionTextOnSubtle : theme.colors.textSecondary,
             fontSize: theme.fontSize.xxl,
@@ -160,10 +168,10 @@ export function RecordKeypadGrid({
             styles.keyCap,
             theme.elevation.card,
             {
-              backgroundColor: theme.colors.surfaceRaised,
+              backgroundColor: pressed ? theme.colors.chipInactive : theme.colors.surfaceRaised,
               borderRadius: theme.radius.md,
             },
-            pressed && { opacity: theme.opacity.pressed },
+            pressed && !reducedMotion && { transform: [{ scale: 0.97 }] },
           ]}
         >
           <AppIcon name="backspace-outline" size={22} color={theme.colors.textSecondary} />
@@ -188,21 +196,23 @@ export function RecordKeypadGrid({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={showClearAsSecondary ? '清空金额' : '保存并再记一笔'}
+          accessibilityState={{ disabled: saving || (!showClearAsSecondary && disabled) }}
           disabled={saving || (!showClearAsSecondary && disabled)}
           onPress={handleSecondaryBottomLeft}
           style={({ pressed }) => [
             styles.keyCap,
             theme.elevation.card,
             {
-              backgroundColor: theme.colors.surfaceRaised,
+              backgroundColor: pressed ? theme.colors.chipInactive : theme.colors.surfaceRaised,
               borderRadius: theme.radius.md,
               opacity:
                 saving || (!showClearAsSecondary && disabled) ? theme.opacity.disabled : 1,
             },
-            pressed && { opacity: theme.opacity.pressed },
+            pressed && !reducedMotion && { transform: [{ scale: 0.97 }] },
           ]}
         >
           <Text
+            maxFontSizeMultiplier={1.25}
             style={{
               color: theme.colors.textSecondary,
               fontSize: theme.fontSize.base,
@@ -219,6 +229,7 @@ export function RecordKeypadGrid({
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={pendingOp ? '计算结果' : saveAccessibilityLabel}
+          accessibilityState={{ disabled: disabled || saving, busy: saving }}
           disabled={disabled || saving}
           onPress={handlePrimaryAction}
           style={({ pressed }) => [
@@ -228,13 +239,19 @@ export function RecordKeypadGrid({
               borderRadius: theme.radius.md,
               opacity: disabled || saving ? theme.opacity.disabled : 1,
             },
-            pressed && !disabled && !saving && { opacity: theme.opacity.pressed },
+            pressed &&
+              !disabled &&
+              !saving && [
+                { opacity: theme.opacity.pressed },
+                !reducedMotion && { transform: [{ scale: 0.97 }] },
+              ],
           ]}
         >
           {saving ? (
             <ActivityIndicator size="small" color={theme.colors.onAction} />
           ) : (
             <Text
+              maxFontSizeMultiplier={1.25}
               style={{
                 color: theme.colors.onAction,
                 fontSize: pendingOp ? theme.fontSize.xxl : theme.fontSize.base,

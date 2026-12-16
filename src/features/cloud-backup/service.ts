@@ -29,3 +29,7 @@ export {
   restoreCloudSnapshot,
   type CloudBackupMode,
 } from './service/sync';
+export {
+  getCloudBackupStatusSummary,
+  type CloudBackupStatusSummary,
+} from './service/status';

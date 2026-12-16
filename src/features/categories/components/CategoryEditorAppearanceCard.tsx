@@ -113,7 +113,7 @@ export function CategoryEditorAppearanceCard({
               </View>
               <Text
                 numberOfLines={1}
-                style={{ flex: 1, color: theme.colors.textMuted, fontSize: 11 }}
+                style={{ flex: 1, color: theme.colors.textMuted, fontSize: 12 }}
               >
                 {isCustomColor ? effectiveColor.toUpperCase() : '自定义颜色'}
               </Text>
@@ -123,7 +123,7 @@ export function CategoryEditorAppearanceCard({
                 onPress={onOpenCustomColor}
                 hitSlop={6}
               >
-                <Text style={{ color: theme.colors.action, fontSize: 11, fontWeight: theme.fontWeight.semibold }}>
+                <Text style={{ color: theme.colors.action, fontSize: 12, fontWeight: theme.fontWeight.semibold }}>
                   编辑 ›
                 </Text>
               </Pressable>
@@ -157,14 +157,14 @@ export function CategoryEditorAppearanceCard({
                     { backgroundColor: theme.colors.action, borderRadius: theme.radius.sm },
                   ]}
                 >
-                  <Text style={{ color: theme.colors.onAction, fontSize: 11, fontWeight: theme.fontWeight.semibold }}>
+                  <Text style={{ color: theme.colors.onAction, fontSize: 12, fontWeight: theme.fontWeight.semibold }}>
                     应用
                   </Text>
                 </Pressable>
               </View>
             ) : null}
             {customColorError ? (
-              <Text style={{ color: theme.colors.expense, fontSize: 10, marginTop: 4 }}>
+              <Text style={{ color: theme.colors.expense, fontSize: 12, marginTop: 4 }}>
                 {customColorError}
               </Text>
             ) : null}
@@ -180,7 +180,7 @@ export function CategoryEditorAppearanceCard({
                 { backgroundColor: effectiveColor, borderRadius: theme.radius.full },
               ]}
             />
-            <Text style={{ color: theme.colors.textMuted, fontSize: 11 }}>
+            <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
               跟随所属一级{resolvedParent ? `「${resolvedParent.name}」` : ''}
             </Text>
           </View>
@@ -204,10 +204,10 @@ export function CategoryEditorAppearanceCard({
           <AppIcon name={icon} size={20} color={effectiveColor} />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={{ color: theme.colors.text, fontSize: 13, fontWeight: theme.fontWeight.semibold }}>
+          <Text style={{ color: theme.colors.text, fontSize: 14, fontWeight: theme.fontWeight.semibold }}>
             {getIconDisplayLabel(icon)}
           </Text>
-          <Text style={{ color: theme.colors.textMuted, fontSize: 10, marginTop: 2 }}>
+          <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
             {currentGroupLabel} · 线框
           </Text>
         </View>

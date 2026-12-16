@@ -90,7 +90,7 @@ export function Button({
         <ActivityIndicator size="small" color={textColors[variant]} />
       ) : (
         <Text
-          numberOfLines={1}
+          numberOfLines={2}
           style={[
             styles.label,
             {

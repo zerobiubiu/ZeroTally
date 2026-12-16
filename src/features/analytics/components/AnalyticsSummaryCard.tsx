@@ -103,7 +103,7 @@ export function AnalyticsSummaryCard({
         styles.card,
         {
           backgroundColor: theme.colors.surfaceRaised,
-          borderRadius: 14,
+          borderRadius: 16,
           padding: theme.spacing.lg,
         },
       ]}
@@ -278,7 +278,7 @@ export function AnalyticsSummaryCard({
                 <Text
                   style={[
                     styles.tabular,
-                    { color: fg, fontSize: 11, fontWeight: theme.fontWeight.semibold },
+                    { color: fg, fontSize: 12, fontWeight: theme.fontWeight.semibold },
                   ]}
                 >
                   {badge.text}
