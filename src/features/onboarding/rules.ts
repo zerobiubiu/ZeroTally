@@ -30,7 +30,7 @@ export const FIRST_LAUNCH_CARDS: readonly FirstLaunchCard[] = [
     id: 'record-first',
     icon: 'add-circle-outline',
     title: '点击底部 + 开始记账',
-    summary: '3 秒内记完一笔；保存后底部提示条可立即撤销，点错了不怕。',
+    summary: '保存后可撤销。退款默认计入收入，也可在高级设置中改为冲减原支出。',
   },
   {
     id: 'import-bills',
@@ -54,7 +54,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     title: '打开设置侧栏与搜索',
     gesture: '点标题 / 右滑',
     summary:
-      '点击顶部标题，或在明细页主体向右轻滑即可拉出设置侧栏；搜索账单、分类管理、账单导入与账户对账等入口集中在设置侧栏内，顶栏保持纯粹统一。',
+      '点击顶部标题，或在明细页主体及底栏向右轻滑即可跟手拉出设置侧栏；搜索账单、分类管理、账单导入与账户对账等入口集中在设置侧栏内，顶栏保持纯粹统一。',
   },
   {
     id: 'swipe-tabs',
@@ -62,7 +62,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'swap-horizontal-outline',
     title: '切换明细与资产',
     gesture: '页面或底栏左右滑',
-    summary: '在页面主体或底部栏左右滑动，在「明细」与「资产」两页间跟手切换并轻震确认（底栏横滑仅切页，不会误拉侧栏）。',
+    summary: '在页面主体或底栏左右滑动，在「明细」与「资产」两页间跟手切换（顶边指示条与图标文字实时联动并轻震确认，明细页底栏右滑同样可跟手拉出设置侧栏）；再次点按当前已选中 Tab 可平滑滚回顶部。',
   },
   {
     id: 'asset-drag-sort',
@@ -104,15 +104,15 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'flash-outline',
     title: '唤出快捷记账面板',
     gesture: '底部栏向上滑动',
-    summary: '在底栏任意位置向上滑动即可拉出快捷记账面板；打开应用时底栏中央上方会短暂闪烁向上箭头作为手势提示。',
+    summary: '在底栏任意位置向上滑动即可拉出快捷记账面板；打开应用时居中「+」上方会短暂闪烁向上箭头作为手势提示。',
   },
   {
     id: 'radial-fab',
     group: 'quick-record',
     icon: 'radio-button-on-outline',
     title: '扇形极速一键记账',
-    gesture: '长按「+」并滑选',
-    summary: '长按底部居中「+」号绽放常用扇形菜单（模板优先、常用推荐补位），手指滑到对应项松手即刻入账；误触后可在底部提示条撤销。',
+    gesture: '点按 / 长按「+」并滑选',
+    summary: '点按底栏居中纯「+」圆钮直接进入完整记账；长按「+」绽放常用扇形菜单（模板优先、常用推荐补位），滑到对应项松手即刻入账，误触后可在底部提示条撤销。',
   },
   {
     id: 'scrub-quick-tile',
@@ -230,6 +230,14 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     title: '单笔左滑与关联退款',
     gesture: '流水行左滑 / 点按',
     summary: '流水向左滑出「修改 → 复制 → 删除 → 退款/追加退款」菜单；常规单笔删除直接执行并在底部提示条内撤销，含关联退款/手续费/报销的记录仍保留二次确认；明细行最小 60dp，备注在时间后轻量回显（高级设置可关闭）。',
+  },
+  {
+    id: 'refund-accounting',
+    group: 'ledger',
+    icon: 'return-down-back-outline',
+    title: '退款处理',
+    gesture: '设置 › 高级设置',
+    summary: '默认按到账日计入收入。选择「冲减原支出」后，支出 100 元、退款 30 元，原账单记支出 70 元，到账日不计收入。跨月退款也按原账单日期计算，切换不改余额。',
   },
   {
     id: 'calculator-keypad',

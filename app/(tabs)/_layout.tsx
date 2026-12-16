@@ -1,6 +1,6 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 全局双壳层框架：顶部固定共享应用栏 + 底部固定半高双栏与居中凸起「+」记一笔主按钮
+ * - 全局双壳层框架：顶部固定共享应用栏 + 底部扎实贴底通栏（60dp 双 Tab 顶边指示条 + 居中无环纯「+」圆钮略凸 8dp）
  * - 连贯多向手势：[设置抽屉] ⇄ [明细页] ⇄ [资产页]（横向跟手）；底栏上滑拉出「快捷记账半屏窗」；长按「+」扇形滑选极速入账
  */
 import {
@@ -17,17 +17,20 @@ import { Animated, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../src/db/database-context';
+import { computeBottomBarMetrics } from '../../src/features/navigation/bottom-dock-rules';
 import {
   SwipeTabsBottomBar,
   SwipeTabsTopBar,
-  TAB_FAB_LABEL_BLOCK_HEIGHT,
-  TAB_FAB_OUTER_SIZE,
 } from '../../src/features/navigation/components/SwipeTabsChrome';
 import {
   useSwipeTabsGestures,
   type DrawerGestureBridgeValue,
 } from '../../src/features/navigation/components/useSwipeTabsGestures';
-import { MainDrawerContext, useMainDrawer } from '../../src/features/navigation/drawer-context';
+import {
+  MainDrawerContext,
+  useMainDrawer,
+  type MainTabRouteName,
+} from '../../src/features/navigation/drawer-context';
 import {
   appendMissingPlaceholderDescriptors,
   isPlaceholderTabDescriptor,
@@ -64,6 +67,7 @@ import {
 import { TransactionPressMenuOverlay } from '../../src/features/transactions/components/TransactionPressMenuOverlay';
 import { hapticLight, hapticSelection, hapticWarning } from '../../src/shared/haptics/haptics';
 import { formatCentsToYuan } from '../../src/shared/money/money';
+import { useReducedMotion } from '../../src/shared/motion/use-reduced-motion';
 import { SafeScreen } from '../../src/shared/ui/SafeScreen';
 import { useToast } from '../../src/shared/ui/ToastProvider';
 import { useTheme } from '../../src/theme/theme-context';
@@ -104,7 +108,14 @@ function SwipeTabsContent({
   const { theme } = useTheme();
   const router = useRouter();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
-  const { isDrawerOpen, openDrawer, ledgerPeriodMode, setLedgerPeriodMode } = useMainDrawer();
+  const {
+    isDrawerOpen,
+    openDrawer,
+    ledgerPeriodMode,
+    setLedgerPeriodMode,
+    triggerTabScrollTop,
+  } = useMainDrawer();
+  const reducedMotion = useReducedMotion();
   const drawerBridge = useContext(DrawerGestureBridgeContext);
 
   const activeIndex = state.index;
@@ -153,6 +164,7 @@ function SwipeTabsContent({
     quickSheetHeight,
     routes: state.routes,
     isDrawerOpen,
+    reducedMotion,
     openDrawer,
     drawerBridge,
     onNavigateRouteName: actions.navigate,
@@ -180,6 +192,10 @@ function SwipeTabsContent({
     });
     if (!isFocused && !event.defaultPrevented) {
       navigateToIndex(routeIndex);
+    } else if (isFocused && !event.defaultPrevented) {
+      if (triggerTabScrollTop(routeName)) {
+        hapticLight();
+      }
     }
   };
 
@@ -220,6 +236,7 @@ function SwipeTabsContent({
 
           <SwipeTabsBottomBar
             activeRouteName={activeRouteName}
+            scrollProgress={scrollProgress}
             bottomBarGesture={bottomBarGesture}
             fabRadialPanGesture={fabRadialPanGesture}
             onPressTab={handlePressTab}
@@ -244,7 +261,6 @@ const SwipeTabs = createStandardRouterNavigator(SwipeTabsContent, TabRouter, {
 
 export default function TabsLayout(): React.JSX.Element {
   const router = useRouter();
-  const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { db, revision, notifyChange } = useDatabase();
   const { amountsHidden } = useSecurity();
@@ -269,6 +285,24 @@ export default function TabsLayout(): React.JSX.Element {
   const radialItemsRef = useRef<QuickRecordButtonItem[]>([]);
   const radialActiveIndexRef = useRef<number | null>(null);
   const radialSubmittingRef = useRef(false);
+  const tabScrollTopHandlersRef = useRef<Partial<Record<MainTabRouteName, () => boolean>>>({});
+
+  const registerTabScrollTopHandler = useCallback(
+    (routeName: MainTabRouteName, handler: () => boolean) => {
+      tabScrollTopHandlersRef.current[routeName] = handler;
+      return () => {
+        if (tabScrollTopHandlersRef.current[routeName] === handler) {
+          delete tabScrollTopHandlersRef.current[routeName];
+        }
+      };
+    },
+    [],
+  );
+
+  const triggerTabScrollTop = useCallback((routeName: MainTabRouteName) => {
+    const handler = tabScrollTopHandlersRef.current[routeName];
+    return handler ? handler() : false;
+  }, []);
 
   useEffect(() => {
     if (onboardingCheckedRef.current) return;
@@ -407,8 +441,17 @@ export default function TabsLayout(): React.JSX.Element {
       setLedgerPeriodMode,
       setTabPressMenu,
       setAccountDragging,
+      registerTabScrollTopHandler,
+      triggerTabScrollTop,
     }),
-    [closeDrawer, isDrawerOpen, ledgerPeriodMode, openDrawer],
+    [
+      closeDrawer,
+      isDrawerOpen,
+      ledgerPeriodMode,
+      openDrawer,
+      registerTabScrollTopHandler,
+      triggerTabScrollTop,
+    ],
   );
 
   const drawerBridgeValue = useMemo(
@@ -446,8 +489,7 @@ export default function TabsLayout(): React.JSX.Element {
     ],
   );
 
-  const bottomInset = Math.max(insets.bottom, theme.spacing.xs);
-  const radialOriginBottom = bottomInset + TAB_FAB_LABEL_BLOCK_HEIGHT + TAB_FAB_OUTER_SIZE / 2;
+  const { radialOriginBottom } = computeBottomBarMetrics(insets.bottom);
 
   return (
     <MainDrawerContext.Provider value={drawerContextValue}>

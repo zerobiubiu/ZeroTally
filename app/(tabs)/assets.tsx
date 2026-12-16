@@ -32,7 +32,9 @@ import {
   type Account,
   type AccountGroupKey,
 } from '../../src/features/accounts/types';
+import { shouldScrollTabToTop } from '../../src/features/navigation/bottom-dock-rules';
 import { useMainDrawer } from '../../src/features/navigation/drawer-context';
+import { useReducedMotion } from '../../src/shared/motion/use-reduced-motion';
 import { ContextualTipBanner } from '../../src/features/onboarding/components/ContextualTipBanner';
 import { contentContainerLayoutStyle } from '../../src/shared/layout/content-width-rules';
 import { useContentWidth } from '../../src/shared/layout/use-content-width';
@@ -70,7 +72,8 @@ export default function AssetsScreen(): React.JSX.Element {
   const contentLayout = useContentWidth();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
-  const { setAccountDragging } = useMainDrawer();
+  const { setAccountDragging, registerTabScrollTopHandler } = useMainDrawer();
+  const reducedMotion = useReducedMotion();
 
   const [overview, setOverview] = useState<AssetOverview>(EMPTY_OVERVIEW);
   const [initialLoaded, setInitialLoaded] = useState(false);
@@ -93,6 +96,16 @@ export default function AssetsScreen(): React.JSX.Element {
   const autoScrollRafRef = useRef<number | null>(null);
   const lastAutoScrollTsRef = useRef<number | null>(null);
   const [activeDragY] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    return registerTabScrollTopHandler('assets', () => {
+      if (!shouldScrollTabToTop(scrollOffsetYRef.current)) {
+        return false;
+      }
+      scrollViewRef.current?.scrollTo({ y: 0, animated: !reducedMotion });
+      return true;
+    });
+  }, [reducedMotion, registerTabScrollTopHandler]);
 
   useEffect(() => {
     let active = true;

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Animated } from 'react-native';
+import { Animated, Easing } from 'react-native';
 import { useCompetingGestures, usePanGesture } from 'react-native-gesture-handler';
 import { hapticLight, hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
 
@@ -30,6 +30,7 @@ export function useSwipeTabsGestures({
   quickSheetHeight,
   routes,
   isDrawerOpen,
+  reducedMotion,
   openDrawer,
   drawerBridge,
   onNavigateRouteName,
@@ -41,6 +42,7 @@ export function useSwipeTabsGestures({
   quickSheetHeight: number;
   routes: readonly { key: string; name: string }[];
   isDrawerOpen: boolean;
+  reducedMotion: boolean;
   openDrawer: () => void;
   drawerBridge: DrawerGestureBridgeValue | null;
   onNavigateRouteName: (routeName: string) => void;
@@ -74,9 +76,20 @@ export function useSwipeTabsGestures({
   const springToIndex = useCallback(
     (targetIndex: number, velocityPxPerSec = 0) => {
       animatedTargetIndexRef.current = targetIndex;
+      const toValue = -targetIndex * windowWidthRef.current;
+      // 减弱动态效果且为点按切页（无拖拽惯性）时，改用 120ms 柔和缓出过渡替代弹簧
+      if (reducedMotion && velocityPxPerSec === 0) {
+        Animated.timing(translateX, {
+          toValue,
+          duration: 120,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }).start();
+        return;
+      }
       const clampedVelocity = Math.max(-3, Math.min(3, velocityPxPerSec / 1000));
       Animated.spring(translateX, {
-        toValue: -targetIndex * windowWidthRef.current,
+        toValue,
         useNativeDriver: true,
         stiffness: 260,
         damping: 28,
@@ -84,7 +97,7 @@ export function useSwipeTabsGestures({
         velocity: clampedVelocity,
       }).start();
     },
-    [translateX],
+    [reducedMotion, translateX],
   );
 
   useEffect(() => {
@@ -112,21 +125,12 @@ export function useSwipeTabsGestures({
     [onNavigateRouteName, springToIndex],
   );
 
-  const pagerPanGesture = usePanGesture({
-    enabled: !isDrawerOpen && !isQuickSheetOpen && !isRadialOpen && !isAccountDragging,
-    disableReanimated: true,
-    runOnJS: true,
-    activeOffsetX: [-14, 14],
-    failOffsetY: [-22, 22],
-    onActivate: () => {
-      isDraggingRef.current = true;
-      isPullingDrawerRef.current = false;
-    },
-    onUpdate: (event) => {
+  const handleHorizontalUpdate = useCallback(
+    (translationX: number) => {
       const width = windowWidthRef.current;
       const base = -activeIndexRef.current * width;
       const minX = -maxIndexRef.current * width;
-      const raw = base + event.translationX;
+      const raw = base + translationX;
 
       if (activeIndexRef.current === 0 && raw > 0 && drawerBridge) {
         if (!isPullingDrawerRef.current) {
@@ -151,23 +155,27 @@ export function useSwipeTabsGestures({
             : raw;
       translateX.setValue(next);
     },
-    onDeactivate: (event) => {
+    [drawerBridge, translateX],
+  );
+
+  const handleHorizontalDeactivate = useCallback(
+    (translationX: number, velocityX: number, switchRatio: number) => {
       isDraggingRef.current = false;
 
       if (isPullingDrawerRef.current && drawerBridge) {
         isPullingDrawerRef.current = false;
         const dWidth = Math.max(1, drawerWidthRef.current);
-        const projected = event.translationX + event.velocityX * 0.14;
+        const projected = translationX + velocityX * 0.14;
         const shouldOpen =
-          event.translationX > 0 &&
-          (projected > dWidth * 0.24 || (event.velocityX > 650 && event.translationX > 24));
+          translationX > 0 &&
+          (projected > dWidth * 0.24 || (velocityX > 650 && translationX > 24));
 
         if (shouldOpen) {
           hapticLight();
           openDrawer();
         }
         drawerBridge.endDrawerPull();
-        if (event.translationX >= 0) {
+        if (translationX >= 0) {
           springToIndex(0);
           return;
         }
@@ -176,26 +184,47 @@ export function useSwipeTabsGestures({
       const width = windowWidthRef.current;
       const current = activeIndexRef.current;
       const maxIdx = maxIndexRef.current;
-      const projectedDelta = event.translationX + event.velocityX * 0.16;
+      const projectedDelta = translationX + velocityX * 0.16;
 
       let target = current;
-      if (projectedDelta < -width * 0.22 && current < maxIdx) {
+      if (projectedDelta < -width * switchRatio && current < maxIdx) {
         target = current + 1;
-      } else if (projectedDelta > width * 0.22 && current > 0) {
+      } else if (projectedDelta > width * switchRatio && current > 0) {
         target = current - 1;
       }
-      navigateToIndex(target, event.velocityX);
+      navigateToIndex(target, velocityX);
     },
-    onFinalize: () => {
-      if (isPullingDrawerRef.current && drawerBridge) {
-        isPullingDrawerRef.current = false;
-        drawerBridge.endDrawerPull();
-      }
-      if (isDraggingRef.current) {
-        isDraggingRef.current = false;
-        springToIndex(activeIndexRef.current);
-      }
+    [drawerBridge, navigateToIndex, openDrawer, springToIndex],
+  );
+
+  const handleHorizontalFinalize = useCallback(() => {
+    if (isPullingDrawerRef.current && drawerBridge) {
+      isPullingDrawerRef.current = false;
+      drawerBridge.endDrawerPull();
+    }
+    if (isDraggingRef.current) {
+      isDraggingRef.current = false;
+      springToIndex(activeIndexRef.current);
+    }
+  }, [drawerBridge, springToIndex]);
+
+  const pagerPanGesture = usePanGesture({
+    enabled: !isDrawerOpen && !isQuickSheetOpen && !isRadialOpen && !isAccountDragging,
+    disableReanimated: true,
+    runOnJS: true,
+    activeOffsetX: [-14, 14],
+    failOffsetY: [-22, 22],
+    onActivate: () => {
+      isDraggingRef.current = true;
+      isPullingDrawerRef.current = false;
     },
+    onUpdate: (event) => {
+      handleHorizontalUpdate(event.translationX);
+    },
+    onDeactivate: (event) => {
+      handleHorizontalDeactivate(event.translationX, event.velocityX, 0.22);
+    },
+    onFinalize: handleHorizontalFinalize,
   });
 
   const bottomBarPullUpGesture = usePanGesture({
@@ -256,39 +285,12 @@ export function useSwipeTabsGestures({
       isPullingDrawerRef.current = false;
     },
     onUpdate: (event) => {
-      const width = windowWidthRef.current;
-      const base = -activeIndexRef.current * width;
-      const minX = -maxIndexRef.current * width;
-      const raw = base + event.translationX;
-      const next =
-        raw > 0
-          ? raw * EDGE_RESISTANCE
-          : raw < minX
-            ? minX + (raw - minX) * EDGE_RESISTANCE
-            : raw;
-      translateX.setValue(next);
+      handleHorizontalUpdate(event.translationX);
     },
     onDeactivate: (event) => {
-      isDraggingRef.current = false;
-      const width = windowWidthRef.current;
-      const current = activeIndexRef.current;
-      const maxIdx = maxIndexRef.current;
-      const projectedDelta = event.translationX + event.velocityX * 0.16;
-
-      let target = current;
-      if (projectedDelta < -width * 0.2 && current < maxIdx) {
-        target = current + 1;
-      } else if (projectedDelta > width * 0.2 && current > 0) {
-        target = current - 1;
-      }
-      navigateToIndex(target, event.velocityX);
+      handleHorizontalDeactivate(event.translationX, event.velocityX, 0.2);
     },
-    onFinalize: () => {
-      if (isDraggingRef.current) {
-        isDraggingRef.current = false;
-        springToIndex(activeIndexRef.current);
-      }
-    },
+    onFinalize: handleHorizontalFinalize,
   });
 
   const bottomBarGesture = useCompetingGestures(bottomBarPullUpGesture, bottomBarHorizontalGesture);

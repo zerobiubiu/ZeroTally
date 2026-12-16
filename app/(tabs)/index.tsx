@@ -13,13 +13,16 @@ import { useDatabase } from '../../src/db/database-context';
 import { getBudgetConfig } from '../../src/features/budgets';
 import { computeBudgetProgress, DEFAULT_BUDGET_CONFIG } from '../../src/features/budgets/rules';
 import type { BudgetConfig } from '../../src/features/budgets/types';
+import { shouldScrollTabToTop } from '../../src/features/navigation/bottom-dock-rules';
 import { useMainDrawer } from '../../src/features/navigation/drawer-context';
+import { useReducedMotion } from '../../src/shared/motion/use-reduced-motion';
 import { ContextualTipBanner } from '../../src/features/onboarding/components/ContextualTipBanner';
 import { RecurringQuickStrip } from '../../src/features/recurring/components/RecurringQuickStrip';
 import { useLedgerRowNoteSetting } from '../../src/features/settings';
 import {
   flattenLedgerSections,
   LedgerFlatRowItem,
+  type LedgerFlatRow,
 } from '../../src/features/transactions/components/LedgerFlatRowItem';
 import { MonthlySummaryHeader } from '../../src/features/transactions/components/MonthlySummaryHeader';
 import { PeriodPickerSheet } from '../../src/features/transactions/components/PeriodPickerSheet';
@@ -67,7 +70,14 @@ export default function LedgerScreen(): React.JSX.Element {
   const isFocused = useIsFocused();
   const { db, revision } = useDatabase();
   const { amountsHidden } = useSecurity();
-  const { isDrawerOpen, ledgerPeriodMode: periodMode, setTabPressMenu } = useMainDrawer();
+  const {
+    isDrawerOpen,
+    ledgerPeriodMode: periodMode,
+    setTabPressMenu,
+    registerTabScrollTopHandler,
+  } = useMainDrawer();
+  const reducedMotion = useReducedMotion();
+  const flatListRef = useRef<FlatList<LedgerFlatRow>>(null);
   const showRowNote = useLedgerRowNoteSetting(db, revision);
 
   const [monthKey, setMonthKey] = useState<string>(() => getCurrentMonthKey());
@@ -137,6 +147,16 @@ export default function LedgerScreen(): React.JSX.Element {
       closeAllSwipes();
     }
   }, [closeAllSwipes, isDrawerOpen]);
+
+  useEffect(() => {
+    return registerTabScrollTopHandler('index', () => {
+      if (!shouldScrollTabToTop(scrollOffsetYRef.current)) {
+        return false;
+      }
+      flatListRef.current?.scrollToOffset({ offset: 0, animated: !reducedMotion });
+      return true;
+    });
+  }, [reducedMotion, registerTabScrollTopHandler]);
 
   const periodSignature = `${periodMode}:${periodMode === 'month' ? monthKey : periodMode === 'year' ? year : 'all'}`;
 
@@ -346,6 +366,7 @@ export default function LedgerScreen(): React.JSX.Element {
         </View>
       ) : (
         <FlatList
+          ref={flatListRef}
           data={flatRows}
           keyExtractor={(row) => row.key}
           style={styles.scroll}

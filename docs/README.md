@@ -112,6 +112,12 @@
 | [changes/0088-full-upgrade-backup-import-reconciliation-insights.md](changes/0088-full-upgrade-backup-import-reconciliation-insights.md) | 变更记录 | 已执行 | 全量升级：外部账单导入与对账、备份加密保护与回滚点、预算/房贷/现金流/资产洞察增强、依赖与 CI 升级、页面组件模块化（v2.15.0） |
 | [changes/0089-modern-hci-ux-redesign.md](changes/0089-modern-hci-ux-redesign.md) | 变更记录 | 已执行 | 现代化人机交互整体设计优化 M1–M4：顶栏/抽屉显性化与状态摘要、全局撤销提示条、共享 UI 与令牌扩展、Reduce Motion/大字号/宽屏适配、记一笔历史备注、导入分步与情景引导（v2.16.0） |
 | [changes/0090-ux-review-corrections-and-guardrails.md](changes/0090-ux-review-corrections-and-guardrails.md) | 变更记录 | 已执行 | 设计评审修正：顶栏纯粹化、账户详情仅看板图标、设置抽屉外观置顶与分组调整、日小计纯文本、底栏一次性箭头提示与 UI 优化、Toast 纵向堆叠/溢出堆叠/倒计时圆环/渐隐、分隔线增强与设计护栏文档 |
+| [changes/0091-refund-accounting-mode.md](changes/0091-refund-accounting-mode.md) | 变更记录 | 已执行 | 退款处理可选计入收入或冲减原支出，统一跨期收支、分析、预算和小组件，保留真实资金流（v2.17.0） |
+| [changes/0092-bottom-bar-ui-ux-optimization.md](changes/0092-bottom-bar-ui-ux-optimization.md) | 变更记录 | 已执行 | 底栏优化：记一笔圆钮与文字统一热区、移除 Tab 重复震动、宽屏内容限宽 680dp 与读屏切换提示（v2.18.0） |
+| [changes/0093-finance-board-hierarchy.md](changes/0093-finance-board-hierarchy.md) | 变更记录 | 已执行 | 四页财务看板统一阅读层级：每页一个主数字，范围开关跟随图表，宽屏限宽 680dp（v2.19.0） |
+| [changes/0094-separate-finance-board-layouts.md](changes/0094-separate-finance-board-layouts.md) | 变更记录 | 已执行 | 四页财务看板按各自任务分开排版，不再共用同一个主数字模板（v2.20.0） |
+| [changes/0095-bottom-bar-selection.md](changes/0095-bottom-bar-selection.md) | 变更记录 | 已执行 | 底栏选中标记包住图标和文字，绿色只留给记一笔主按钮（v2.21.0，由 0096 替代） |
+| [changes/0096-grounded-bottom-bar-and-tab-transitions.md](changes/0096-grounded-bottom-bar-and-tab-transitions.md) | 变更记录 | 已执行 | 底栏与切页动效重构：60dp 扎实通栏 + 顶边短指示条 + 无环纯圆略凸 8dp + 跟手交叉过渡与二次回顶（v2.22.0） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 | [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 

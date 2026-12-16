@@ -96,3 +96,9 @@
 | [0088-full-upgrade-backup-import-reconciliation-insights.md](0088-full-upgrade-backup-import-reconciliation-insights.md) | 变更记录 | 已执行 | v2.15.0 | 依赖与 CI 升级；新增外部账单导入/撤销、账户对账、备份 AES-256-GCM 加密保护与回滚点、预算二级分类/每日可用/复盘、房贷分段利率与历史、资产趋势洞察、现金流与订阅预测及页面组件拆分 |
 | [0089-modern-hci-ux-redesign.md](0089-modern-hci-ux-redesign.md) | 变更记录 | 已执行 | v2.16.0 | 现代化人机交互整体设计优化 M1–M4：显性入口与抽屉状态摘要、全局撤销提示条、共享 UI 与令牌扩展、Reduce Motion/大字号/宽屏适配、记一笔历史备注、导入分步与情景引导 |
 | [0090-ux-review-corrections-and-guardrails.md](0090-ux-review-corrections-and-guardrails.md) | 变更记录 | 已执行 | v2.16.0 | 设计评审修正：顶栏纯粹化、账户详情仅看板图标、设置抽屉外观置顶与分组调整、日小计纯文本、底栏一次性箭头提示与 UI 优化、Toast 纵向堆叠/溢出堆叠/倒计时圆环/渐隐、分隔线增强与设计护栏文档 |
+| [0091-refund-accounting-mode.md](0091-refund-accounting-mode.md) | 变更记录 | 已执行 | v2.17.0 | 退款可选计入收入或冲减原支出，历史收支、搜索、预算与分析同步重算 |
+| [0092-bottom-bar-ui-ux-optimization.md](0092-bottom-bar-ui-ux-optimization.md) | 变更记录 | 已执行 | v2.18.0 | 底栏优化：记一笔按钮文字同热区（点按/长按/上滑）、移除 Tab 点按双震并补读屏提示、宽屏三项居中限宽 680dp |
+| [0093-finance-board-hierarchy.md](0093-finance-board-hierarchy.md) | 变更记录 | 已执行 | v2.19.0 | 四页财务看板统一阅读层级：每页一个主数字，时间范围跟在它所改变的图表旁，其余指标降一级，宽屏限宽 680dp |
+| [0094-separate-finance-board-layouts.md](0094-separate-finance-board-layouts.md) | 变更记录 | 已执行 | v2.20.0 | 四页财务看板按各自任务分开排版：分析对照、净资产趋势、单账户余额与流水、信用卡账单行 |
+| [0095-bottom-bar-selection.md](0095-bottom-bar-selection.md) | 变更记录 | 已执行 | v2.21.0 | 底栏选中标记包住图标和文字，正文色与主按钮绿色分开，去掉主按钮外圈发丝描边（由 0096 替代） |
+| [0096-grounded-bottom-bar-and-tab-transitions.md](0096-grounded-bottom-bar-and-tab-transitions.md) | 变更记录 | 已执行 | v2.22.0 | 底栏与切页动效重构：60dp 扎实通栏、顶边 28×2.5dp 跟手短指示条、无环纯圆「+」略凸 8dp、双层图标/文字交叉过渡与二次点按回顶 |
