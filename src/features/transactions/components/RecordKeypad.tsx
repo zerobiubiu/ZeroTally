@@ -1,6 +1,7 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 信息层级：主（右侧大号等宽金额 + 键盘唯一实色主按钮「保存 / =」）、次（备注输入、全场景统一横向直选账户卡片与固定日期选择按钮 + 数字键）、弱（当前分类/槽位标注、运算预览与功能键）
+ * - 信息层级：主（右侧大号等宽金额 + 键盘唯一实色主按钮「保存」）、次（备注输入、全场景统一横向直选账户卡片与固定日期选择按钮 + 数字键）、弱（当前分类/槽位标注、运算预览与功能键）
+ * - 金额仍是算式时，保存与再记直接按整数分结果入账
  * - 统一体验：支出、收入、转账与负债还款全量复用键盘上方同一横向直选账户条（含边缘柔和渐变遮罩与自动滚入视野），零模式跳跃；支持可选首位特殊选项（如还款「无账户支出」）与转账对端角标
  * - 键盘隔离：金额、账户与日期均不唤起系统键盘，仅备注聚焦时唤起系统键盘并收起自制数字键盘
  */
@@ -35,7 +36,6 @@ interface RecordKeypadProps {
   onPressKey: (key: AmountKey) => void;
   onLongPressBackspace: () => void;
   onClearAmount: () => void;
-  onEvaluate: () => void;
   onSave: (continueRecording: boolean) => void;
   isEditing: boolean;
   saving: boolean;
@@ -86,7 +86,6 @@ export function RecordKeypad({
   onPressKey,
   onLongPressBackspace,
   onClearAmount,
-  onEvaluate,
   onSave,
   isEditing,
   saving,
@@ -202,7 +201,6 @@ export function RecordKeypad({
       {!noteFocused ? (
         <RecordKeypadGrid
           trailingOp={trailingOp}
-          pendingOp={pendingOp}
           showClearAsSecondary={isEditing || forceClearSecondary}
           saving={saving}
           disabled={disabled}
@@ -211,7 +209,6 @@ export function RecordKeypad({
           onPressKey={onPressKey}
           onLongPressBackspace={onLongPressBackspace}
           onClearAmount={onClearAmount}
-          onEvaluate={onEvaluate}
           onSave={onSave}
         />
       ) : null}

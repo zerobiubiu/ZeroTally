@@ -15,15 +15,16 @@ import {
   Text,
   View,
 } from 'react-native';
+import { useNavigation } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useReducedMotion } from '../motion/use-reduced-motion';
 import { useTheme } from '../../theme/theme-context';
-import { AppIcon } from './AppIcon';
-import { CountdownRing } from './CountdownRing';
 import {
   createToastQueueState,
   dismissActiveToast,
   enqueueToastItem,
+  normalizeToastOwnerName,
+  resolveToastDurationMs,
   type ToastQueueState,
 } from './toast-queue';
 
@@ -46,54 +47,45 @@ export interface ToastOptions {
 
 interface ToastItem extends ToastOptions {
   id: string;
+  /** 弹出时所在的根栈页面名；只有该页面上的提示槽会显示它 */
+  ownerName: string;
+  expiresAt: number;
 }
 
+type ToastSlot = 'page' | 'drawer';
+
 interface ToastContextValue {
-  showToast: (options: ToastOptions) => void;
+  showToast: (options: ToastOptions, ownerName: string) => void;
   dismissToast: () => void;
+  queue: ToastQueueState<ToastItem>;
+  dismissActive: (id: string) => void;
 }
 
 const ToastContext = createContext<ToastContextValue | null>(null);
+/** 主界面当前应显示提示的槽位：页面底栏上方，或侧栏打开时改到侧栏底部 */
+export const ToastSlotContext = createContext<ToastSlot>('page');
 
-const DEFAULT_TOAST_DURATION_MS = 4500;
-const SCREEN_READER_TOAST_DURATION_MS = 8000;
-/** 提示条常态略透明，避免抢占主界面视觉但保持文字对比 */
-const TOAST_REST_OPACITY = 0.9;
+/** 提示条作为页面底部的独立一条，不盖在内容上 */
+const TOAST_REST_OPACITY = 1;
+/** 卡片卸载后仍由这里收起，避免提示永远留在队列里 */
+const TOAST_DISMISS_GRACE_MS = 700;
 
 let toastSeq = 0;
 
-function resolveToastDuration(options: ToastOptions, screenReaderEnabled: boolean): number {
-  const base = options.durationMs ?? DEFAULT_TOAST_DURATION_MS;
-  return screenReaderEnabled && options.actionLabel
-    ? Math.max(base, SCREEN_READER_TOAST_DURATION_MS)
-    : base;
-}
-
 interface ToastCardProps {
   toast: ToastItem;
-  screenReaderEnabled: boolean;
   onDismissed: (id: string) => void;
 }
 
 /**
- * 单条提示卡片：
- * - 左侧倒计时圆环内显示剩余秒数，进度与自动收起同步；
- * - 淡入 0.9 透明度、结束或点击操作后渐隐退出并释放队列槽位；
- * - accessibilityLiveRegion=polite 让 Android TalkBack 自动播报状态。
+ * 一条普通提示：一句说明，需要时右侧一个文字按钮。到时自己收起。
  */
-function ToastCard({
-  toast,
-  screenReaderEnabled,
-  onDismissed,
-}: ToastCardProps): React.JSX.Element {
+function ToastCard({ toast, onDismissed }: ToastCardProps): React.JSX.Element {
   const { theme } = useTheme();
   const reducedMotion = useReducedMotion();
-  const effectiveDuration = resolveToastDuration(toast, screenReaderEnabled);
+  const [effectiveDuration] = useState(() => Math.max(400, toast.expiresAt - Date.now()));
   const [opacity] = useState(() => new Animated.Value(0));
   const [translateY] = useState(() => new Animated.Value(reducedMotion ? 0 : 8));
-  const [remainingSec, setRemainingSec] = useState(() =>
-    Math.max(1, Math.ceil(effectiveDuration / 1000))
-  );
   const dismissingRef = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -113,20 +105,6 @@ function ToastCard({
       }),
     ]).start();
   }, [opacity, reducedMotion, translateY]);
-
-  useEffect(() => {
-    const start = Date.now();
-    const tick = () => {
-      const leftMs = effectiveDuration - (Date.now() - start);
-      setRemainingSec(Math.max(1, Math.ceil(Math.max(0, leftMs) / 1000)));
-    };
-    const initialTick = setTimeout(tick, 0);
-    const interval = setInterval(tick, 200);
-    return () => {
-      clearTimeout(initialTick);
-      clearInterval(interval);
-    };
-  }, [effectiveDuration]);
 
   const beginDismiss = useCallback(
     (runAction?: () => void | Promise<void>) => {
@@ -150,7 +128,7 @@ function ToastCard({
           useNativeDriver: true,
         }),
         Animated.timing(translateY, {
-          toValue: reducedMotion ? 0 : -4,
+          toValue: reducedMotion ? 0 : 6,
           duration: reducedMotion ? 120 : 200,
           useNativeDriver: true,
         }),
@@ -179,7 +157,7 @@ function ToastCard({
       accessibilityLabel={toast.accessibilityLabel ?? toast.message}
       style={[
         styles.toastCard,
-        theme.elevation.floating,
+        theme.elevation.card,
         {
           backgroundColor: theme.colors.toastBg,
           borderRadius: theme.radius.lg,
@@ -190,39 +168,15 @@ function ToastCard({
         },
       ]}
     >
-      <View style={styles.countdownWrap}>
-        <CountdownRing
-          key={toast.id}
-          size={32}
-          strokeWidth={2.5}
-          durationMs={effectiveDuration}
-          activeColor={theme.colors.toastAction}
-          trackColor={theme.colors.heroDivider}
-        >
-          <Text
-            style={[
-              styles.tabular,
-              {
-                color: theme.colors.toastText,
-                fontSize: theme.fontSize.xs,
-                lineHeight: 14,
-                fontWeight: theme.fontWeight.semibold,
-              },
-            ]}
-          >
-            {remainingSec}
-          </Text>
-        </CountdownRing>
-      </View>
-
       <Text
+        pointerEvents="none"
         numberOfLines={2}
         style={[
           styles.message,
           {
             color: theme.colors.toastText,
             fontSize: theme.fontSize.sm,
-            fontWeight: theme.fontWeight.semibold,
+            fontWeight: theme.fontWeight.regular,
           },
         ]}
       >
@@ -251,47 +205,50 @@ function ToastCard({
           </Text>
         </Pressable>
       ) : null}
-
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="关闭提示"
-        hitSlop={10}
-        onPress={() => beginDismiss()}
-        style={({ pressed }) => [
-          styles.closeBtn,
-          pressed && { opacity: theme.opacity.pressed },
-        ]}
-      >
-        <AppIcon name="close" size={16} color={theme.colors.toastText} />
-      </Pressable>
     </Animated.View>
   );
 }
 
+interface NavigationWithParent {
+  getParent?: () => NavigationWithParent | undefined;
+  getState?: () => { index?: number; routes: readonly { name?: string }[] } | undefined;
+}
+
+function readToastOwnerName(navigation: NavigationWithParent): string {
+  try {
+    let current = navigation;
+    let parent = current.getParent?.();
+    while (parent) {
+      current = parent;
+      parent = current.getParent?.();
+    }
+    const state = current.getState?.();
+    const index = state?.index ?? 0;
+    return normalizeToastOwnerName(state?.routes[index]?.name);
+  } catch {
+    return normalizeToastOwnerName(undefined);
+  }
+}
+
 /**
- * 全局轻提示与可撤销操作条：
- * - 活动提示最多 3 条上下罗列，超出后进入等待堆叠区，避免只显示单条或被瞬间吞没；
- * - 每条提示独立倒计时圆环与渐隐退出，退出后自动递补队首；
- * - 读屏模式且带操作按钮时自动延长至 8 秒；
- * - 浮于底栏上方，宽屏限宽居中。
+ * 全局轻提示只保存队列。显示位置由各页面自己的 `ToastBanner` 占用布局高度，
+ * 不使用盖住全屏的浮层；打开新页面时，新页面盖住上一页的提示条。
  */
 export function ToastProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
-  const { theme } = useTheme();
-  const insets = useSafeAreaInsets();
   const [queue, setQueue] = useState<ToastQueueState<ToastItem>>(() =>
     createToastQueueState<ToastItem>()
   );
-  const [screenReaderEnabled, setScreenReaderEnabled] = useState(false);
+  const screenReaderRef = useRef(false);
 
   useEffect(() => {
     let active = true;
     void AccessibilityInfo.isScreenReaderEnabled()
       .then((enabled) => {
-        if (active) setScreenReaderEnabled(Boolean(enabled));
+        if (active) screenReaderRef.current = Boolean(enabled);
       })
       .catch(() => {});
     const sub = AccessibilityInfo.addEventListener('screenReaderChanged', (enabled) => {
-      if (active) setScreenReaderEnabled(Boolean(enabled));
+      if (active) screenReaderRef.current = Boolean(enabled);
     });
     return () => {
       active = false;
@@ -299,9 +256,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }): Reac
     };
   }, []);
 
-  const showToast = useCallback((options: ToastOptions) => {
+  const showToast = useCallback((options: ToastOptions, ownerName: string) => {
     toastSeq += 1;
-    const item: ToastItem = { ...options, id: `toast_${toastSeq}` };
+    const durationMs = resolveToastDurationMs(options, screenReaderRef.current);
+    const item: ToastItem = {
+      ...options,
+      id: `toast_${toastSeq}`,
+      ownerName,
+      expiresAt: Date.now() + durationMs,
+    };
     setQueue((prev) => enqueueToastItem(prev, item));
   }, []);
 
@@ -309,148 +272,126 @@ export function ToastProvider({ children }: { children: React.ReactNode }): Reac
     setQueue(createToastQueueState<ToastItem>());
   }, []);
 
-  const handleDismissed = useCallback((id: string) => {
+  const dismissActive = useCallback((id: string) => {
     setQueue((prev) => dismissActiveToast(prev, id));
   }, []);
 
+  const activeToast = queue.active[0];
+  useEffect(() => {
+    if (!activeToast) return;
+    const delay = Math.max(0, activeToast.expiresAt - Date.now()) + TOAST_DISMISS_GRACE_MS;
+    const timer = setTimeout(() => {
+      setQueue((prev) => dismissActiveToast(prev, activeToast.id));
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [activeToast]);
+
   const contextValue = useMemo<ToastContextValue>(
-    () => ({ showToast, dismissToast }),
-    [dismissToast, showToast]
+    () => ({ showToast, dismissToast, queue, dismissActive }),
+    [dismissActive, dismissToast, queue, showToast]
   );
 
-  const hasToasts = queue.active.length > 0 || queue.pending.length > 0;
+  return <ToastContext.Provider value={contextValue}>{children}</ToastContext.Provider>;
+}
+
+export interface ToastBannerProps {
+  /** 只显示属于这个根栈页面的提示。showActive 为真时忽略 */
+  ownerName?: string;
+  /** 主界面底栏上方：显示当前提示，不按页面名过滤 */
+  showActive?: boolean;
+  /** 主界面有底栏时用 page；侧栏打开时改到 drawer，避免两条同时占位 */
+  slot?: ToastSlot;
+  /** 贴在屏幕底边时补上系统安全区；底栏上方不需要 */
+  includeBottomInset?: boolean;
+  /**
+   * 条底边距屏幕底边的高度。底栏是绝对定位贴底的，提示必须抬到它上方，
+   * 否则会被底栏整条盖住。
+   */
+  bottomOffset?: number;
+}
+
+/** 和当前页面同一层的提示条。主界面用绝对定位浮在底栏正上方，新页面会盖住整层 */
+export function ToastBanner({
+  ownerName,
+  showActive = false,
+  slot = 'page',
+  includeBottomInset = false,
+  bottomOffset,
+}: ToastBannerProps): React.JSX.Element | null {
+  const ctx = useContext(ToastContext);
+  const activeSlot = useContext(ToastSlotContext);
+  const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  if (!ctx || activeSlot !== slot) {
+    return null;
+  }
+  const toast = showActive
+    ? (ctx.queue.active[0] ?? null)
+    : (ctx.queue.active.find((item) => item.ownerName === ownerName) ?? null);
+  if (!toast) {
+    return null;
+  }
 
   return (
-    <ToastContext.Provider value={contextValue}>
-      {children}
-      {hasToasts ? (
-        <View
-          pointerEvents="box-none"
-          style={[
-            styles.wrapper,
-            { bottom: Math.max(insets.bottom, theme.spacing.sm) + 84 },
-          ]}
-        >
-          {queue.pending.length > 0 ? (
-            <View style={styles.pendingStack} pointerEvents="none">
-              <View
-                style={[
-                  styles.pendingLayer,
-                  {
-                    width: '56%',
-                    backgroundColor: theme.colors.toastBg,
-                    opacity: 0.3,
-                    borderRadius: theme.radius.full,
-                  },
-                ]}
-              />
-              <View
-                style={[
-                  styles.pendingLayer,
-                  {
-                    width: '72%',
-                    backgroundColor: theme.colors.toastBg,
-                    opacity: 0.5,
-                    borderRadius: theme.radius.full,
-                    marginTop: 3,
-                  },
-                ]}
-              />
-              <View
-                style={[
-                  styles.pendingCountPill,
-                  {
-                    backgroundColor: theme.colors.toastBg,
-                    borderRadius: theme.radius.full,
-                    marginTop: 4,
-                    paddingHorizontal: theme.spacing.md,
-                    paddingVertical: theme.spacing.xs,
-                  },
-                ]}
-              >
-                <Text
-                  style={{
-                    color: theme.colors.toastAction,
-                    fontSize: theme.fontSize.xs,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
-                >
-                  还有 {queue.pending.length} 条提示排队
-                </Text>
-              </View>
-            </View>
-          ) : null}
-
-          <View style={styles.toastList} pointerEvents="box-none">
-            {queue.active.map((toast) => (
-              <ToastCard
-                key={toast.id}
-                toast={toast}
-                screenReaderEnabled={screenReaderEnabled}
-                onDismissed={handleDismissed}
-              />
-            ))}
-          </View>
-        </View>
-      ) : null}
-    </ToastContext.Provider>
+    <View
+      pointerEvents="box-none"
+      style={[
+        styles.banner,
+        bottomOffset !== undefined
+          ? { position: 'absolute', left: 0, right: 0, bottom: bottomOffset + theme.spacing.sm, zIndex: 20 }
+          : null,
+        {
+          paddingTop: theme.spacing.sm,
+          paddingBottom: includeBottomInset ? Math.max(insets.bottom, theme.spacing.sm) : 0,
+        },
+      ]}
+    >
+      <View style={styles.bannerInner}>
+        <ToastCard key={toast.id} toast={toast} onDismissed={ctx.dismissActive} />
+      </View>
+    </View>
   );
 }
 
-/** 获取全局轻提示控制器；必须在 ToastProvider 内部调用 */
-export function useToast(): ToastContextValue {
+/** 获取全局轻提示控制器；必须在 ToastProvider 和导航树内部调用 */
+export function useToast(): {
+  showToast: (options: ToastOptions) => void;
+  dismissToast: () => void;
+} {
   const ctx = useContext(ToastContext);
+  const navigation = useNavigation();
   if (!ctx) {
     throw new Error('useToast 必须在 ToastProvider 内部使用');
   }
-  return ctx;
+  const showToast = useCallback(
+    (options: ToastOptions) => {
+      ctx.showToast(options, readToastOwnerName(navigation as NavigationWithParent));
+    },
+    [ctx, navigation]
+  );
+  return { showToast, dismissToast: ctx.dismissToast };
 }
 
 const styles = StyleSheet.create({
-  wrapper: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-    paddingHorizontal: 12,
-    zIndex: 200,
-    elevation: 30,
-  },
-  pendingStack: {
+  banner: {
     width: '100%',
-    maxWidth: 520,
     alignItems: 'center',
-    marginBottom: 6,
+    paddingHorizontal: 16,
   },
-  pendingLayer: {
-    height: 4,
-  },
-  pendingCountPill: {
-    minHeight: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toastList: {
+  bannerInner: {
     width: '100%',
-    maxWidth: 520,
-    gap: 8,
+    maxWidth: 420,
   },
   toastCard: {
-    width: '100%',
-    minHeight: 56,
+    alignSelf: 'center',
+    maxWidth: '100%',
+    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-  },
-  countdownWrap: {
-    width: 34,
-    height: 34,
-    alignItems: 'center',
-    justifyContent: 'center',
+    gap: 12,
   },
   message: {
-    flex: 1,
-    minWidth: 0,
+    flexShrink: 1,
     lineHeight: 20,
   },
   actionBtn: {
@@ -458,14 +399,5 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  closeBtn: {
-    width: 32,
-    height: 44,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  tabular: {
-    fontVariant: ['tabular-nums'],
   },
 });

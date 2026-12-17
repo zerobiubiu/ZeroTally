@@ -12,7 +12,6 @@ import { settleBalanceStyles as styles } from './SettleBalanceStyles';
 export interface SettleBalanceKeypadProps {
   amountExpr: string;
   trailingOp: string | undefined;
-  pendingOp: boolean;
   submitting: boolean;
   primaryDisabled: boolean;
   bottomInset: number;
@@ -24,7 +23,6 @@ export interface SettleBalanceKeypadProps {
 export function SettleBalanceKeypad({
   amountExpr,
   trailingOp,
-  pendingOp,
   submitting,
   primaryDisabled,
   bottomInset,
@@ -184,7 +182,7 @@ export function SettleBalanceKeypad({
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={pendingOp ? '计算结果' : '确认平账'}
+          accessibilityLabel="确认平账"
           disabled={primaryDisabled}
           onPress={onPrimaryPress}
           style={({ pressed }) => [
@@ -203,11 +201,11 @@ export function SettleBalanceKeypad({
             <Text
               style={{
                 color: theme.colors.onAction,
-                fontSize: pendingOp ? theme.fontSize.xxl : theme.fontSize.base,
+                fontSize: theme.fontSize.base,
                 fontWeight: theme.fontWeight.semibold,
               }}
             >
-              {pendingOp ? '=' : '确认'}
+              确认
             </Text>
           )}
         </Pressable>

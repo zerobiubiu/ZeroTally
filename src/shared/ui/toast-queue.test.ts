@@ -3,55 +3,53 @@ import {
   createToastQueueState,
   dismissActiveToast,
   enqueueToastItem,
-  MAX_ACTIVE_TOASTS,
-  MAX_PENDING_TOASTS,
+  normalizeToastOwnerName,
+  resolveToastDurationMs,
+  TABS_TOAST_OWNER,
+  TOAST_ACTION_DURATION_MS,
+  TOAST_PLAIN_DURATION_MS,
+  TOAST_SCREEN_READER_ACTION_DURATION_MS,
 } from './toast-queue';
 
 interface Item {
   id: string;
 }
 
-function add(state: ReturnType<typeof createToastQueueState<Item>>, id: string) {
-  return enqueueToastItem(state, { id });
-}
-
 describe('全局提示队列纯状态机', () => {
-  it('先纵向罗列最多 3 条活动提示，超出后进入等待堆叠队列', () => {
+  it('新提示替换当前条，不累积、不排队', () => {
     let state = createToastQueueState<Item>();
-    for (let i = 1; i <= MAX_ACTIVE_TOASTS; i += 1) {
-      state = add(state, String(i));
-    }
-    expect(state.active.map((item) => item.id)).toEqual(['1', '2', '3']);
+    state = enqueueToastItem(state, { id: '1' });
+    state = enqueueToastItem(state, { id: '2' });
+    expect(state.active.map((item) => item.id)).toEqual(['2']);
     expect(state.pending).toHaveLength(0);
-
-    state = add(state, '4');
-    expect(state.active.map((item) => item.id)).toEqual(['1', '2', '3']);
-    expect(state.pending.map((item) => item.id)).toEqual(['4']);
   });
 
-  it('活动提示渐隐移除后按先进先出递补等待项，且未知 id 不改变状态', () => {
-    let state = createToastQueueState<Item>();
-    for (let i = 1; i <= MAX_ACTIVE_TOASTS + 2; i += 1) {
-      state = add(state, String(i));
-    }
-    expect(state.pending.map((item) => item.id)).toEqual(['4', '5']);
-
-    state = dismissActiveToast(state, '2');
-    expect(state.active.map((item) => item.id)).toEqual(['1', '3', '4']);
-    expect(state.pending.map((item) => item.id)).toEqual(['5']);
+  it('移除当前提示后清空，未知 id 不改变状态', () => {
+    const state = enqueueToastItem(createToastQueueState<Item>(), { id: '1' });
+    const cleared = dismissActiveToast(state, '1');
+    expect(cleared.active).toHaveLength(0);
+    expect(cleared.pending).toHaveLength(0);
 
     const unchanged = dismissActiveToast(state, 'missing');
     expect(unchanged).toBe(state);
   });
 
-  it('等待队列超过上限时丢弃最旧排队项，保留最新提示', () => {
-    let state = createToastQueueState<Item>();
-    for (let i = 1; i <= MAX_ACTIVE_TOASTS + MAX_PENDING_TOASTS + 1; i += 1) {
-      state = add(state, String(i));
-    }
-    expect(state.active.map((item) => item.id)).toEqual(['1', '2', '3']);
-    expect(state.pending).toHaveLength(MAX_PENDING_TOASTS);
-    expect(state.pending[0]?.id).toBe('5');
-    expect(state.pending.at(-1)?.id).toBe(String(MAX_ACTIVE_TOASTS + MAX_PENDING_TOASTS + 1));
+  it('明细和资产上的删除撤销归到底栏上方的提示槽', () => {
+    expect(normalizeToastOwnerName(undefined)).toBe(TABS_TOAST_OWNER);
+    expect(normalizeToastOwnerName('')).toBe(TABS_TOAST_OWNER);
+    expect(normalizeToastOwnerName('index')).toBe(TABS_TOAST_OWNER);
+    expect(normalizeToastOwnerName('assets')).toBe(TABS_TOAST_OWNER);
+    expect(normalizeToastOwnerName('(tabs)')).toBe(TABS_TOAST_OWNER);
+    expect(normalizeToastOwnerName('account-detail')).toBe('account-detail');
+  });
+
+  it('普通提示 2.2 秒收起，带操作 3.2 秒，读屏带操作至少 8 秒', () => {
+    expect(resolveToastDurationMs({}, false)).toBe(TOAST_PLAIN_DURATION_MS);
+    expect(resolveToastDurationMs({ actionLabel: '撤销' }, false)).toBe(TOAST_ACTION_DURATION_MS);
+    expect(resolveToastDurationMs({ actionLabel: '撤销', durationMs: 5000 }, false)).toBe(5000);
+    expect(resolveToastDurationMs({ actionLabel: '撤销' }, true)).toBe(
+      TOAST_SCREEN_READER_ACTION_DURATION_MS
+    );
+    expect(resolveToastDurationMs({ durationMs: 4000 }, false)).toBe(4000);
   });
 });

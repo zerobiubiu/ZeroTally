@@ -42,7 +42,6 @@ export function useAccountManageActions({
       showToast({
         message: '已归档账户',
         actionLabel: '撤销',
-        durationMs: 4500,
         onAction: async () => {
           try {
             await restoreAccount(db, accountId);
@@ -94,7 +93,6 @@ export function useAccountManageActions({
     showToast({
       message: '已归档账户',
       actionLabel: '撤销',
-      durationMs: 4500,
       onAction: async () => {
         try {
           await restoreAccount(db, accountId);

@@ -32,7 +32,6 @@ import { buildCategoryTree } from '../../categories/rules';
 import type { Category } from '../../categories/types';
 import {
   applyAmountKey,
-  centsToAmountExpression,
   evaluateAmountExpression,
   type AmountKey,
 } from '../../transactions/amount-expression';
@@ -245,22 +244,6 @@ export function QuickTemplateComposerContent({
     }
   };
 
-  const handleEvaluate = () => {
-    const res = evaluateAmountExpression(amountExpr);
-    if (res === null || res <= 0) {
-      hapticWarning();
-      setFormError('计算结果须大于 0');
-      return;
-    }
-    if (res > MAX_AMOUNT_CENTS) {
-      hapticWarning();
-      setFormError('金额超出上限');
-      return;
-    }
-    setAmountExpr(centsToAmountExpression(res));
-    setFormError(null);
-  };
-
   const handleSave = async () => {
     if (submitting) {
       return;
@@ -407,7 +390,6 @@ export function QuickTemplateComposerContent({
             setAmountExpr('');
             setFormError(null);
           }}
-          onEvaluate={handleEvaluate}
           onSave={() => void handleSave()}
           isEditing={isEditing}
           saving={submitting}

@@ -1,10 +1,9 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
-import { hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
-import { centsToInputString } from '../../../shared/money/money';
+import { hapticMedium } from '../../../shared/haptics/haptics';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
-import { evaluateAmountExpression, type AmountKey } from '../amount-expression';
+import type { AmountKey } from '../amount-expression';
 import { batchRecordStyles as styles } from './BatchRecordStyles';
 
 interface BatchKeypadGridProps {
@@ -12,26 +11,22 @@ interface BatchKeypadGridProps {
   hasActiveRow: boolean;
   saving: boolean;
   activeExpr: string;
-  pendingOp: boolean;
   onPressKey: (key: AmountKey) => void;
   onClearAmount: () => void;
-  onEvaluateAmount: (settledExpr: string) => void;
   onDuplicateActiveRow: () => void;
   onNextRow: () => void;
 }
 
 /**
- * 批量记账内置 4×4 计算键盘：左下「复制」整行副本，右下「下一笔」落行并继承新增。
+ * 批量记账内置 4×4 计算键盘：左下「复制」整行副本，右下「下一笔」按算式结果落行并继承新增。
  */
 export function BatchKeypadGrid({
   bottomInset,
   hasActiveRow,
   saving,
   activeExpr,
-  pendingOp,
   onPressKey,
   onClearAmount,
-  onEvaluateAmount,
   onDuplicateActiveRow,
   onNextRow,
 }: BatchKeypadGridProps): React.JSX.Element {
@@ -190,21 +185,13 @@ export function BatchKeypadGrid({
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={pendingOp ? '计算结果' : '下一笔，落行并新增继承行'}
+          accessibilityLabel="下一笔，按算式结果落行并新增继承行"
           disabled={!hasActiveRow || saving}
           onPress={() => {
             if (!hasActiveRow) {
               return;
             }
-            if (pendingOp) {
-              hapticSelection();
-              const cents = evaluateAmountExpression(activeExpr);
-              if (cents !== null && cents > 0) {
-                onEvaluateAmount(centsToInputString(cents));
-              }
-            } else {
-              onNextRow();
-            }
+            onNextRow();
           }}
           style={({ pressed }) => [
             styles.keyCap,
@@ -219,11 +206,11 @@ export function BatchKeypadGrid({
           <Text
             style={{
               color: theme.colors.onAction,
-              fontSize: pendingOp ? theme.fontSize.xxl : theme.fontSize.base,
+              fontSize: theme.fontSize.base,
               fontWeight: theme.fontWeight.semibold,
             }}
           >
-            {pendingOp ? '=' : '下一笔'}
+            下一笔
           </Text>
         </Pressable>
       </View>

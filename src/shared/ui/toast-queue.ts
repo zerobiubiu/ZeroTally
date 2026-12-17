@@ -1,12 +1,28 @@
-/** 同时纵向罗列展开的最大提示数；超出后进入队列堆叠区 */
-export const MAX_ACTIVE_TOASTS = 3;
-/** 排队区保留的最大待展示提示数；超出时丢弃最旧排队项 */
-export const MAX_PENDING_TOASTS = 6;
+/** 同时只展示最新一条，避免多条提示固定占位、挡住操作 */
+export const MAX_ACTIVE_TOASTS = 1;
+
+/** 主界面底栏上方那条提示槽。明细/资产的导航名都归到这里，避免删除撤销对不上槽位而不显示。 */
+export const TABS_TOAST_OWNER = '(tabs)';
+
+const TAB_ROUTE_NAMES = new Set(['', TABS_TOAST_OWNER, 'index', 'assets']);
+
+/** 把当前导航页收成提示槽名：主界面统一为底栏上方，其它全屏页用自己的路由名 */
+export function normalizeToastOwnerName(name: string | undefined): string {
+  if (!name || TAB_ROUTE_NAMES.has(name)) return TABS_TOAST_OWNER;
+  return name;
+}
+
+/** 普通提示自动收起（毫秒） */
+export const TOAST_PLAIN_DURATION_MS = 2200;
+/** 带撤销等操作的提示自动收起（毫秒）：够点到按钮，但不长时间占位 */
+export const TOAST_ACTION_DURATION_MS = 3200;
+/** 读屏且带操作时的最短展示（毫秒） */
+export const TOAST_SCREEN_READER_ACTION_DURATION_MS = 8000;
 
 export interface ToastQueueState<T> {
-  /** 当前纵向展开显示的活动提示（按进入顺序自上而下罗列） */
+  /** 当前展示的提示；新提示会替换上一条，不累积 */
   active: readonly T[];
-  /** 活动区占满后的等待队列，活动提示渐隐退出后按先进先出递补 */
+  /** 保留字段：不再排队占位 */
   pending: readonly T[];
 }
 
@@ -15,25 +31,17 @@ export function createToastQueueState<T>(): ToastQueueState<T> {
 }
 
 /**
- * 新提示优先进入活动区纵向罗列；活动区达到上限后才进入等待队列堆叠。
+ * 新提示直接替换当前条。上一条若仍在倒计时，会被立刻换掉，避免多条叠在固定位置。
  */
 export function enqueueToastItem<T>(
-  state: ToastQueueState<T>,
+  _state: ToastQueueState<T>,
   item: T
 ): ToastQueueState<T> {
-  if (state.active.length < MAX_ACTIVE_TOASTS) {
-    return { active: [...state.active, item], pending: state.pending };
-  }
-  const nextPending = [...state.pending, item];
-  const pending =
-    nextPending.length > MAX_PENDING_TOASTS
-      ? nextPending.slice(nextPending.length - MAX_PENDING_TOASTS)
-      : nextPending;
-  return { active: state.active, pending };
+  return { active: [item], pending: [] };
 }
 
 /**
- * 移除指定活动提示并空出槽位时，从等待队列头部依次递补，保持上下罗列稳定。
+ * 移除指定活动提示。未知 id 返回原状态。
  */
 export function dismissActiveToast<T extends { id: string }>(
   state: ToastQueueState<T>,
@@ -42,9 +50,21 @@ export function dismissActiveToast<T extends { id: string }>(
   if (!state.active.some((item) => item.id === id)) {
     return state;
   }
-  const active = state.active.filter((item) => item.id !== id);
-  const promoteCount = Math.max(0, MAX_ACTIVE_TOASTS - active.length);
-  const promoted = state.pending.slice(0, promoteCount);
-  const pending = state.pending.slice(promoted.length);
-  return { active: [...active, ...promoted], pending };
+  return {
+    active: state.active.filter((item) => item.id !== id),
+    pending: [],
+  };
+}
+
+/** 按是否带操作、是否读屏决定自动收起时长；调用方传入的时长优先，读屏带操作时不低于 8 秒 */
+export function resolveToastDurationMs(
+  options: { durationMs?: number; actionLabel?: string },
+  screenReaderEnabled: boolean
+): number {
+  const fallback = options.actionLabel ? TOAST_ACTION_DURATION_MS : TOAST_PLAIN_DURATION_MS;
+  const requested = options.durationMs ?? fallback;
+  if (screenReaderEnabled && options.actionLabel) {
+    return Math.max(requested, TOAST_SCREEN_READER_ACTION_DURATION_MS);
+  }
+  return requested;
 }

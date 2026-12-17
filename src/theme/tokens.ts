@@ -52,7 +52,7 @@ export interface SemanticColors {
   warningSubtle: string;
   warningTextOnSubtle: string;
 
-  /** 全局底部提示条（Snackbar/Undo）色板 */
+  /** 全局短暂提示条色板 */
   toastBg: string;
   toastText: string;
   toastAction: string;

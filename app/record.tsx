@@ -49,7 +49,6 @@ import {
   getCounterpartyBreakdown,
   updateTransaction,
 } from '../src/features/transactions/service';
-import { useSecurity } from '../src/features/security/security-context';
 import type {
   CategoryAccountMemory,
   TransactionListItem,
@@ -77,7 +76,6 @@ export default function RecordScreen(): React.JSX.Element {
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
   const { showToast } = useToast();
-  const { amountsHidden } = useSecurity();
 
   const dismiss = useRecordDismissGestures(() => router.back());
   const topInset =
@@ -211,7 +209,6 @@ export default function RecordScreen(): React.JSX.Element {
     handleSelectCategory,
     handleSelectKeypadAccount,
     handlePressKey,
-    handleEvaluateExpression,
   } = useRecordFormHandlers({
     txType,
     setTxType,
@@ -221,7 +218,6 @@ export default function RecordScreen(): React.JSX.Element {
     setAccountId,
     effectiveToAccountId,
     setToAccountId,
-    amountExpr,
     setAmountExpr,
     categoryId,
     setCategoryId,
@@ -319,13 +315,7 @@ export default function RecordScreen(): React.JSX.Element {
         setCounterparty('');
       }
       showRecordSaveFeedback({
-        db,
-        notifyChange,
         showToast,
-        txType,
-        amountCents,
-        categoryLabel: selectedCategoryInfo?.label ?? '账目',
-        amountsHidden,
         createdTransactionId,
         continueRecording,
       });
@@ -465,7 +455,6 @@ export default function RecordScreen(): React.JSX.Element {
                 setAmountExpr('');
                 setFormError(null);
               }}
-              onEvaluate={handleEvaluateExpression}
               onSave={(continueRecording) => void handleSave(continueRecording)}
               isEditing={isEditing}
               saving={saving}

@@ -19,7 +19,7 @@
 | --- | --- | --- | --- |
 | [architecture/overview.md](architecture/overview.md) | 参考说明 | 参考 | 模块职责边界、用例与规则索引、依赖方向、变更场景模拟 |
 | [design/0001-modern-hci-ux-redesign-proposal.md](design/0001-modern-hci-ux-redesign-proposal.md) | 设计方案 | 已执行（部分交互条款由 0002 修订） | 基于人机交互指南与代码实证的零破坏整体 UI/UX 现代化优化方案与四阶段路线图（基准 v2.15.0，v2.16.0 已落地） |
-| [design/0002-ux-interaction-guardrails.md](design/0002-ux-interaction-guardrails.md) | 设计护栏 | 生效参考 | 用户明确要求的 UI 交互稳定性红线与禁止项清单（修改顶栏/底栏/记一笔/Toast/设置抽屉前必读，基准 v2.16.0） |
+| [design/0002-ux-interaction-guardrails.md](design/0002-ux-interaction-guardrails.md) | 设计护栏 | 生效参考 | 用户明确要求的 UI 交互稳定性红线与禁止项清单（修改顶栏/底栏/记一笔/Toast/设置抽屉前必读，基准 v2.22.4） |
 | [decisions/0001-tech-stack-and-architecture.md](decisions/0001-tech-stack-and-architecture.md) | 架构决策 | 已执行 | 技术栈选型、金额分存储、负债净值符号约定与 SQLite 抽象决策（包管理器部分由 0002 替代） |
 | [decisions/0002-switch-package-manager-to-bun.md](decisions/0002-switch-package-manager-to-bun.md) | 架构决策 | 已执行 | 将包管理器更换为 Bun 并显式启用 hoisted 扁平布局 |
 | [changes/0001-initial-mvp.md](changes/0001-initial-mvp.md) | 变更记录 | 已执行 | v0.1.0 首版功能实现清单与验证记录 |
@@ -118,6 +118,13 @@
 | [changes/0094-separate-finance-board-layouts.md](changes/0094-separate-finance-board-layouts.md) | 变更记录 | 已执行 | 四页财务看板按各自任务分开排版，不再共用同一个主数字模板（v2.20.0） |
 | [changes/0095-bottom-bar-selection.md](changes/0095-bottom-bar-selection.md) | 变更记录 | 已执行 | 底栏选中标记包住图标和文字，绿色只留给记一笔主按钮（v2.21.0，由 0096 替代） |
 | [changes/0096-grounded-bottom-bar-and-tab-transitions.md](changes/0096-grounded-bottom-bar-and-tab-transitions.md) | 变更记录 | 已执行 | 底栏与切页动效重构：60dp 扎实通栏 + 顶边短指示条 + 无环纯圆略凸 8dp + 跟手交叉过渡与二次回顶（v2.22.0） |
+| [changes/0097-remove-record-undo-snackbar.md](changes/0097-remove-record-undo-snackbar.md) | 变更记录 | 已执行 | 记一笔新建保存与扇形极速入账后不再弹出撤销提示条（v2.22.1） |
+| [changes/0098-transient-toast-placement.md](changes/0098-transient-toast-placement.md) | 变更记录 | 已执行 | 全局提示只留最新一条，改到顶栏下方短暂显示，条外点击不再被挡住（v2.22.2） |
+| [changes/0099-save-evaluates-keypad-expression.md](changes/0099-save-evaluates-keypad-expression.md) | 变更记录 | 已执行 | 计算键盘保存、下一笔与确认直接按算式结果入账（v2.22.3） |
+| [changes/0100-toast-above-bottom-bar.md](changes/0100-toast-above-bottom-bar.md) | 变更记录 | 已执行 | 撤销提示占在底栏上方，与页面同一层，打开新页面时由新页面盖住（v2.22.4） |
+| [changes/0101-restore-delete-undo-toast.md](changes/0101-restore-delete-undo-toast.md) | 变更记录 | 已执行 | 修复明细删除后撤销提示不出现在底栏上方（v2.22.5） |
+| [changes/0102-toast-not-covered-by-tab-bar.md](changes/0102-toast-not-covered-by-tab-bar.md) | 变更记录 | 已执行 | 撤销提示抬到绝对定位底栏的正上方，不再被底栏盖住（v2.22.6） |
+| [changes/0103-quiet-toast.md](changes/0103-quiet-toast.md) | 变更记录 | 已执行 | 提示改成底栏上方的圆角短条（v2.22.7） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 | [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 

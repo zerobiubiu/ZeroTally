@@ -22,7 +22,7 @@ import {
 import { flushDiagnosticLogsSync, logError } from '../src/shared/diagnostics/logger';
 import { setHapticsEnabled } from '../src/shared/haptics/haptics';
 import { AppErrorBoundary } from '../src/shared/ui/AppErrorBoundary';
-import { ToastProvider } from '../src/shared/ui/ToastProvider';
+import { ToastBanner, ToastProvider } from '../src/shared/ui/ToastProvider';
 import { ThemeProvider, useTheme } from '../src/theme/theme-context';
 
 /** 账本变动后防抖触发自动云备份的延迟毫秒数 */
@@ -254,6 +254,7 @@ function RootNavigator(): React.JSX.Element {
       <ToastProvider>
         <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
         <Stack
+        screenLayout={RootStackScreenLayout}
         screenOptions={{
           headerStyle: { backgroundColor: theme.colors.surfaceRaised },
           headerTintColor: theme.colors.text,
@@ -481,8 +482,29 @@ export default function RootLayout(): React.JSX.Element {
   );
 }
 
+function RootStackScreenLayout({
+  route,
+  children,
+}: {
+  route: { key: string; name: string };
+  children: React.ReactElement;
+}): React.ReactElement {
+  if (route.name === '(tabs)') {
+    return children;
+  }
+  return (
+    <View style={styles.stackFrame}>
+      <View style={styles.stackFrame}>{children}</View>
+      <ToastBanner ownerName={route.name} includeBottomInset />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   root: {
+    flex: 1,
+  },
+  stackFrame: {
     flex: 1,
   },
   center: {

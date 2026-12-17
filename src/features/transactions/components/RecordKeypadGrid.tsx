@@ -1,6 +1,7 @@
 /**
  * 记账自制 4×4 数字计算键盘网格：
- * - 数字键、退格（长按清空）、加减运算符键、左下「再记/清空」次级键与右下唯一实色主按钮「保存 / =」
+ * - 数字键、退格（长按清空）、加减运算符键、左下「再记/清空」次级键与右下唯一实色主按钮「保存」
+ * - 金额仍是算式时，保存直接按结果入账，不必先按等号
  */
 import React from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -13,7 +14,6 @@ import type { AmountKey } from '../amount-expression';
 
 export interface RecordKeypadGridProps {
   trailingOp?: string;
-  pendingOp: boolean;
   showClearAsSecondary: boolean;
   saving: boolean;
   disabled: boolean;
@@ -22,13 +22,11 @@ export interface RecordKeypadGridProps {
   onPressKey: (key: AmountKey) => void;
   onLongPressBackspace: () => void;
   onClearAmount: () => void;
-  onEvaluate: () => void;
   onSave: (continueRecording: boolean) => void;
 }
 
 export function RecordKeypadGrid({
   trailingOp,
-  pendingOp,
   showClearAsSecondary,
   saving,
   disabled,
@@ -37,7 +35,6 @@ export function RecordKeypadGrid({
   onPressKey,
   onLongPressBackspace,
   onClearAmount,
-  onEvaluate,
   onSave,
 }: RecordKeypadGridProps): React.JSX.Element {
   const { theme } = useTheme();
@@ -54,11 +51,7 @@ export function RecordKeypadGrid({
       return;
     }
     hapticSelection();
-    if (pendingOp) {
-      onEvaluate();
-    } else {
-      onSave(false);
-    }
+    onSave(false);
   };
 
   const handleSecondaryBottomLeft = () => {
@@ -228,7 +221,7 @@ export function RecordKeypadGrid({
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={pendingOp ? '计算结果' : saveAccessibilityLabel}
+          accessibilityLabel={saveAccessibilityLabel}
           accessibilityState={{ disabled: disabled || saving, busy: saving }}
           disabled={disabled || saving}
           onPress={handlePrimaryAction}
@@ -254,11 +247,11 @@ export function RecordKeypadGrid({
               maxFontSizeMultiplier={1.25}
               style={{
                 color: theme.colors.onAction,
-                fontSize: pendingOp ? theme.fontSize.xxl : theme.fontSize.base,
+                fontSize: theme.fontSize.base,
                 fontWeight: theme.fontWeight.semibold,
               }}
             >
-              {pendingOp ? '=' : '保存'}
+              保存
             </Text>
           )}
         </Pressable>

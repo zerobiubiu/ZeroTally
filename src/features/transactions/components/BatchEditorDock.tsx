@@ -36,7 +36,6 @@ interface BatchEditorDockProps {
   onDismissSystemKeyboard: () => void;
   onPressKey: (key: AmountKey) => void;
   onClearAmount: () => void;
-  onEvaluateAmount: (settledExpr: string) => void;
   onDuplicateActiveRow: () => void;
   onNextRow: () => void;
 }
@@ -65,7 +64,6 @@ export function BatchEditorDock({
   onDismissSystemKeyboard,
   onPressKey,
   onClearAmount,
-  onEvaluateAmount,
   onDuplicateActiveRow,
   onNextRow,
 }: BatchEditorDockProps): React.JSX.Element {
@@ -366,10 +364,8 @@ export function BatchEditorDock({
           hasActiveRow={Boolean(activeRow)}
           saving={saving}
           activeExpr={activeExpr}
-          pendingOp={pendingOp}
           onPressKey={onPressKey}
           onClearAmount={onClearAmount}
-          onEvaluateAmount={onEvaluateAmount}
           onDuplicateActiveRow={onDuplicateActiveRow}
           onNextRow={onNextRow}
         />

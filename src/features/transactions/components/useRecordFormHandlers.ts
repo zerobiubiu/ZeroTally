@@ -3,14 +3,8 @@ import { Keyboard } from 'react-native';
 import { buildCategoryTree } from '../../categories/rules';
 import type { Account } from '../../accounts/types';
 import type { Category } from '../../categories/types';
-import { MAX_AMOUNT_CENTS } from '../../../shared/money/money';
-import { hapticSelection, hapticWarning } from '../../../shared/haptics/haptics';
-import {
-  applyAmountKey,
-  centsToAmountExpression,
-  evaluateAmountExpression,
-  type AmountKey,
-} from '../amount-expression';
+import { hapticSelection } from '../../../shared/haptics/haptics';
+import { applyAmountKey, type AmountKey } from '../amount-expression';
 import {
   isAccountSelectableForTxType,
   resolveRememberedAccountId,
@@ -28,7 +22,6 @@ export interface UseRecordFormHandlersParams {
   setAccountId: React.Dispatch<React.SetStateAction<string>>;
   effectiveToAccountId: string;
   setToAccountId: React.Dispatch<React.SetStateAction<string>>;
-  amountExpr: string;
   setAmountExpr: React.Dispatch<React.SetStateAction<string>>;
   categoryId: string | null;
   setCategoryId: (id: string | null) => void;
@@ -54,7 +47,6 @@ export function useRecordFormHandlers({
   setAccountId,
   effectiveToAccountId,
   setToAccountId,
-  amountExpr,
   setAmountExpr,
   setCategoryId,
   setExpandedRootId,
@@ -154,28 +146,11 @@ export function useRecordFormHandlers({
     if (formError) setFormError(null);
   };
 
-  const handleEvaluateExpression = () => {
-    const result = evaluateAmountExpression(amountExpr);
-    if (result === null || result <= 0) {
-      hapticWarning();
-      setFormError('计算结果须大于 0');
-      return;
-    }
-    if (result > MAX_AMOUNT_CENTS) {
-      hapticWarning();
-      setFormError('金额超出上限');
-      return;
-    }
-    setAmountExpr(centsToAmountExpression(result));
-    setFormError(null);
-  };
-
   return {
     handleSwapTransferAccounts,
     handleSelectTxType,
     handleSelectCategory,
     handleSelectKeypadAccount,
     handlePressKey,
-    handleEvaluateExpression,
   };
 }

@@ -1,7 +1,8 @@
 /**
  * 约束简报（Workflow B / C）：
  * - 基于全应用统一 BottomSheet 承接平账操作，内置 4×4 数字计算键盘，彻底杜绝唤起系统软键盘
- * - 信息层级：主（顶部当前值对照 + 大号等宽金额读数 + 键盘唯一主色「确认 / =」按钮）、次（实时差额与方向提示、默认不勾选的「生成平账记录」及二级页面归属分类入口）、弱（备注预览与退格/清空键）
+ * - 信息层级：主（顶部当前值对照 + 大号等宽金额读数 + 键盘唯一主色「确认」按钮）、次（实时差额与方向提示、默认不勾选的「生成平账记录」及二级页面归属分类入口）、弱（备注预览与退格/清空键）
+ * - 金额仍是算式时，确认直接按整数分结果平账
  * - 二级分类选择与记忆：彻底移除横向滑动条；点按归属分类进入记一笔同款 5 列一二级网格二级选择视图，并持久化记住上次收入/支出平账分类（勾选开关每次仍默认不勾选）
  * - 架构边界：纯 UI 组件，通过 renderCategoryPicker 插槽由页面注入分类选择器，不反向依赖 categories 或 transactions
  */
@@ -13,11 +14,7 @@ import {
   hapticSuccess,
   hapticWarning,
 } from '../../../shared/haptics/haptics';
-import {
-  formatCentsPlain,
-  formatCentsToYuan,
-  MAX_AMOUNT_CENTS,
-} from '../../../shared/money/money';
+import { formatCentsPlain, formatCentsToYuan } from '../../../shared/money/money';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import {
   applySettleAmountKey,
@@ -258,27 +255,6 @@ export function SettleBalanceSheet({
     setError(null);
   };
 
-  const handleEvaluate = () => {
-    const evaluated = evaluateSettleAmountExpression(amountExpr);
-    if (evaluated === null) {
-      hapticWarning();
-      setError('请输入有效金额');
-      return;
-    }
-    if (isLiability && evaluated < 0) {
-      hapticWarning();
-      setError('待还欠款不能为负数');
-      return;
-    }
-    if (Math.abs(evaluated) > MAX_AMOUNT_CENTS) {
-      hapticWarning();
-      setError('金额超出上限');
-      return;
-    }
-    setAmountExpr(centsToSettleExpression(evaluated));
-    setError(null);
-  };
-
   const handleConfirm = async () => {
     if (submitting) {
       return;
@@ -336,14 +312,10 @@ export function SettleBalanceSheet({
       return;
     }
     hapticSelection();
-    if (pendingOp) {
-      handleEvaluate();
-    } else {
-      void handleConfirm();
-    }
+    void handleConfirm();
   };
 
-  const primaryDisabled = submitting || (!pendingOp && !canConfirm);
+  const primaryDisabled = submitting || !canConfirm;
 
   return (
     <BottomSheet
@@ -415,7 +387,6 @@ export function SettleBalanceSheet({
           <SettleBalanceKeypad
             amountExpr={amountExpr}
             trailingOp={trailingOp}
-            pendingOp={pendingOp}
             submitting={submitting}
             primaryDisabled={primaryDisabled}
             bottomInset={insets.bottom}

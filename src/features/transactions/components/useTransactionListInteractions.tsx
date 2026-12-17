@@ -167,7 +167,6 @@ export function useTransactionListInteractions(
         showToast({
           message: '已删除 1 笔账目',
           actionLabel: '撤销',
-          durationMs: 5000,
           onAction: async () => {
             try {
               await restoreTransaction(db, snapshot);

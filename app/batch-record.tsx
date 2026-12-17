@@ -152,11 +152,6 @@ export default function BatchRecordScreen(): React.JSX.Element {
               batch.updateRow(batch.activeRow.localId, { amountExpr: '' });
             }
           }}
-          onEvaluateAmount={(settledExpr) => {
-            if (batch.activeRow) {
-              batch.updateRow(batch.activeRow.localId, { amountExpr: settledExpr });
-            }
-          }}
           onDuplicateActiveRow={() => {
             if (batch.activeRow) {
               batch.duplicateRow(batch.activeRow);

@@ -16,8 +16,8 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useR
 import { Animated, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useDatabase } from '../../src/db/database-context';
 import { computeBottomBarMetrics } from '../../src/features/navigation/bottom-dock-rules';
+import { useDatabase } from '../../src/db/database-context';
 import {
   SwipeTabsBottomBar,
   SwipeTabsTopBar,
@@ -53,23 +53,16 @@ import {
   listQuickRecordButtons,
 } from '../../src/features/quick-record/service';
 import type { QuickRecordButtonItem } from '../../src/features/quick-record/types';
-import { maskSensitiveAmount } from '../../src/features/security/rules';
-import { useSecurity } from '../../src/features/security/security-context';
 import {
   computeSettingsDrawerWidth,
   SettingsDrawer,
 } from '../../src/features/settings/components/SettingsDrawer';
-import {
-  deleteTransaction,
-  type LedgerPeriodMode,
-  type TransactionPressMenuState,
-} from '../../src/features/transactions';
+import type { LedgerPeriodMode, TransactionPressMenuState } from '../../src/features/transactions';
 import { TransactionPressMenuOverlay } from '../../src/features/transactions/components/TransactionPressMenuOverlay';
 import { hapticLight, hapticSelection, hapticWarning } from '../../src/shared/haptics/haptics';
-import { formatCentsToYuan } from '../../src/shared/money/money';
 import { useReducedMotion } from '../../src/shared/motion/use-reduced-motion';
 import { SafeScreen } from '../../src/shared/ui/SafeScreen';
-import { useToast } from '../../src/shared/ui/ToastProvider';
+import { ToastBanner, ToastSlotContext } from '../../src/shared/ui/ToastProvider';
 import { useTheme } from '../../src/theme/theme-context';
 
 const DrawerGestureBridgeContext = createContext<DrawerGestureBridgeValue | null>(null);
@@ -106,6 +99,8 @@ function SwipeTabsContent({
   preload,
 }: SwipeTabsContentProps): React.JSX.Element {
   const { theme } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { containerHeight } = computeBottomBarMetrics(insets.bottom);
   const router = useRouter();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const {
@@ -234,6 +229,8 @@ function SwipeTabsContent({
             })}
           </Animated.View>
 
+          <ToastBanner showActive slot="page" bottomOffset={containerHeight} />
+
           <SwipeTabsBottomBar
             activeRouteName={activeRouteName}
             scrollProgress={scrollProgress}
@@ -263,8 +260,6 @@ export default function TabsLayout(): React.JSX.Element {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { db, revision, notifyChange } = useDatabase();
-  const { amountsHidden } = useSecurity();
-  const { showToast } = useToast();
 
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
   const [isPullingDrawer, setIsPullingDrawer] = useState(false);
@@ -375,30 +370,9 @@ export default function TabsLayout(): React.JSX.Element {
       radialSubmittingRef.current = true;
       void (async () => {
         try {
-          const created = await executeQuickRecord(db, picked);
+          await executeQuickRecord(db, picked);
           hapticLight();
           notifyChange();
-          const sign = picked.type === 'expense' ? '-' : '+';
-          const message = `已记 · ${picked.name} ${maskSensitiveAmount(`${sign}${formatCentsToYuan(picked.amountCents)}`, amountsHidden)}`;
-          showToast({
-            message,
-            actionLabel: '撤销',
-            durationMs: 4500,
-            onAction: async () => {
-              try {
-                await deleteTransaction(db, created.id);
-                notifyChange();
-                showToast({ message: '已撤销这笔账目', durationMs: 2200 });
-              } catch (err) {
-                hapticWarning();
-                showToast({
-                  message: err instanceof Error ? err.message : '撤销失败',
-                  tone: 'warning',
-                  durationMs: 4000,
-                });
-              }
-            },
-          });
         } catch {
           hapticWarning();
         } finally {
@@ -406,7 +380,7 @@ export default function TabsLayout(): React.JSX.Element {
         }
       })();
     },
-    [amountsHidden, db, notifyChange, showToast],
+    [db, notifyChange],
   );
 
   const openDrawer = useCallback(() => {
@@ -492,6 +466,7 @@ export default function TabsLayout(): React.JSX.Element {
   const { radialOriginBottom } = computeBottomBarMetrics(insets.bottom);
 
   return (
+    <ToastSlotContext.Provider value={isDrawerOpen ? 'drawer' : 'page'}>
     <MainDrawerContext.Provider value={drawerContextValue}>
       <DrawerGestureBridgeContext.Provider value={drawerBridgeValue}>
         <View style={styles.root}>
@@ -532,6 +507,7 @@ export default function TabsLayout(): React.JSX.Element {
         </View>
       </DrawerGestureBridgeContext.Provider>
     </MainDrawerContext.Provider>
+    </ToastSlotContext.Provider>
   );
 }
 

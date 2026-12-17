@@ -17,6 +17,7 @@ import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { MOTION_DURATION } from '../../../shared/motion/presets';
 import { useReducedMotion } from '../../../shared/motion/use-reduced-motion';
 import { useTheme } from '../../../theme/theme-context';
+import { ToastBanner } from '../../../shared/ui/ToastProvider';
 import { SettingsPanel } from './SettingsPanel';
 
 export function computeSettingsDrawerWidth(windowWidth: number): number {
@@ -199,7 +200,10 @@ export function SettingsDrawer({
               },
             ]}
         >
-          <SettingsPanel variant="drawer" onClose={onClose} />
+          <View style={styles.drawerBody}>
+            <SettingsPanel variant="drawer" onClose={onClose} />
+          </View>
+          <ToastBanner showActive slot="drawer" includeBottomInset />
         </Animated.View>
       </View>
     </GestureDetector>
@@ -214,5 +218,8 @@ const styles = StyleSheet.create({
   drawerPanel: {
     flex: 1,
     overflow: 'hidden',
+  },
+  drawerBody: {
+    flex: 1,
   },
 });

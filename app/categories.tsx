@@ -273,7 +273,6 @@ export default function CategoriesScreen(): React.JSX.Element {
           showToast({
             message: '已归档该分类',
             actionLabel: '撤销',
-            durationMs: 4500,
             onAction: async () => {
               try {
                 await restoreCategory(db, cat.id);

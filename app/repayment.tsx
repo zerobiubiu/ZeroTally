@@ -23,7 +23,6 @@ import type { Account } from '../src/features/accounts/types';
 import { useSecurity } from '../src/features/security/security-context';
 import {
   applyAmountKey,
-  centsToAmountExpression,
   evaluateAmountExpression,
   type AmountKey,
 } from '../src/features/transactions/amount-expression';
@@ -226,22 +225,6 @@ export default function RepaymentScreen(): React.JSX.Element {
   const handlePressKey = (key: AmountKey) => {
     setFormError(null);
     setAmountExpr((prev) => applyAmountKey(prev, key));
-  };
-
-  const handleEvaluate = () => {
-    const result = evaluateAmountExpression(amountExpr);
-    if (result === null || result <= 0) {
-      hapticWarning();
-      setFormError('计算结果须大于 0');
-      return;
-    }
-    if (result > MAX_AMOUNT_CENTS) {
-      hapticWarning();
-      setFormError('金额超出上限');
-      return;
-    }
-    setAmountExpr(centsToAmountExpression(result));
-    setFormError(null);
   };
 
   const handleSave = async () => {
@@ -471,7 +454,6 @@ export default function RepaymentScreen(): React.JSX.Element {
                 setAmountExpr('');
                 setFormError(null);
               }}
-              onEvaluate={handleEvaluate}
               onSave={() => void handleSave()}
               isEditing={isEditing}
               saving={saving}

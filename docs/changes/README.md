@@ -102,3 +102,10 @@
 | [0094-separate-finance-board-layouts.md](0094-separate-finance-board-layouts.md) | 变更记录 | 已执行 | v2.20.0 | 四页财务看板按各自任务分开排版：分析对照、净资产趋势、单账户余额与流水、信用卡账单行 |
 | [0095-bottom-bar-selection.md](0095-bottom-bar-selection.md) | 变更记录 | 已执行 | v2.21.0 | 底栏选中标记包住图标和文字，正文色与主按钮绿色分开，去掉主按钮外圈发丝描边（由 0096 替代） |
 | [0096-grounded-bottom-bar-and-tab-transitions.md](0096-grounded-bottom-bar-and-tab-transitions.md) | 变更记录 | 已执行 | v2.22.0 | 底栏与切页动效重构：60dp 扎实通栏、顶边 28×2.5dp 跟手短指示条、无环纯圆「+」略凸 8dp、双层图标/文字交叉过渡与二次点按回顶 |
+| [0097-remove-record-undo-snackbar.md](0097-remove-record-undo-snackbar.md) | 变更记录 | 已执行 | v2.22.1 | 记一笔新建保存与扇形极速入账后不再弹出撤销提示条 |
+| [0098-transient-toast-placement.md](0098-transient-toast-placement.md) | 变更记录 | 已执行 | v2.22.2 | 全局提示改为只留最新一条，浮在顶栏下方并在数秒内收起，条外点击不再被挡住 |
+| [0099-save-evaluates-keypad-expression.md](0099-save-evaluates-keypad-expression.md) | 变更记录 | 已执行 | v2.22.3 | 计算键盘保存、下一笔与确认直接按算式结果入账，不再先把主键变成等号 |
+| [0100-toast-above-bottom-bar.md](0100-toast-above-bottom-bar.md) | 变更记录 | 已执行 | v2.22.4 | 撤销提示改为占在底栏上方，与页面同一层，打开新页面时由新页面盖住 |
+| [0101-restore-delete-undo-toast.md](0101-restore-delete-undo-toast.md) | 变更记录 | 已执行 | v2.22.5 | 修复明细删除后撤销提示被页面归属滤掉、底栏上方不显示的问题 |
+| [0102-toast-not-covered-by-tab-bar.md](0102-toast-not-covered-by-tab-bar.md) | 变更记录 | 已执行 | v2.22.6 | 撤销提示改到绝对定位底栏的正上方，避免整条被底栏盖住 |
+| [0103-quiet-toast.md](0103-quiet-toast.md) | 变更记录 | 已执行 | v2.22.7 | 提示改成底栏上方的圆角短条，去掉通栏、倒计时圆环和关闭图标 |

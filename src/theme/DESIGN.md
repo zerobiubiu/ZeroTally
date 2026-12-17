@@ -37,7 +37,7 @@
 
 ## 共享 UI 原子库
 
-- `ToastProvider` + `useToast()`：全局底部提示条与「撤销」操作提示（活动提示最多 3 条上下纵向罗列，超出的进入待展示队列并以堆叠条 + 排队数提示；常态约 0.9 透明度，左侧倒计时圆环显示剩余秒数，结束/操作后渐隐退出；读屏下带操作提示自动延长至 8 秒，`accessibilityLiveRegion="polite"`）。
+- `ToastProvider` + `useToast()`：全局短暂提示与「撤销」操作（同时只显示最新一条；主界面是底栏正上方的一条紧凑圆角提示，一句说明加可选文字按钮，不铺满屏宽；普通提示约 2.2 秒、带操作约 3.2 秒后自行收起；读屏下带操作提示自动延长至 8 秒，`accessibilityLiveRegion="polite"`）。
 - `Skeleton` / `LedgerSkeleton` / `AssetsSkeleton`：首屏同构占位块，遵循 Reduce Motion 退化为静态柔和底块。
 - `MoneyText`：统一等宽数字、隐私脱敏、语义色与完整读屏金额标签。
 - `StatusBadge`：统一语义状态胶囊（action / expense / income / transfer / warning / neutral），内建 AA 对比度配对与图标+文字双通道。

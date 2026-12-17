@@ -30,7 +30,7 @@ export const FIRST_LAUNCH_CARDS: readonly FirstLaunchCard[] = [
     id: 'record-first',
     icon: 'add-circle-outline',
     title: '点击底部 + 开始记账',
-    summary: '保存后可撤销。退款默认计入收入，也可在高级设置中改为冲减原支出。',
+    summary: '记完即回到明细。退款默认计入收入，也可在高级设置中改为冲减原支出。',
   },
   {
     id: 'import-bills',
@@ -112,7 +112,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'radio-button-on-outline',
     title: '扇形极速一键记账',
     gesture: '点按 / 长按「+」并滑选',
-    summary: '点按底栏居中纯「+」圆钮直接进入完整记账；长按「+」绽放常用扇形菜单（模板优先、常用推荐补位），滑到对应项松手即刻入账，误触后可在底部提示条撤销。',
+    summary: '点按底栏居中纯「+」圆钮直接进入完整记账；长按「+」绽放常用扇形菜单（模板优先、常用推荐补位），滑到对应项松手即刻入账。',
   },
   {
     id: 'scrub-quick-tile',
@@ -229,7 +229,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'return-up-back-outline',
     title: '单笔左滑与关联退款',
     gesture: '流水行左滑 / 点按',
-    summary: '流水向左滑出「修改 → 复制 → 删除 → 退款/追加退款」菜单；常规单笔删除直接执行并在底部提示条内撤销，含关联退款/手续费/报销的记录仍保留二次确认；明细行最小 60dp，备注在时间后轻量回显（高级设置可关闭）。',
+    summary: '流水向左滑出「修改 → 复制 → 删除 → 退款/追加退款」菜单；常规单笔删除直接执行，底栏上方会让出一条撤销提示，打开其他页面时由新页面盖住它；含关联退款/手续费/报销的记录仍保留二次确认；明细行最小 60dp，备注在时间后轻量回显（高级设置可关闭）。',
   },
   {
     id: 'refund-accounting',
@@ -245,7 +245,7 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     icon: 'calculator-outline',
     title: '内置键盘实时加减计算',
     gesture: '输入「+ / -」表达式',
-    summary: '记账、批量记账、还款与平账均内置整数「分」精度加减计算键盘，多笔合并无需切换系统计算器。',
+    summary: '记账、批量记账、还款与平账均内置整数「分」精度加减计算键盘。算式不用先按等号，保存、下一笔或确认会直接按结果入账。',
   },
   {
     id: 'statement-import',
