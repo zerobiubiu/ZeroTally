@@ -60,6 +60,20 @@ export interface SemanticColors {
   skeleton: string;
   skeletonHighlight: string;
 
+  /** 双向 Dock Bloom：浅冷灰展开底色、纯白卡片、1px 描边与今天按钮配色 */
+  accountPanelBg: string;
+  accountCardBg: string;
+  accountCardBorder: string;
+  accountCardCollapsedBorder: string;
+  accountTodayBg: string;
+  accountTodayBorder: string;
+  /** 账户直选卡片（白卡衬灰底、清晰 1px 描边与选中态薄荷绿） */
+  accountCardTitle: string;
+  accountCardBalance: string;
+  accountCardSelectedBg: string;
+  accountCardSelectedBorder: string;
+  accountCardSelectedAmount: string;
+
   scrim: string;
 }
 
@@ -112,6 +126,18 @@ export const LIGHT_COLORS: SemanticColors = {
   toastAction: PALETTE.primary[200],
   skeleton: '#e4e9ef',
   skeletonHighlight: '#f1f4f8',
+
+  accountPanelBg: '#f0f2f6',
+  accountCardBg: '#ffffff',
+  accountCardBorder: '#dce1e8',
+  accountCardCollapsedBorder: '#e5e8ee',
+  accountTodayBg: '#f7f8fa',
+  accountTodayBorder: '#e5e8ee',
+  accountCardTitle: '#1f2937',
+  accountCardBalance: '#6b7280',
+  accountCardSelectedBg: '#ecf7f1',
+  accountCardSelectedBorder: '#2b6e4f',
+  accountCardSelectedAmount: '#2b6e4f',
 
   scrim: 'rgba(17, 18, 31, 0.5)',
 };
@@ -166,6 +192,18 @@ export const DARK_COLORS: SemanticColors = {
   skeleton: '#252c37',
   skeletonHighlight: '#2f3744',
 
+  accountPanelBg: '#161920',
+  accountCardBg: '#22262f',
+  accountCardBorder: '#333946',
+  accountCardCollapsedBorder: '#333946',
+  accountTodayBg: '#1b1f28',
+  accountTodayBorder: '#2c3240',
+  accountCardTitle: DARK_PALETTE.neutral[50],
+  accountCardBalance: DARK_PALETTE.neutral[300],
+  accountCardSelectedBg: '#243636',
+  accountCardSelectedBorder: '#3fa374',
+  accountCardSelectedAmount: '#4cc38a',
+
   scrim: 'rgba(4, 7, 12, 0.72)',
 };
 
@@ -180,6 +218,7 @@ export const SPACING = {
 } as const;
 
 export const FONT_SIZE = {
+  caption: 11,
   xs: 12,
   sm: 14,
   base: 16,
@@ -205,6 +244,7 @@ export const RADIUS = {
 
 export const BORDER_WIDTH = {
   hairline: 1,
+  selection: 1.5,
   focus: 2,
 } as const;
 

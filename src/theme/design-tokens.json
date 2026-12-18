@@ -124,7 +124,7 @@
       }
     },
     "spacing": [4, 8, 12, 16, 24, 32, 48, 64],
-    "fontSize": [12, 14, 16, 18, 20, 24, 30, 36],
+    "fontSize": [11, 12, 14, 16, 18, 20, 24, 30, 36],
     "fontWeight": ["400", "600"],
     "radius": {
       "sm": 8,
@@ -134,6 +134,7 @@
     },
     "borderWidth": {
       "hairline": 1,
+      "selection": 1.5,
       "focus": 2
     },
     "opacity": {
@@ -166,6 +167,12 @@
     { "name": "Light: toastText on toastBg", "fg": "#fafdff", "bg": "#00522f", "size": "normal" },
     { "name": "Light: toastAction on toastBg", "fg": "#98fffc", "bg": "#00522f", "size": "normal" },
     { "name": "Light: textSecondary on chipInactive", "fg": "#494e62", "bg": "#eaedf1", "size": "normal" },
+    { "name": "Light: accountCardTitle on card", "fg": "#1f2937", "bg": "#ffffff", "size": "normal" },
+    { "name": "Light: accountCardBalance on card", "fg": "#6b7280", "bg": "#ffffff", "size": "normal" },
+    { "name": "Light: accountCardTitle on selected", "fg": "#1f2937", "bg": "#ecf7f1", "size": "normal" },
+    { "name": "Light: accountCardSelectedAmount on selected", "fg": "#2b6e4f", "bg": "#ecf7f1", "size": "normal" },
+    { "name": "Light: accountCardSelectedBorder on bloom bg", "fg": "#2b6e4f", "bg": "#f0f2f6", "size": "normal" },
+    { "name": "Light: text on today button", "fg": "#1f2937", "bg": "#f7f8fa", "size": "normal" },
 
     { "name": "Dark: text on page", "fg": "#edf2f7", "bg": "#0f1216", "size": "normal" },
     { "name": "Dark: text on card", "fg": "#edf2f7", "bg": "#181c23", "size": "normal" },
@@ -198,6 +205,12 @@
     { "name": "Dark: warning on warningSubtle", "fg": "#fbbf24", "bg": "#382813", "size": "normal" },
     { "name": "Dark: warningBadgeText on warningSubtle", "fg": "#fde68a", "bg": "#382813", "size": "normal" },
     { "name": "Dark: toastText on toastBg", "fg": "#f0fdfa", "bg": "#102c29", "size": "normal" },
-    { "name": "Dark: toastAction on toastBg", "fg": "#86e8dc", "bg": "#102c29", "size": "normal" }
+    { "name": "Dark: toastAction on toastBg", "fg": "#86e8dc", "bg": "#102c29", "size": "normal" },
+    { "name": "Dark: accountCardTitle on card", "fg": "#edf2f7", "bg": "#22262f", "size": "normal" },
+    { "name": "Dark: accountCardBalance on card", "fg": "#8b99ad", "bg": "#22262f", "size": "normal" },
+    { "name": "Dark: accountCardTitle on selected", "fg": "#edf2f7", "bg": "#243636", "size": "normal" },
+    { "name": "Dark: accountCardSelectedAmount on selected", "fg": "#4cc38a", "bg": "#243636", "size": "normal" },
+    { "name": "Dark: accountCardSelectedBorder on bloom bg", "fg": "#3fa374", "bg": "#161920", "size": "normal" },
+    { "name": "Dark: text on today button", "fg": "#edf2f7", "bg": "#1b1f28", "size": "normal" }
   ]
 }

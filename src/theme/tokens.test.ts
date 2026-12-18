@@ -79,6 +79,12 @@ describe('theme 语义令牌与 WCAG 2.1 AA 对比度门禁', () => {
         ['toastAction on toastBg', c.toastAction, c.toastBg],
         ['actionTextOnSubtle on actionSubtle', c.actionTextOnSubtle, c.actionSubtle],
         ['textSecondary on chipInactive', c.textSecondary, c.chipInactive],
+        ['accountCardTitle on accountCardBg', c.accountCardTitle, c.accountCardBg],
+        ['accountCardBalance on accountCardBg', c.accountCardBalance, c.accountCardBg],
+        ['accountCardTitle on accountCardSelectedBg', c.accountCardTitle, c.accountCardSelectedBg],
+        ['accountCardSelectedAmount on accountCardSelectedBg', c.accountCardSelectedAmount, c.accountCardSelectedBg],
+        ['accountCardSelectedBorder on accountPanelBg', c.accountCardSelectedBorder, c.accountPanelBg],
+        ['text on accountTodayBg', c.text, c.accountTodayBg],
       ];
       for (const [name, fg, bg] of pairs) {
         const ratio = contrastRatio(fg, bg);

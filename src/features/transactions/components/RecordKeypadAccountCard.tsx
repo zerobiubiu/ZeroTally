@@ -1,12 +1,21 @@
 /**
- * 记账键盘横向账户条单卡组件：
- * - RecordKeypadLeadingAccountCard：首位特殊选项卡片（如还款模式「无账户支出」）
- * - RecordKeypadAccountCard：常规账户直选卡片（含品牌/线框图标、对端角标与隐私脱敏余额）
+ * 记账账户 Dock Bloom 卡片（收起态横滑条与展开 3 列网格共用）：
+ * - 原型 1:1 紧凑「左图右文」：60dp 高、12dp 圆角、纯白卡底 + 1px 清晰细描边
+ * - 左 24dp 图标（去厚重外框）+ 右双行文字（12sp 名称 / 11sp tabular 余额）
+ * - 选中态：薄荷绿底 + 1.5dp 墨绿描边 + 绿色金额
+ * - 首位特殊选项（还款「无账户支出」）复用同一容器与排版
  */
 import React from 'react';
-import { Pressable, StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type LayoutChangeEvent,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { AppIcon } from '../../../shared/ui/AppIcon';
-import { isFullColorBrandIconName } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
 import { describeAccountBalance } from '../../accounts/rules';
 import type { Account } from '../../accounts/types';
@@ -18,24 +27,22 @@ export interface LeadingAccountOption {
   caption?: string;
 }
 
-export interface AccountChipColors {
-  border: string;
-  bg: string;
-  text: string;
-}
-
 export interface RecordKeypadLeadingAccountCardProps {
   option: LeadingAccountOption;
   selected: boolean;
-  chipColors: AccountChipColors;
-  onLayout: (event: LayoutChangeEvent) => void;
+  variant?: 'strip' | 'grid';
+  accessibilityHint?: string;
+  style?: StyleProp<ViewStyle>;
+  onLayout?: (event: LayoutChangeEvent) => void;
   onPress: () => void;
 }
 
 export function RecordKeypadLeadingAccountCard({
   option,
   selected,
-  chipColors,
+  variant = 'grid',
+  accessibilityHint,
+  style,
   onLayout,
   onPress,
 }: RecordKeypadLeadingAccountCardProps): React.JSX.Element {
@@ -45,53 +52,65 @@ export function RecordKeypadLeadingAccountCard({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={option.caption ? `${option.label}，${option.caption}` : option.label}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ selected }}
       onLayout={onLayout}
       onPress={onPress}
       style={({ pressed }) => [
         styles.accountCard,
         {
-          backgroundColor: selected ? chipColors.bg : theme.colors.surface,
-          borderColor: selected ? chipColors.border : theme.colors.border,
-          borderWidth: selected ? theme.borderWidth.focus : theme.borderWidth.hairline,
-          paddingHorizontal: selected ? 8 : 9,
-          paddingVertical: selected ? 4 : 5,
+          backgroundColor: selected
+            ? theme.colors.accountCardSelectedBg
+            : theme.colors.accountCardBg,
+          borderWidth: selected ? theme.borderWidth.selection : theme.borderWidth.hairline,
+          borderColor: selected
+            ? theme.colors.accountCardSelectedBorder
+            : variant === 'strip'
+              ? theme.colors.accountCardCollapsedBorder
+              : theme.colors.accountCardBorder,
           borderRadius: theme.radius.md,
         },
+        style,
         pressed && { opacity: theme.opacity.pressed },
       ]}
     >
-      <View
-        style={[
-          styles.accountLogoBox,
-          { backgroundColor: theme.colors.surfaceGrouped, borderRadius: theme.radius.sm },
-        ]}
-      >
+      <View style={styles.accountIcon}>
         <AppIcon
           name="remove-circle-outline"
-          size={14}
-          color={selected ? chipColors.text : theme.colors.textMuted}
+          size={24}
+          color={selected ? theme.colors.accountCardSelectedAmount : theme.colors.textMuted}
         />
       </View>
-      <View style={{ flexShrink: 1 }}>
+      <View style={styles.textBlock}>
         <Text
           numberOfLines={1}
-          style={{
-            color: selected ? chipColors.text : theme.colors.text,
-            fontSize: theme.fontSize.xs,
-            fontWeight: theme.fontWeight.semibold,
-          }}
+          ellipsizeMode="tail"
+          style={[
+            styles.primaryText,
+            {
+              color: theme.colors.accountCardTitle,
+              fontSize: theme.fontSize.xs,
+              fontWeight: theme.fontWeight.semibold,
+              lineHeight: 16,
+            },
+          ]}
         >
           {option.label}
         </Text>
         {option.caption ? (
           <Text
             numberOfLines={1}
-            style={{
-              color: selected ? chipColors.text : theme.colors.textMuted,
-              fontSize: 12,
-              marginTop: 1,
-            }}
+            ellipsizeMode="tail"
+            style={[
+              styles.secondaryText,
+              {
+                color: selected
+                  ? theme.colors.accountCardSelectedAmount
+                  : theme.colors.accountCardBalance,
+                fontSize: theme.fontSize.caption,
+                fontWeight: theme.fontWeight.regular,
+              },
+            ]}
           >
             {option.caption}
           </Text>
@@ -107,8 +126,10 @@ export interface RecordKeypadAccountCardProps {
   isCounterpart: boolean;
   counterpartBadge: string | null;
   amountsHidden: boolean;
-  chipColors: AccountChipColors;
-  onLayout: (event: LayoutChangeEvent) => void;
+  variant?: 'strip' | 'grid';
+  accessibilityHint?: string;
+  style?: StyleProp<ViewStyle>;
+  onLayout?: (event: LayoutChangeEvent) => void;
   onPress: () => void;
 }
 
@@ -118,7 +139,9 @@ export function RecordKeypadAccountCard({
   isCounterpart,
   counterpartBadge,
   amountsHidden,
-  chipColors,
+  variant = 'grid',
+  accessibilityHint,
+  style,
   onLayout,
   onPress,
 }: RecordKeypadAccountCardProps): React.JSX.Element {
@@ -130,76 +153,85 @@ export function RecordKeypadAccountCard({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={`${account.name}，${bal.caption} ${maskedBalance}${isCounterpart && counterpartBadge ? `，${counterpartBadge}` : ''}`}
+      accessibilityHint={accessibilityHint}
       accessibilityState={{ selected }}
       onLayout={onLayout}
       onPress={onPress}
       style={({ pressed }) => [
         styles.accountCard,
         {
-          backgroundColor: selected ? chipColors.bg : theme.colors.surface,
+          backgroundColor: selected
+            ? theme.colors.accountCardSelectedBg
+            : theme.colors.accountCardBg,
+          borderWidth: selected ? theme.borderWidth.selection : theme.borderWidth.hairline,
           borderColor: selected
-            ? chipColors.border
-            : isCounterpart
-              ? theme.colors.borderStrong
-              : theme.colors.border,
-          borderWidth: selected ? theme.borderWidth.focus : theme.borderWidth.hairline,
-          paddingHorizontal: selected ? 8 : 9,
-          paddingVertical: selected ? 4 : 5,
+            ? theme.colors.accountCardSelectedBorder
+            : variant === 'strip'
+              ? theme.colors.accountCardCollapsedBorder
+              : theme.colors.accountCardBorder,
           borderRadius: theme.radius.md,
         },
+        style,
         pressed && { opacity: theme.opacity.pressed },
       ]}
     >
-      <View
-        style={
-          isFullColorBrandIconName(account.icon)
-            ? styles.accountLogoPlain
-            : [
-                styles.accountLogoBox,
-                { backgroundColor: `${account.color}1F`, borderRadius: theme.radius.sm },
-              ]
-        }
-      >
-        <AppIcon
-          name={account.icon}
-          size={isFullColorBrandIconName(account.icon) ? 22 : 14}
-          color={account.color}
-        />
-      </View>
-      <View style={{ flexShrink: 1 }}>
-        <View style={styles.accountNameRow}>
-          <Text
-            numberOfLines={1}
-            style={{
-              flexShrink: 1,
-              color: selected ? chipColors.text : theme.colors.text,
-              fontSize: theme.fontSize.xs,
-              fontWeight: theme.fontWeight.semibold,
-            }}
+      <View style={styles.accountIcon}>
+        <AppIcon name={account.icon} size={24} color={account.color} />
+        {isCounterpart && counterpartBadge ? (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.counterpartBadge,
+              {
+                backgroundColor: theme.colors.surfaceRaised,
+                borderColor: theme.colors.transfer,
+              },
+            ]}
           >
-            {account.name}
-          </Text>
-          {isCounterpart && counterpartBadge ? (
             <Text
-              style={{
-                color: theme.colors.textMuted,
-                fontSize: 12,
-                fontWeight: theme.fontWeight.semibold,
-                marginLeft: 4,
-              }}
+              numberOfLines={1}
+              ellipsizeMode="clip"
+              style={[
+                styles.counterpartBadgeText,
+                {
+                  color: theme.colors.transfer,
+                  fontSize: theme.fontSize.caption,
+                  fontWeight: theme.fontWeight.semibold,
+                },
+              ]}
             >
               {counterpartBadge}
             </Text>
-          ) : null}
-        </View>
+          </View>
+        ) : null}
+      </View>
+      <View style={styles.textBlock}>
         <Text
           numberOfLines={1}
+          ellipsizeMode="tail"
           style={[
-            styles.tabular,
+            styles.primaryText,
             {
-              color: selected ? chipColors.text : theme.colors.textMuted,
-              fontSize: 12,
-              marginTop: 1,
+              color: theme.colors.accountCardTitle,
+              fontSize: theme.fontSize.xs,
+              fontWeight: theme.fontWeight.semibold,
+              lineHeight: 16,
+            },
+          ]}
+        >
+          {account.name}
+        </Text>
+        <Text
+          numberOfLines={1}
+          ellipsizeMode="tail"
+          style={[
+            styles.secondaryText,
+            {
+              color: selected
+                ? theme.colors.accountCardSelectedAmount
+                : theme.colors.accountCardBalance,
+              fontSize: theme.fontSize.caption,
+              fontWeight: theme.fontWeight.regular,
             },
           ]}
         >
@@ -212,30 +244,49 @@ export function RecordKeypadAccountCard({
 
 const styles = StyleSheet.create({
   accountCard: {
-    minHeight: 46,
-    minWidth: 112,
-    maxWidth: 164,
+    height: 60,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
+    paddingLeft: 8,
+    paddingRight: 6,
+    paddingVertical: 0,
   },
-  accountLogoPlain: {
-    width: 22,
-    height: 22,
+  accountIcon: {
+    width: 24,
+    height: 24,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'visible',
   },
-  accountLogoBox: {
-    width: 22,
-    height: 22,
-    alignItems: 'center',
+  textBlock: {
+    flex: 1,
+    minWidth: 0,
     justifyContent: 'center',
   },
-  accountNameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  primaryText: {
+    lineHeight: 16,
   },
-  tabular: {
+  secondaryText: {
+    lineHeight: 15,
+    marginTop: 2,
     fontVariant: ['tabular-nums'],
+  },
+  counterpartBadge: {
+    position: 'absolute',
+    right: -4,
+    bottom: -8,
+    zIndex: 2,
+    width: 28,
+    height: 14,
+    borderRadius: 7,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  counterpartBadgeText: {
+    lineHeight: 12,
+    textAlign: 'center',
+    includeFontPadding: false,
   },
 });

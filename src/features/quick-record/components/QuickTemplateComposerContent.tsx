@@ -3,16 +3,18 @@
  * - 管理支出/收入切换、二级分类树选择、卡片名称自动跟随分类名、金额算式校验与模板保存/删除
  */
 import { useRouter } from 'expo-router';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   type Animated,
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   StatusBar as RNStatusBar,
   StyleSheet,
   useWindowDimensions,
+  View,
 } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -84,12 +86,16 @@ export function QuickTemplateComposerContent({
       ? Math.max(insets.top, RNStatusBar.currentHeight ?? 0)
       : insets.top;
 
+  const [keypadExpanded, setKeypadExpanded] = useState(false);
+  const keypadCloseRef = useRef<(() => void) | null>(null);
+
   const { scrollOffsetYRef, headerDismissPan, bodyScrollGesture } =
     useQuickTemplateDismissGestures({
       windowHeight,
       sheetTranslateY,
       onRequestDismiss,
       onSpringBack,
+      enabled: !keypadExpanded,
     });
 
   const activeCategories = useMemo(
@@ -328,16 +334,26 @@ export function QuickTemplateComposerContent({
       topBackgroundColor={theme.colors.surfaceRaised}
     >
       {/* 顶部栏（与完整记一笔一致，移除转账）：整个顶栏区域支持跟手向下滑动返回快捷记账 */}
-      <QuickTemplateComposerHeader
-        headerDismissPan={headerDismissPan}
-        txType={txType}
-        submitting={submitting}
-        canDelete={Boolean(isEditing && onDelete)}
-        onBack={onBack}
-        onSelectType={handleSelectType}
-        onDelete={() => void handleDelete()}
-        onOpenCategories={() => router.push('/categories')}
-      />
+      <View style={styles.topBarWrap}>
+        <QuickTemplateComposerHeader
+          headerDismissPan={headerDismissPan}
+          txType={txType}
+          submitting={submitting}
+          canDelete={Boolean(isEditing && onDelete)}
+          onBack={onBack}
+          onSelectType={handleSelectType}
+          onDelete={() => void handleDelete()}
+          onOpenCategories={() => router.push('/categories')}
+        />
+        {keypadExpanded ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="收起账户选择"
+            onPress={() => keypadCloseRef.current?.()}
+            style={[StyleSheet.absoluteFill, styles.topBarOverlay]}
+          />
+        ) : null}
+      </View>
 
       <KeyboardAvoidingView
         style={styles.flex}
@@ -345,29 +361,39 @@ export function QuickTemplateComposerContent({
         keyboardVerticalOffset={topInset}
       >
         {/* 中部主区：复用完整记一笔 5 列二级分类网格，滚动至顶部时支持跟手向下滑出返回 */}
-        <GestureDetector gesture={bodyScrollGesture}>
-          <ScrollView
-            style={[styles.flex, { backgroundColor: theme.colors.surface }]}
-            keyboardShouldPersistTaps="handled"
-            scrollEventThrottle={16}
-            onScroll={(e) => {
-              scrollOffsetYRef.current = e.nativeEvent.contentOffset.y;
-            }}
-            contentContainerStyle={{
-              paddingHorizontal: theme.spacing.sm,
-              paddingTop: theme.spacing.sm,
-              paddingBottom: theme.spacing.lg,
-            }}
-          >
-            <CategoryHierarchyPicker
-              nodes={categoryTree}
-              selectedCategoryId={effectiveCategoryId}
-              expandedRootId={effectiveExpandedRootId}
-              onSelectCategory={handleSelectCategory}
-              onToggleExpand={(rootId) => setExpandedRootId(rootId)}
+        <View style={styles.flex}>
+          <GestureDetector gesture={bodyScrollGesture}>
+            <ScrollView
+              style={[styles.flex, { backgroundColor: theme.colors.surface }]}
+              keyboardShouldPersistTaps="handled"
+              scrollEventThrottle={16}
+              onScroll={(e) => {
+                scrollOffsetYRef.current = e.nativeEvent.contentOffset.y;
+              }}
+              contentContainerStyle={{
+                paddingHorizontal: theme.spacing.sm,
+                paddingTop: theme.spacing.sm,
+                paddingBottom: theme.spacing.lg,
+              }}
+            >
+              <CategoryHierarchyPicker
+                nodes={categoryTree}
+                selectedCategoryId={effectiveCategoryId}
+                expandedRootId={effectiveExpandedRootId}
+                onSelectCategory={handleSelectCategory}
+                onToggleExpand={(rootId) => setExpandedRootId(rootId)}
+              />
+            </ScrollView>
+          </GestureDetector>
+          {keypadExpanded ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="收起账户选择"
+              onPress={() => keypadCloseRef.current?.()}
+              style={[StyleSheet.absoluteFill, styles.topBarOverlay]}
             />
-          </ScrollView>
-        </GestureDetector>
+          ) : null}
+        </View>
 
         {/* 底部键盘与输入区：与完整记一笔一致，备注位改为快捷方式卡片名称，隐藏日期 */}
         <RecordKeypad
@@ -412,6 +438,8 @@ export function QuickTemplateComposerContent({
           forceClearSecondary
           includeBottomInset
           saveAccessibilityLabel="保存快捷卡片"
+          onExpansionVisibilityChange={setKeypadExpanded}
+          externalCloseRef={keypadCloseRef}
         />
       </KeyboardAvoidingView>
     </SafeScreen>
@@ -421,5 +449,12 @@ export function QuickTemplateComposerContent({
 const styles = StyleSheet.create({
   flex: {
     flex: 1,
+  },
+  topBarWrap: {
+    position: 'relative',
+  },
+  topBarOverlay: {
+    zIndex: 2,
+    backgroundColor: 'transparent',
   },
 });

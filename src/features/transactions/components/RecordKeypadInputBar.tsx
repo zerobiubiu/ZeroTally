@@ -31,6 +31,9 @@ export interface RecordKeypadInputBarProps {
   formError: string | null;
   /** 当前分类近 30 天高频历史备注（最多 4 条，聚焦备注时才展示） */
   noteSuggestions?: readonly string[];
+  /** 托盘展开时拦截备注输入聚焦：点击仅触发 onInterceptNotePress，收起后再聚焦输入法 */
+  interceptNoteFocus?: boolean;
+  onInterceptNotePress?: () => void;
 }
 
 export function RecordKeypadInputBar({
@@ -54,6 +57,8 @@ export function RecordKeypadInputBar({
   selectedCategoryLabel,
   formError,
   noteSuggestions = [],
+  interceptNoteFocus = false,
+  onInterceptNotePress,
 }: RecordKeypadInputBarProps): React.JSX.Element {
   const { theme } = useTheme();
 
@@ -206,6 +211,15 @@ export function RecordKeypadInputBar({
                 完成
               </Text>
             </Pressable>
+          ) : null}
+          {interceptNoteFocus ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={noteAccessibilityLabel}
+              accessibilityHint="收起账户托盘并输入备注"
+              onPress={onInterceptNotePress}
+              style={StyleSheet.absoluteFill}
+            />
           ) : null}
         </View>
 

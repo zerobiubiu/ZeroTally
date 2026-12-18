@@ -9,6 +9,7 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   StatusBar as RNStatusBar,
   StyleSheet,
   View,
@@ -77,7 +78,9 @@ export default function RecordScreen(): React.JSX.Element {
   const { db, revision, notifyChange } = useDatabase();
   const { showToast } = useToast();
 
-  const dismiss = useRecordDismissGestures(() => router.back());
+  const [keypadExpanded, setKeypadExpanded] = useState(false);
+  const keypadCloseRef = useRef<(() => void) | null>(null);
+  const dismiss = useRecordDismissGestures(() => router.back(), !keypadExpanded);
   const topInset =
     Platform.OS === 'android'
       ? Math.max(insets.top, RNStatusBar.currentHeight ?? 0)
@@ -397,49 +400,69 @@ export default function RecordScreen(): React.JSX.Element {
           edges={['top', 'left', 'right']}
           topBackgroundColor={theme.colors.surfaceRaised}
         >
-          <RecordTopBar
-            gesture={dismiss.headerDismissPan}
-            txType={txType}
-            isEditing={isEditing}
-            onClose={() => router.back()}
-            onSelectType={handleSelectTxType}
-            onDelete={() => {
-              if (!editId || !editingItem) return;
-              Keyboard.dismiss();
-              hapticLight();
-              setDeleteError(null);
-              setDeleteDialogOpen(true);
-            }}
-            onOpenCategories={() => router.push('/categories')}
-          />
+          <View style={styles.topBarWrap}>
+            <RecordTopBar
+              gesture={dismiss.headerDismissPan}
+              txType={txType}
+              isEditing={isEditing}
+              onClose={() => router.back()}
+              onSelectType={handleSelectTxType}
+              onDelete={() => {
+                if (!editId || !editingItem) return;
+                Keyboard.dismiss();
+                hapticLight();
+                setDeleteError(null);
+                setDeleteDialogOpen(true);
+              }}
+              onOpenCategories={() => router.push('/categories')}
+            />
+            {keypadExpanded ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="收起账户选择"
+                onPress={() => keypadCloseRef.current?.()}
+                style={[StyleSheet.absoluteFill, styles.topBarOverlay]}
+              />
+            ) : null}
+          </View>
 
           <KeyboardAvoidingView
             style={styles.flex}
             behavior="padding"
             keyboardVerticalOffset={topInset}
           >
-            <RecordStageBody
-              txType={txType}
-              bodyScrollGesture={dismiss.bodyScrollGesture}
-              transferDismissPan={dismiss.transferDismissPan}
-              onScrollOffsetY={dismiss.setScrollOffsetY}
-              categoryTree={categoryTree}
-              effectiveCategoryId={effectiveCategoryId}
-              effectiveExpandedRootId={effectiveExpandedRootId}
-              onSelectCategory={handleSelectCategory}
-              onToggleExpand={(rootId) => setExpandedRootId(rootId)}
-              accounts={accounts}
-              sourceAccountId={accountId}
-              targetAccountId={effectiveToAccountId}
-              activeTransferSlot={activeTransferSlot}
-              onChangeActiveSlot={setActiveTransferSlot}
-              evaluatedAmountCents={evaluatedAmountCents}
-              onSwapTransferAccounts={handleSwapTransferAccounts}
-              ledgerAccount={ledgerAccount}
-              counterparty={counterparty}
-              onChangeCounterparty={setCounterparty}
-              counterpartyNames={counterpartyNames}
-            />
+            <View style={styles.flex}>
+              <RecordStageBody
+                txType={txType}
+                bodyScrollGesture={dismiss.bodyScrollGesture}
+                transferDismissPan={dismiss.transferDismissPan}
+                onScrollOffsetY={dismiss.setScrollOffsetY}
+                categoryTree={categoryTree}
+                effectiveCategoryId={effectiveCategoryId}
+                effectiveExpandedRootId={effectiveExpandedRootId}
+                onSelectCategory={handleSelectCategory}
+                onToggleExpand={(rootId) => setExpandedRootId(rootId)}
+                accounts={accounts}
+                sourceAccountId={accountId}
+                targetAccountId={effectiveToAccountId}
+                activeTransferSlot={activeTransferSlot}
+                onChangeActiveSlot={setActiveTransferSlot}
+                evaluatedAmountCents={evaluatedAmountCents}
+                onSwapTransferAccounts={handleSwapTransferAccounts}
+                ledgerAccount={ledgerAccount}
+                counterparty={counterparty}
+                onChangeCounterparty={setCounterparty}
+                counterpartyNames={counterpartyNames}
+              />
+              {keypadExpanded ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="收起账户选择"
+                  onPress={() => keypadCloseRef.current?.()}
+                  style={[StyleSheet.absoluteFill, styles.topBarOverlay]}
+                />
+              ) : null}
+            </View>
 
             <RecordKeypad
               txType={txType}
@@ -462,9 +485,6 @@ export default function RecordScreen(): React.JSX.Element {
               accounts={keypadAccounts}
               selectedAccountId={keypadSelectedAccountId}
               onSelectAccount={handleSelectKeypadAccount}
-              accountHighlightTone={
-                txType === 'transfer' && activeTransferSlot === 'target' ? 'transfer' : 'action'
-              }
               counterpartAccountId={
                 txType === 'transfer'
                   ? activeTransferSlot === 'source'
@@ -487,6 +507,8 @@ export default function RecordScreen(): React.JSX.Element {
               selectedCategoryLabel={keypadSubtitle}
               formError={formError}
               noteSuggestions={noteSuggestions}
+              onExpansionVisibilityChange={setKeypadExpanded}
+              externalCloseRef={keypadCloseRef}
             />
           </KeyboardAvoidingView>
 
@@ -524,4 +546,6 @@ const styles = StyleSheet.create({
   dismissContainer: { flex: 1, backgroundColor: 'transparent' },
   sheetPage: { flex: 1 },
   flex: { flex: 1 },
+  topBarWrap: { position: 'relative' },
+  topBarOverlay: { zIndex: 2, backgroundColor: 'transparent' },
 });

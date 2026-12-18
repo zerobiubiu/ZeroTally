@@ -16,6 +16,8 @@ export interface UseQuickTemplateDismissGesturesParams {
   sheetTranslateY: Animated.Value;
   onRequestDismiss: () => void;
   onSpringBack: () => void;
+  /** 账户网格展开/收起过程中禁用外层浮层下拉关闭 */
+  enabled?: boolean;
 }
 
 export function useQuickTemplateDismissGestures({
@@ -23,6 +25,7 @@ export function useQuickTemplateDismissGestures({
   sheetTranslateY,
   onRequestDismiss,
   onSpringBack,
+  enabled = true,
 }: UseQuickTemplateDismissGesturesParams) {
   const windowHeightRef = useRef(windowHeight);
   const scrollOffsetYRef = useRef(0);
@@ -46,7 +49,7 @@ export function useQuickTemplateDismissGestures({
 
   // 顶部栏随时支持向下跟手滑出返回快捷记账面板（不支持上滑）
   const headerDismissPan = usePanGesture({
-    enabled: true,
+    enabled,
     disableReanimated: true,
     runOnJS: true,
     activeOffsetY: 10,
@@ -91,7 +94,7 @@ export function useQuickTemplateDismissGestures({
   });
 
   const bodyDismissPan = usePanGesture({
-    enabled: true,
+    enabled,
     disableReanimated: true,
     runOnJS: true,
     activeOffsetY: 14,

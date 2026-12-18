@@ -18,6 +18,8 @@ export interface RecordKeypadGridProps {
   saving: boolean;
   disabled: boolean;
   includeBottomInset: boolean;
+  /** 展开/收起过渡期间关闭键帽 elevation，避免父级缩放图层单独渲染阴影产生灰框 */
+  disableElevation?: boolean;
   saveAccessibilityLabel: string;
   onPressKey: (key: AmountKey) => void;
   onLongPressBackspace: () => void;
@@ -31,6 +33,7 @@ export function RecordKeypadGrid({
   saving,
   disabled,
   includeBottomInset,
+  disableElevation = false,
   saveAccessibilityLabel,
   onPressKey,
   onLongPressBackspace,
@@ -74,7 +77,7 @@ export function RecordKeypadGrid({
       onPress={() => handleDigitKey(digit)}
       style={({ pressed }) => [
         styles.keyCap,
-        theme.elevation.card,
+        !disableElevation && theme.elevation.card,
         {
           backgroundColor: pressed ? theme.colors.chipInactive : theme.colors.surfaceRaised,
           borderRadius: theme.radius.md,
@@ -108,7 +111,7 @@ export function RecordKeypadGrid({
         onPress={() => handleDigitKey(op)}
         style={({ pressed }) => [
           styles.keyCap,
-          theme.elevation.card,
+          !disableElevation && theme.elevation.card,
           {
             backgroundColor: pressed
               ? theme.colors.chipInactive
@@ -159,7 +162,7 @@ export function RecordKeypadGrid({
           }}
           style={({ pressed }) => [
             styles.keyCap,
-            theme.elevation.card,
+            !disableElevation && theme.elevation.card,
             {
               backgroundColor: pressed ? theme.colors.chipInactive : theme.colors.surfaceRaised,
               borderRadius: theme.radius.md,
@@ -194,7 +197,7 @@ export function RecordKeypadGrid({
           onPress={handleSecondaryBottomLeft}
           style={({ pressed }) => [
             styles.keyCap,
-            theme.elevation.card,
+            !disableElevation && theme.elevation.card,
             {
               backgroundColor: pressed ? theme.colors.chipInactive : theme.colors.surfaceRaised,
               borderRadius: theme.radius.md,

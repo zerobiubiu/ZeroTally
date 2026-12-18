@@ -7,7 +7,7 @@ import {
 } from 'react-native-gesture-handler';
 import { hapticLight } from '../../../shared/haptics/haptics';
 
-export function useRecordDismissGestures(onDismissed: () => void) {
+export function useRecordDismissGestures(onDismissed: () => void, enabled = true) {
   const { height: windowHeight } = useWindowDimensions();
   const [sheetTranslateY] = useState(() => new Animated.Value(0));
   const windowHeightRef = useRef(windowHeight);
@@ -70,7 +70,7 @@ export function useRecordDismissGestures(onDismissed: () => void) {
   );
 
   const headerDismissPan = usePanGesture({
-    enabled: true,
+    enabled,
     disableReanimated: true,
     runOnJS: true,
     activeOffsetY: 8,
@@ -104,7 +104,7 @@ export function useRecordDismissGestures(onDismissed: () => void) {
   });
 
   const transferDismissPan = usePanGesture({
-    enabled: true,
+    enabled,
     disableReanimated: true,
     runOnJS: true,
     activeOffsetY: 8,
@@ -140,7 +140,7 @@ export function useRecordDismissGestures(onDismissed: () => void) {
   const nativeScrollGesture = useNativeGesture({ disableReanimated: true });
 
   const bodyDismissPan = usePanGesture({
-    enabled: true,
+    enabled,
     disableReanimated: true,
     runOnJS: true,
     activeOffsetY: 12,

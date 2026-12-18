@@ -70,8 +70,10 @@ export default function RepaymentScreen(): React.JSX.Element {
   const { db, revision, notifyChange } = useDatabase();
   const { amountsHidden } = useSecurity();
 
+  const [keypadExpanded, setKeypadExpanded] = useState(false);
+  const keypadCloseRef = useRef<(() => void) | null>(null);
   const { sheetTranslateY, backdropOpacity, sheetDismissPan, finishSwipeDismiss } =
-    useSheetDismissGesture(() => router.back());
+    useSheetDismissGesture(() => router.back(), !keypadExpanded);
 
   const topInset =
     Platform.OS === 'android'
@@ -435,6 +437,14 @@ export default function RepaymentScreen(): React.JSX.Element {
                     if (formError) setFormError(null);
                   }}
                 />
+                {keypadExpanded ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel="收起账户选择"
+                    onPress={() => keypadCloseRef.current?.()}
+                    style={[StyleSheet.absoluteFill, styles.stageOverlay]}
+                  />
+                ) : null}
               </View>
             </GestureDetector>
 
@@ -483,6 +493,8 @@ export default function RepaymentScreen(): React.JSX.Element {
               noteAccessibilityLabel="还款备注"
               forceClearSecondary
               saveAccessibilityLabel={isEditing ? '保存还款修改' : '保存还款'}
+              onExpansionVisibilityChange={setKeypadExpanded}
+              externalCloseRef={keypadCloseRef}
             />
           </KeyboardAvoidingView>
         </SafeScreen>
@@ -515,7 +527,8 @@ const styles = StyleSheet.create({
   dismissContainer: { flex: 1, backgroundColor: 'transparent' },
   sheetPage: { flex: 1 },
   flex: { flex: 1, minWidth: 0 },
-  upperInteractiveArea: { flex: 1, minHeight: 0 },
+  upperInteractiveArea: { flex: 1, minHeight: 0, position: 'relative' },
+  stageOverlay: { zIndex: 3, backgroundColor: 'transparent' },
   dragIndicatorRow: {
     alignItems: 'center',
     justifyContent: 'center',

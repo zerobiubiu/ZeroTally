@@ -148,6 +148,15 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     summary: '批量记账选分类即定收支，「复制」整行照抄、「下一笔」继承类型分类账户只键入金额，一次原子入账全部。',
   },
   {
+    id: 'record-account-expand',
+    group: 'quick-record',
+    icon: 'grid-outline',
+    title: '账户横滑条上滑原地撑满展开网格',
+    gesture: '在账户横滑条向上滑',
+    summary:
+      '记一笔、还款与快捷卡片的账户横滑条保持 60dp 白卡直选；账户多时在横滑条向上滑，账户条原地向顶部/右侧/底部撑满整个底部输入区（备注金额栏上移淡出、数字键盘与「今天」原地缩放淡出），当前可见的 2–3 张账户卡直接飞入固定 3 列网格各自槽位，其余卡错峰浮现；展开态向下拖动、按返回键、点分类区或点卡缝/底部空白区均可收起且保持原横滑位置；点选新账户会静默滚到居中并平滑飞回横滑条。',
+  },
+  {
     id: 'credit-billing-cycle',
     group: 'ledger',
     icon: 'card-outline',

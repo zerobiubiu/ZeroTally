@@ -109,3 +109,26 @@
 | [0101-restore-delete-undo-toast.md](0101-restore-delete-undo-toast.md) | 变更记录 | 已执行 | v2.22.5 | 修复明细删除后撤销提示被页面归属滤掉、底栏上方不显示的问题 |
 | [0102-toast-not-covered-by-tab-bar.md](0102-toast-not-covered-by-tab-bar.md) | 变更记录 | 已执行 | v2.22.6 | 撤销提示改到绝对定位底栏的正上方，避免整条被底栏盖住 |
 | [0103-quiet-toast.md](0103-quiet-toast.md) | 变更记录 | 已执行 | v2.22.7 | 提示改成底栏上方的圆角短条，去掉通栏、倒计时圆环和关闭图标 |
+| [0104-record-account-strip-expand.md](0104-record-account-strip-expand.md) | 变更记录 | 已执行 | v2.23.0 | 记一笔/还款/快捷卡片账户条在账户超出可视宽度时显示「展开」按钮，打开可上拉展开的完整账户列表；账户较少时保持原布局 |
+| [0105-record-account-grid-swipe-expand.md](0105-record-account-grid-swipe-expand.md) | 变更记录 | 已执行 | v2.23.1 | 移除生硬的展开按钮，账户条上滑展开方块账户网格（复用横向小卡片显示图标、名称与余额），选完自动关闭；替代 0104 的按钮与单行列表交互 |
+| [0106-record-account-grid-in-place-morph.md](0106-record-account-grid-in-place-morph.md) | 变更记录 | 已执行 | v2.23.2 | 账户条上滑后在键盘停靠区原地变形展开方块账户网格（无底部弹窗与遮罩），复用横向小卡片，选完自动收起；替代 0105 的底部弹窗交互 |
+| [0107-record-account-grid-review-fixes.md](0107-record-account-grid-review-fixes.md) | 变更记录 | 已执行 | v2.23.3 | 原地展开网格顶部对齐、动画底层保持可见与落定后无障碍隐藏修正 |
+| [0108-record-account-drawer-overlay.md](0108-record-account-drawer-overlay.md) | 变更记录 | 已执行 | v2.23.4 | 账户选择改为无标题栏/无关闭叉号的抽屉动画覆盖键盘，内容随抽屉露出，点击上方空白或选完自动收起 |
+| [0109-record-account-grid-gesture-morph.md](0109-record-account-grid-gesture-morph.md) | 变更记录 | 已执行 | v2.23.5 | 账户网格改为从账户条原地展开、拖动跟手由手势连续驱动、松手弹簧吸附、可中断从当前进度反向收起；替代 0108 的底部上滑抽屉 |
+| [0110-record-account-3d-door-morph.md](0110-record-account-3d-door-morph.md) | 变更记录 | 已执行 | v2.23.6 | 账户条上滑改为当前视口中心 3 卡锚定首行 + 其余卡片 3D 仓库门垂落展开、周边控件上下分流褪去、8dp 方向锁与顶栏静止区收起；替代 0109 的整面板缩放变形 |
+| [0111-record-account-3d-door-midframe-tuning.md](0111-record-account-3d-door-midframe-tuning.md) | 变更记录 | 已执行 | v2.23.7 | 3D 门板铰链实时跟随首行底边消除叠压、备注金额栏独立提速至 p≤0.24 上移 36dp、门板角度改线性并调整松手弹簧阻尼 |
+| [0112-record-account-today-exit-and-door-lead.md](0112-record-account-today-exit-and-door-lead.md) | 变更记录 | 已执行 | v2.23.8 | 「今天」按钮同步提速至 p≤0.24 右移 64dp 消除与第三卡叠字；门板进场提前至 p=0.12、淡入提速至 p_door/0.14 |
+| [0113-record-account-selector-ui-refactor.md](0113-record-account-selector-ui-refactor.md) | 变更记录 | 已执行 | v2.23.9 | 账户选择区与横滑卡片 UI 重构：平直分割线+居中「选择账户」标题、12dp 边距 3 列网格、紧凑左图右文白卡去灰框、薄荷绿选中态与主题令牌 |
+| [0114-record-account-badge-and-390dp.md](0114-record-account-badge-and-390dp.md) | 变更记录 | 已执行 | v2.23.10 | 转账对端角标移至图标底部角部不占文字区、新增 11sp caption 字号令牌、门板高度边界补全与 390dp/转账页零截断实机验收 |
+| [0115-restore-pre-expand-keypad-ui.md](0115-restore-pre-expand-keypad-ui.md) | 变更记录 | 已执行 | v2.23.11 | 恢复展开前键盘停靠区/横滑条/46dp 卡片/日期按钮原样式与语义选中色；仅保留展开层新设计，新增 46→54dp 铰链高度插值 |
+| [0116-restore-history-accurate-tone-colors.md](0116-restore-history-accurate-tone-colors.md) | 变更记录 | 已执行 | v2.23.12 | 按 Git 历史原文校正收起态选中高亮为 action/transfer 两档（actionSubtle 浅底）与日期按钮 1px 边框写法 |
+| [0117-unify-expanded-grid-card-style.md](0117-unify-expanded-grid-card-style.md) | 变更记录 | 已执行 | v2.23.13 | 展开网格与横滑条统一复用同一套 46dp 白卡灰描边卡片、action/transfer 选中态与行内角标，删除独立卡片样式与重复文件 |
+| [0118-expanded-grid-card-height-clamp.md](0118-expanded-grid-card-height-clamp.md) | 变更记录 | 已执行 | v2.23.14 | 门板卡片显式 height 46dp、锚定卡 height 100% 跟随插值，防止选中卡固有 48dp 高度在门板最后一行被裁切 |
+| [0119-record-exit-wave-animation.md](0119-record-exit-wave-animation.md) | 变更记录 | 已执行 | v2.23.15 | 备注/金额原地淡出、键盘缩放淡出、横滑条与今天按钮海浪渐变擦除、面板灰底延迟淡入修复下滑颜色发灰 |
+| [0120-keypad-elevation-during-transition.md](0120-keypad-elevation-during-transition.md) | 变更记录 | 已执行 | v2.23.16 | 展开/收起过渡期关闭键帽 elevation，消除父级缩放图层阴影重影，静止态键盘样式不变 |
+| [0121-exact-exit-and-wavefront-curtain.md](0121-exact-exit-and-wavefront-curtain.md) | 变更记录 | 已执行 | v2.23.17 | 备注 p≤0.22 严格原位淡出、键盘 p≤0.30 离屏合成景深微缩、移除首行硬裁切并以 32dp 羽化波前幕布+透明 Today 同速右移揭开第 3 卡 |
+| [0122-wave-curve-conflict-fix.md](0122-wave-curve-conflict-fix.md) | 变更记录 | 已执行 | v2.23.18 | 波前推进曲线由 easeOutCubic 改为 easeInQuad，解决 p≈0.12 时 Today 已出屏/羽化带越过第 3 卡的验收冲突 |
+| [0123-record-account-tray-container-bloom.md](0123-record-account-tray-container-bloom.md) | 变更记录 | 已执行 | v2.24.0 | 清理 3D 仓库门/动态置顶/海浪幕布，重构为下拉拽开浅灰圆角托盘原地先宽后高撑大、固定 3 列网格、备注原位微降透明度与键盘离屏景深淡出 |
+| [0124-record-account-bidirectional-dock-bloom.md](0124-record-account-bidirectional-dock-bloom.md) | 变更记录 | 已执行 | v2.25.0 | 上滑抬升 · 双向原地撑满全输入区：原型弹簧/阈值/曲线 1:1、ExpandDockShell 三向撑满、60dp 白卡 1px 描边、首行无缝/交叉淡变、行 2~4 错峰上浮、备注/今天/键盘线性退场 |
+| [0125-record-account-plan-a-flip-polish.md](0125-record-account-plan-a-flip-polish.md) | 变更记录 | 已执行 | v2.26.0 | 方案 A 共享卡各归各位 FLIP（≥25% 判定、p_flip=p/.78、非共享错峰）、收起双路径零瞬移、外层弹窗下拉手势隔离与 #F0F2F6/#DCE1E8 卡片对比提升 |
+| [0126-blank-tap-close-and-content-height.md](0126-blank-tap-close-and-content-height.md) | 变更记录 | 已执行 | v2.26.1 | 展开层空白区点击收起与 1–3 账户共享卡起始内容高度 max(gridContentHeight, expandedHeight, stripTop+60) 修复 |
