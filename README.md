@@ -30,7 +30,7 @@
 
 # ZeroTally
 
-ZeroTally `v2.26.1` 是面向 Android 的本地离线个人记账与资产管理应用，基于 React Native（Expo SDK 58 + TypeScript + Expo Router + `expo-sqlite`）开发，采用 MIT 协议开源。
+ZeroTally `v2.26.2` 是面向 Android 的本地离线个人记账与资产管理应用，基于 React Native（Expo SDK 58 + TypeScript + Expo Router + `expo-sqlite`）开发，采用 MIT 协议开源。
 
 应用围绕六项工程与交互约束构建：
 

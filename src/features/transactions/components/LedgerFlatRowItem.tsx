@@ -5,7 +5,7 @@ import { formatCentsToYuan } from '../../../shared/money/money';
 import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
 import { TransactionRow } from './TransactionRow';
-import type { TransactionListInteractions } from './useTransactionListInteractions';
+import type { TransactionPressMenuControls } from './useTransactionListInteractions';
 import type { DailyTransactionSection, LedgerPeriodMode, TransactionListItem } from '../types';
 
 export type LedgerFlatRow =
@@ -50,31 +50,44 @@ export function flattenLedgerSections(sections: readonly DailyTransactionSection
 export interface LedgerFlatRowItemProps {
   row: LedgerFlatRow;
   periodMode: LedgerPeriodMode;
-  balanceDays: ReadonlySet<string>;
+  /** 由列表页按当前日提前算好，避免任一日切换时新建 Set 导致全部行重渲染 */
+  showBalance: boolean;
   amountsHidden: boolean;
   showRowNote: boolean;
-  interactions: TransactionListInteractions;
-  isFocused: boolean;
-  isDrawerOpen: boolean;
+  /** 由列表页结合焦点/抽屉/当前左滑项提前算好 */
+  isSwipeOpen: boolean;
+  pressMenuControls: TransactionPressMenuControls;
   onToggleDayBalance: (day: string) => void;
+  onPress: (item: TransactionListItem) => void;
+  onEdit: (item: TransactionListItem) => void;
+  onCopy: (item: TransactionListItem) => void;
+  onRefund: (item: TransactionListItem) => void;
+  onDelete: (item: TransactionListItem) => void;
+  onSwipeOpen: (id: string) => void;
+  onSwipeClose: (id: string) => void;
 }
 
 /** 明细页扁平列表行：日期分组头（含日小计切换）或单笔交易卡片 */
-export function LedgerFlatRowItem({
+function LedgerFlatRowItemImpl({
   row,
   periodMode,
-  balanceDays,
+  showBalance,
   amountsHidden,
   showRowNote,
-  interactions,
-  isFocused,
-  isDrawerOpen,
+  isSwipeOpen,
+  pressMenuControls,
   onToggleDayBalance,
+  onPress,
+  onEdit,
+  onCopy,
+  onRefund,
+  onDelete,
+  onSwipeOpen,
+  onSwipeClose,
 }: LedgerFlatRowItemProps): React.JSX.Element {
   const { theme } = useTheme();
 
   if (row.kind === 'header') {
-    const showBalance = balanceDays.has(row.occurredOn);
     const hasDayTotals = row.expenseCents !== 0 || row.incomeCents > 0;
     const dayBalanceCents = row.incomeCents - row.expenseCents;
     const rawDayBalanceText =
@@ -187,21 +200,74 @@ export function LedgerFlatRowItem({
     >
       <TransactionRow
         item={row.item}
-        onPress={interactions.handleInspect}
-        onEdit={interactions.handleEdit}
-        onCopy={interactions.handleCopy}
-        onRefund={interactions.handleRefund}
-        onDelete={interactions.handleDelete}
-        isSwipeOpen={isFocused && !isDrawerOpen && interactions.openSwipeId === row.item.id}
-        onSwipeOpen={interactions.handleSwipeOpen}
-        onSwipeClose={interactions.handleSwipeClose}
-        pressMenuControls={interactions.pressMenuControls}
+        onPress={onPress}
+        onEdit={onEdit}
+        onCopy={onCopy}
+        onRefund={onRefund}
+        onDelete={onDelete}
+        isSwipeOpen={isSwipeOpen}
+        onSwipeOpen={onSwipeOpen}
+        onSwipeClose={onSwipeClose}
+        pressMenuControls={pressMenuControls}
         showDivider={!row.isLastInDay}
         showNote={showRowNote}
       />
     </View>
   );
 }
+
+/**
+ * 分页追加或刷新时 `flattenLedgerSections` 会重建行包装对象，但同一笔交易的 `row.item` 引用保持不变；
+ * 按语义字段比较可避免浅比较因包装对象身份变化而让可见行全部重渲染，同时保证日小计结余、首尾圆角等真实变化及时更新。
+ */
+function areLedgerFlatRowItemPropsEqual(
+  previous: LedgerFlatRowItemProps,
+  next: LedgerFlatRowItemProps
+): boolean {
+  if (
+    previous.periodMode !== next.periodMode ||
+    previous.showBalance !== next.showBalance ||
+    previous.amountsHidden !== next.amountsHidden ||
+    previous.showRowNote !== next.showRowNote ||
+    previous.isSwipeOpen !== next.isSwipeOpen ||
+    previous.pressMenuControls !== next.pressMenuControls ||
+    previous.onToggleDayBalance !== next.onToggleDayBalance ||
+    previous.onPress !== next.onPress ||
+    previous.onEdit !== next.onEdit ||
+    previous.onCopy !== next.onCopy ||
+    previous.onRefund !== next.onRefund ||
+    previous.onDelete !== next.onDelete ||
+    previous.onSwipeOpen !== next.onSwipeOpen ||
+    previous.onSwipeClose !== next.onSwipeClose
+  ) {
+    return false;
+  }
+
+  const previousRow = previous.row;
+  const nextRow = next.row;
+  if (previousRow.kind !== nextRow.kind || previousRow.key !== nextRow.key) {
+    return false;
+  }
+  if (previousRow.kind === 'header') {
+    return (
+      nextRow.kind === 'header' &&
+      previousRow.occurredOn === nextRow.occurredOn &&
+      previousRow.expenseCents === nextRow.expenseCents &&
+      previousRow.incomeCents === nextRow.incomeCents
+    );
+  }
+  return (
+    nextRow.kind === 'item' &&
+    previousRow.item === nextRow.item &&
+    previousRow.isFirstInDay === nextRow.isFirstInDay &&
+    previousRow.isLastInDay === nextRow.isLastInDay
+  );
+}
+
+export const LedgerFlatRowItem = React.memo(
+  LedgerFlatRowItemImpl,
+  areLedgerFlatRowItemPropsEqual
+);
 
 const styles = StyleSheet.create({
   sectionHeader: {

@@ -132,3 +132,4 @@
 | [0124-record-account-bidirectional-dock-bloom.md](0124-record-account-bidirectional-dock-bloom.md) | 变更记录 | 已执行 | v2.25.0 | 上滑抬升 · 双向原地撑满全输入区：原型弹簧/阈值/曲线 1:1、ExpandDockShell 三向撑满、60dp 白卡 1px 描边、首行无缝/交叉淡变、行 2~4 错峰上浮、备注/今天/键盘线性退场 |
 | [0125-record-account-plan-a-flip-polish.md](0125-record-account-plan-a-flip-polish.md) | 变更记录 | 已执行 | v2.26.0 | 方案 A 共享卡各归各位 FLIP（≥25% 判定、p_flip=p/.78、非共享错峰）、收起双路径零瞬移、外层弹窗下拉手势隔离与 #F0F2F6/#DCE1E8 卡片对比提升 |
 | [0126-blank-tap-close-and-content-height.md](0126-blank-tap-close-and-content-height.md) | 变更记录 | 已执行 | v2.26.1 | 展开层空白区点击收起与 1–3 账户共享卡起始内容高度 max(gridContentHeight, expandedHeight, stripTop+60) 修复 |
+| [0127-render-memoization-and-checksum-perf.md](0127-render-memoization-and-checksum-perf.md) | 变更记录 | 已执行 | v2.26.2 | 明细列表行 memo 化与备份校验 FNV-1a 双字优化 |

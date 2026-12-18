@@ -136,7 +136,19 @@ export default function LedgerScreen(): React.JSX.Element {
     externalPressMenuHost: setTabPressMenu,
     bottomSafeExtra: 84,
   });
-  const closeAllSwipes = interactions.closeAllSwipes;
+  const {
+    closeAllSwipes,
+    openSwipeId,
+    overlays,
+    pressMenuControls,
+    handleInspect,
+    handleEdit,
+    handleCopy,
+    handleRefund,
+    handleDelete,
+    handleSwipeOpen,
+    handleSwipeClose,
+  } = interactions;
 
   useEffect(() => {
     closeAllSwipes();
@@ -288,6 +300,51 @@ export default function LedgerScreen(): React.JSX.Element {
   const sections = useMemo(() => groupTransactionsByDay(items), [items]);
   const flatRows = useMemo(() => flattenLedgerSections(sections), [sections]);
   const isPeriodLoaded = loadedSignature === periodSignature;
+
+  const renderLedgerRow = useCallback(
+    ({ item: row }: { item: LedgerFlatRow }) => {
+      const isHeader = row.kind === 'header';
+      return (
+        <LedgerFlatRowItem
+          row={row}
+          periodMode={periodMode}
+          showBalance={isHeader ? balanceDays.has(row.occurredOn) : false}
+          amountsHidden={amountsHidden}
+          showRowNote={showRowNote}
+          isSwipeOpen={
+            !isHeader && isFocused && !isDrawerOpen && openSwipeId === row.item.id
+          }
+          pressMenuControls={pressMenuControls}
+          onToggleDayBalance={toggleDayBalance}
+          onPress={handleInspect}
+          onEdit={handleEdit}
+          onCopy={handleCopy}
+          onRefund={handleRefund}
+          onDelete={handleDelete}
+          onSwipeOpen={handleSwipeOpen}
+          onSwipeClose={handleSwipeClose}
+        />
+      );
+    },
+    [
+      periodMode,
+      balanceDays,
+      amountsHidden,
+      showRowNote,
+      isFocused,
+      isDrawerOpen,
+      openSwipeId,
+      pressMenuControls,
+      toggleDayBalance,
+      handleInspect,
+      handleEdit,
+      handleCopy,
+      handleRefund,
+      handleDelete,
+      handleSwipeOpen,
+      handleSwipeClose,
+    ]
+  );
 
   useEffect(() => {
     let active = true;
@@ -482,19 +539,7 @@ export default function LedgerScreen(): React.JSX.Element {
               />
             </>
           }
-          renderItem={({ item: row }) => (
-            <LedgerFlatRowItem
-              row={row}
-              periodMode={periodMode}
-              balanceDays={balanceDays}
-              amountsHidden={amountsHidden}
-              showRowNote={showRowNote}
-              interactions={interactions}
-              isFocused={isFocused}
-              isDrawerOpen={isDrawerOpen}
-              onToggleDayBalance={toggleDayBalance}
-            />
-          )}
+          renderItem={renderLedgerRow}
         />
       )}
 
@@ -513,7 +558,7 @@ export default function LedgerScreen(): React.JSX.Element {
         onClose={() => setPeriodPickerOpen(false)}
       />
 
-      {interactions.overlays}
+      {overlays}
     </View>
   );
 }

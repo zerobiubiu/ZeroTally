@@ -47,7 +47,7 @@ interface TransactionRowProps {
   showOriginalAmount?: boolean;
 }
 
-export function TransactionRow({
+export const TransactionRow = React.memo(function TransactionRow({
   item,
   onPress,
   showDivider = false,
@@ -408,7 +408,7 @@ export function TransactionRow({
       </View>
     </GestureDetector>
   );
-}
+});
 
 const styles = StyleSheet.create({
   swipeContainer: { position: 'relative', overflow: 'hidden' },

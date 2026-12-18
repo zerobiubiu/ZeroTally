@@ -148,6 +148,7 @@
 | [changes/0124-record-account-bidirectional-dock-bloom.md](changes/0124-record-account-bidirectional-dock-bloom.md) | 变更记录 | 已执行 | 上滑抬升 · 双向原地撑满全输入区 Dock Bloom：原型弹簧与曲线 1:1、ExpandDockShell 三向撑满、60dp 白卡 1px 描边、首行无缝/交叉淡变与行错峰上浮（v2.25.0） |
 | [changes/0125-record-account-plan-a-flip-polish.md](changes/0125-record-account-plan-a-flip-polish.md) | 变更记录 | 已执行 | 方案 A 共享卡 FLIP 各归各位衔接、收起双路径防瞬移、外层弹窗手势隔离与卡片边界对比提升（v2.26.0） |
 | [changes/0126-blank-tap-close-and-content-height.md](changes/0126-blank-tap-close-and-content-height.md) | 变更记录 | 已执行 | 补齐展开层卡缝/底部空白点击收起与 1–3 账户共享卡起始内容高度边界（v2.26.1） |
+| [changes/0127-render-memoization-and-checksum-perf.md](changes/0127-render-memoization-and-checksum-perf.md) | 变更记录 | 已执行 | 明细列表行 memo 化与备份校验 FNV-1a 双字优化（v2.26.2） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 | [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 
