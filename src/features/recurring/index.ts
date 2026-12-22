@@ -3,5 +3,6 @@
  */
 export * from './types';
 export * from './rules';
+export * from './deduct-order-rules';
 export * from './mortgage-rules';
 export * from './service';

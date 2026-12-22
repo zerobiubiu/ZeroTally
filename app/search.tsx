@@ -7,6 +7,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, Keyboard, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import { useCurrency } from '../src/features/currency';
 import { listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
 import { listCategories } from '../src/features/categories/service';
@@ -70,6 +71,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { db, revision } = useDatabase();
+  const { baseCurrency } = useCurrency();
 
   const params = useLocalSearchParams<{
     keyword?: string | string[];
@@ -149,8 +151,12 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
   }, [db, revision]);
 
   const activeFilter = useMemo<TransactionSearchFilter>(() => {
-    const minCents = minYuanText.trim() ? parseYuanToCents(minYuanText.trim()) : null;
-    const maxCents = maxYuanText.trim() ? parseYuanToCents(maxYuanText.trim()) : null;
+    const minCents = minYuanText.trim()
+      ? parseYuanToCents(minYuanText.trim(), baseCurrency)
+      : null;
+    const maxCents = maxYuanText.trim()
+      ? parseYuanToCents(maxYuanText.trim(), baseCurrency)
+      : null;
     return {
       keyword: debouncedKeyword,
       types: selectedType === 'all' ? undefined : [selectedType],
@@ -171,6 +177,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
     endDate,
     minYuanText,
     maxYuanText,
+    baseCurrency,
   ]);
 
   const advancedFilterCount = useMemo(
@@ -326,7 +333,7 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
     if (minYuanText.trim() || maxYuanText.trim()) {
       tags.push({
         key: 'amt',
-        label: `金额: ${minYuanText.trim() || '0'} ~ ${maxYuanText.trim() || '不限'}`,
+        label: `金额(${baseCurrency}): ${minYuanText.trim() || '0'} ~ ${maxYuanText.trim() || '不限'}`,
         onRemove: () => {
           setMinYuanText('');
           setMaxYuanText('');
@@ -334,7 +341,15 @@ export default function SearchTransactionsScreen(): React.JSX.Element {
       });
     }
     return tags;
-  }, [selectedAccountName, selectedCategoryName, startDate, endDate, minYuanText, maxYuanText]);
+  }, [
+    selectedAccountName,
+    selectedCategoryName,
+    startDate,
+    endDate,
+    minYuanText,
+    maxYuanText,
+    baseCurrency,
+  ]);
 
   return (
     <SafeScreen

@@ -5,6 +5,7 @@
  */
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
@@ -100,8 +101,10 @@ export function TransactionDetailHeader({
     iconName = 'swap-horizontal-outline';
   }
 
+  const currency = normalizeCurrencyCode(item.accountCurrency ?? item.currency);
   const amountText = formatLedgerAmount(item);
-  const amount = (cents: number) => maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
+  const amount = (cents: number) =>
+    maskSensitiveAmount(formatCentsToYuan(cents, currency), amountsHidden);
 
   return (
     <View>

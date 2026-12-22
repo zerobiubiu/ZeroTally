@@ -1,5 +1,11 @@
 import type { SqlExecutor } from '../../../db/types';
 import {
+  convertMinorUnits,
+  crossRateFromRatesPerBase,
+  isValidExchangeRate,
+} from '../../../shared/currency/currency';
+import { traceWriteOperation } from '../../../shared/diagnostics/logger';
+import {
   getMonthDateRange,
   getTodayIsoDate,
   getYearDateRange,
@@ -23,6 +29,7 @@ import {
   findRefundDetailsByOriginalId,
   findRepaymentFeeRows,
   findTransactionDetailById,
+  findTransactionById,
   findTransactionsByAccountId,
   findTransactionsByDateRange,
   findTransactionsPageByAccountId,
@@ -31,15 +38,20 @@ import {
   summarizeAccountTransactionsByDateRange,
   sumRepaymentsByCycle,
   summarizeTransactionsByDateRange,
+  updateTransactionRow,
 } from '../repository';
 import { listAccounts } from '../../accounts/service';
+import { getCurrencySettings } from '../../currency/service';
 import {
   splitBalanceByCounterparty,
   type CounterpartyBalance,
   computeBalanceDeltas,
   computeMonthlySummary,
+  convertTransactionAmountToBase,
   groupTransactionsByDay,
+  resolveTransactionCurrency,
 } from '../rules';
+import { loadTransactionCurrencyContext } from './shared';
 import type {
   AccountTransactionsPage,
   CategoryAccountMemory,
@@ -66,6 +78,65 @@ export async function listTransactionRefunds(
   originalTransactionId: string
 ): Promise<TransactionListItem[]> {
   return findRefundDetailsByOriginalId(db, originalTransactionId);
+}
+
+/**
+ * 手动修改单笔交易的汇率快照（1 原币 = X 基准币），仅重算该笔基准币折算额，
+ * 不改动交易原币金额、账户余额与关联关系；基准币交易恒为 1。
+ */
+export async function updateTransactionExchangeRate(
+  db: SqlExecutor,
+  transactionId: string,
+  rate: number
+): Promise<TransactionListItem> {
+  if (!isValidExchangeRate(rate)) {
+    throw new Error('汇率无效，请输入大于 0 的有效汇率');
+  }
+  let updatedItem: TransactionListItem | null = null;
+  await traceWriteOperation({
+    module: 'transactions',
+    event: 'transaction_rate_updated',
+    message: '修改交易汇率',
+    context: () => ({
+      input: { transactionId, rate },
+      after: updatedItem ? { baseAmountMinor: updatedItem.baseAmountMinor, exchangeRate: rate } : null,
+    }),
+    run: async () =>
+      db.withTransaction(async (tx) => {
+        const existing = await findTransactionById(tx, transactionId);
+        if (!existing) {
+          throw new Error('账目不存在或已被删除');
+        }
+        const currencyContext = await loadTransactionCurrencyContext(tx);
+        const currency = resolveTransactionCurrency(existing);
+        const resolvedRate =
+          currency === currencyContext.baseCurrency
+            ? 1
+            : rate;
+        const baseAmountMinor = convertTransactionAmountToBase(
+          existing.amountCents,
+          currency,
+          currencyContext.baseCurrency,
+          resolvedRate
+        );
+        const updated = {
+          ...existing,
+          exchangeRate: resolvedRate,
+          baseAmountMinor,
+          updatedAt: new Date().toISOString(),
+        };
+        await updateTransactionRow(tx, updated);
+        const detail = await findTransactionDetailById(tx, transactionId);
+        if (!detail) {
+          throw new Error('更新汇率后读取账目失败');
+        }
+        updatedItem = detail;
+      }),
+  });
+  if (!updatedItem) {
+    throw new Error('更新汇率失败');
+  }
+  return updatedItem;
 }
 
 /**
@@ -367,21 +438,50 @@ export interface MergedCounterpartyBalance extends CounterpartyBalance {
 
 /**
  * 查询欠款/借出账户的对方子账并聚合同名对方在全部活跃欠款/借出账户中的合并净额，
- * 避免页面层自行编排跨账户循环查询与 Map 汇总。
+ * 不同币种按当前有效汇率折算为当前账户币种后合并，避免页面层自行编排跨账户循环查询与 Map 汇总。
  */
 export async function getMergedCounterpartyBreakdown(
   db: SqlExecutor,
   account: Account
 ): Promise<MergedCounterpartyBalance[]> {
-  const all = await listAccounts(db, { includeArchived: false });
-  const peers = all.filter((acc) => acc.templateType === 'debt' || acc.templateType === 'lent');
+  const [currencySettings, all] = await Promise.all([
+    getCurrencySettings(db),
+    listAccounts(db, { includeArchived: false }),
+  ]);
+  const accountCurrency = resolveTransactionCurrency(account);
+  const peers = all.filter(
+    (acc) => acc.templateType === 'debt' || acc.templateType === 'lent'
+  );
   const breakdowns = await Promise.all(peers.map((acc) => getCounterpartyBreakdown(db, acc)));
 
   const merged = new Map<string, number>();
   let ownIndex = -1;
   for (let i = 0; i < peers.length; i += 1) {
-    if (peers[i]!.id === account.id) {
+    const peer = peers[i]!;
+    if (peer.id === account.id) {
       ownIndex = i;
+    }
+    const peerCurrency = resolveTransactionCurrency(peer);
+    if (peerCurrency !== accountCurrency) {
+      const crossRate = crossRateFromRatesPerBase(
+        currencySettings.effectiveRates,
+        currencySettings.baseCurrency,
+        peerCurrency,
+        accountCurrency
+      );
+      if (crossRate === null) {
+        continue;
+      }
+      for (const item of breakdowns[i]!) {
+        const converted = convertMinorUnits(
+          item.balanceCents,
+          peerCurrency,
+          accountCurrency,
+          crossRate
+        );
+        merged.set(item.counterparty, (merged.get(item.counterparty) ?? 0) + converted);
+      }
+      continue;
     }
     for (const item of breakdowns[i]!) {
       merged.set(item.counterparty, (merged.get(item.counterparty) ?? 0) + item.balanceCents);

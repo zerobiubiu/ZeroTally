@@ -20,7 +20,13 @@ import { isTransferOnlyTemplate } from '../src/features/accounts/rules';
 import { orderAccountsForRecording } from '../src/features/accounts/rules/account-order-rules';
 import type { Account } from '../src/features/accounts/types';
 import type { Category } from '../src/features/categories/types';
-import { evaluateAmountExpression } from '../src/features/transactions/amount-expression';
+import { ExchangeRateSheet, useCurrency } from '../src/features/currency';
+import {
+  applyAmountKey,
+  evaluateAmountExpression,
+  sanitizeAmountExpressionForCurrency,
+  type AmountKey,
+} from '../src/features/transactions/amount-expression';
 import { DatePickerSheet } from '../src/features/transactions/components/DatePickerSheet';
 import { DeleteTransactionDialog } from '../src/features/transactions/components/DeleteTransactionDialog';
 import { RecordKeypad } from '../src/features/transactions/components/RecordKeypad';
@@ -54,6 +60,16 @@ import type {
   CategoryAccountMemory,
   TransactionListItem,
 } from '../src/features/transactions/types';
+import {
+  convertMinorUnits,
+  crossRateFromRatesPerBase,
+  formatExchangeRate,
+  getCurrencyDecimals,
+  minorToInputString,
+  normalizeCurrencyCode,
+  rateToBaseFromRatesPerBase,
+  type CurrencyCode,
+} from '../src/shared/currency/currency';
 import { getTodayIsoDate, isValidIsoDate } from '../src/shared/date/date';
 import {
   hapticLight,
@@ -71,12 +87,47 @@ function firstParam(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+function resolveAccountCurrency(accounts: readonly Account[], accountId: string): CurrencyCode {
+  return normalizeCurrencyCode(accounts.find((account) => account.id === accountId)?.currency);
+}
+
+/** 按汇率把一个金额表达式换算为另一币种的可编辑表达式文本 */
+function convertExpressionAmount(
+  expr: string,
+  fromCurrency: CurrencyCode,
+  toCurrency: CurrencyCode,
+  rate: number
+): string {
+  if (!Number.isFinite(rate) || rate <= 0) return '';
+  const cents = evaluateAmountExpression(expr, fromCurrency);
+  if (cents === null || cents <= 0) return '';
+  const converted = convertMinorUnits(cents, fromCurrency, toCurrency, rate);
+  return converted > 0 ? minorToInputString(converted, toCurrency) : '';
+}
+
+/** 由双方最小单位金额反推 1 原币 = X 目标币（用于编辑已有跨币种转账时保留原汇率） */
+function impliedExchangeRate(
+  sourceMinor: number,
+  sourceCurrency: CurrencyCode,
+  targetMinor: number,
+  targetCurrency: CurrencyCode
+): number | null {
+  if (sourceMinor <= 0 || targetMinor <= 0) return null;
+  const sourceMajor = sourceMinor / 10 ** getCurrencyDecimals(sourceCurrency);
+  const targetMajor = targetMinor / 10 ** getCurrencyDecimals(targetCurrency);
+  if (sourceMajor <= 0) return null;
+  const rate = targetMajor / sourceMajor;
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+
 export default function RecordScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
   const { showToast } = useToast();
+  const { baseCurrency, effectiveRates } = useCurrency();
 
   const [keypadExpanded, setKeypadExpanded] = useState(false);
   const keypadCloseRef = useRef<(() => void) | null>(null);
@@ -103,6 +154,9 @@ export default function RecordScreen(): React.JSX.Element {
   );
   const [activeTransferSlot, setActiveTransferSlot] = useState<TransferSlot>('source');
   const [amountExpr, setAmountExpr] = useState('');
+  const [toAmountExpr, setToAmountExpr] = useState('');
+  const [rateOverride, setRateOverride] = useState<number | null>(null);
+  const [rateSheetOpen, setRateSheetOpen] = useState(false);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [expandedRootId, setExpandedRootId] = useState<string | null | undefined>(undefined);
   const [accountId, setAccountId] = useState<string>('');
@@ -131,6 +185,7 @@ export default function RecordScreen(): React.JSX.Element {
     Boolean(editId || copyFromId || prefilledAccountId),
   );
   const initializedKeyRef = useRef<string | null>(null);
+  const [currencyPair, setCurrencyPair] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -154,8 +209,37 @@ export default function RecordScreen(): React.JSX.Element {
       if (isFirstInit && res.initialFields) {
         initializedKeyRef.current = initKey;
         const f = res.initialFields;
+        const initSourceCurrency = resolveAccountCurrency(res.visibleAccounts, f.accountId);
+        const initTargetCurrency = resolveAccountCurrency(res.visibleAccounts, f.toAccountId);
+        const initIsTransfer = f.txType === 'transfer';
         setTxType(f.txType);
         if (f.amountExpr !== undefined) setAmountExpr(f.amountExpr);
+        setToAmountExpr(initIsTransfer ? (f.toAmountExpr ?? '') : '');
+        if (initIsTransfer) {
+          if (
+            initSourceCurrency !== initTargetCurrency &&
+            res.editingItem &&
+            res.editingItem.type === 'transfer'
+          ) {
+            setRateOverride(
+              impliedExchangeRate(
+                res.editingItem.amountCents,
+                initSourceCurrency,
+                res.editingItem.toAmountMinor ?? res.editingItem.amountCents,
+                initTargetCurrency
+              )
+            );
+          } else {
+            setRateOverride(null);
+          }
+        } else if (initSourceCurrency !== baseCurrency && f.existingExchangeRate != null) {
+          setRateOverride(f.existingExchangeRate);
+        } else {
+          setRateOverride(null);
+        }
+        setCurrencyPair(
+          `${f.txType}|${initSourceCurrency}|${initIsTransfer ? initTargetCurrency : baseCurrency}`
+        );
         if (f.categoryId !== undefined) setCategoryId(f.categoryId);
         setExpandedRootId(undefined);
         setAccountId(f.accountId);
@@ -181,7 +265,7 @@ export default function RecordScreen(): React.JSX.Element {
     return () => {
       active = false;
     };
-  }, [db, editId, copyFromId, prefilledAccountId, prefilledType, revision]);
+  }, [db, editId, copyFromId, prefilledAccountId, prefilledType, revision, baseCurrency]);
 
   const { categoryTree, effectiveCategoryId, selectedCategoryInfo, effectiveExpandedRootId } =
     useMemo(
@@ -204,7 +288,126 @@ export default function RecordScreen(): React.JSX.Element {
     return accounts.find((a) => a.id !== accountId)?.id ?? '';
   }, [txType, toAccountId, accountId, accounts]);
 
-  const evaluatedAmountCents = useMemo(() => evaluateAmountExpression(amountExpr), [amountExpr]);
+  const sourceCurrency = useMemo(
+    () => resolveAccountCurrency(accounts, accountId),
+    [accounts, accountId]
+  );
+  const targetCurrency = useMemo(
+    () => resolveAccountCurrency(accounts, effectiveToAccountId),
+    [accounts, effectiveToAccountId]
+  );
+  const isCrossCurrencyTransfer = txType === 'transfer' && sourceCurrency !== targetCurrency;
+  const autoBaseRate = useMemo(
+    () => rateToBaseFromRatesPerBase(effectiveRates, baseCurrency, sourceCurrency),
+    [effectiveRates, baseCurrency, sourceCurrency]
+  );
+  const autoCrossRate = useMemo(
+    () => crossRateFromRatesPerBase(effectiveRates, baseCurrency, sourceCurrency, targetCurrency),
+    [effectiveRates, baseCurrency, sourceCurrency, targetCurrency]
+  );
+  const resolvedBaseRate =
+    sourceCurrency === baseCurrency ? 1 : (rateOverride ?? autoBaseRate);
+  const effectiveBaseRate = resolvedBaseRate ?? 1;
+  const resolvedCrossRate =
+    sourceCurrency === targetCurrency ? 1 : (rateOverride ?? autoCrossRate);
+  const keypadCurrency =
+    txType === 'transfer' && activeTransferSlot === 'target' ? targetCurrency : sourceCurrency;
+  const keypadAmountExpr =
+    txType === 'transfer' && activeTransferSlot === 'target' ? toAmountExpr : amountExpr;
+  const evaluatedAmountCents = useMemo(
+    () => evaluateAmountExpression(amountExpr, sourceCurrency),
+    [amountExpr, sourceCurrency]
+  );
+  const evaluatedTargetAmountCents = useMemo(() => {
+    if (txType !== 'transfer') return null;
+    if (!isCrossCurrencyTransfer) return evaluatedAmountCents;
+    return evaluateAmountExpression(toAmountExpr, targetCurrency);
+  }, [
+    txType,
+    isCrossCurrencyTransfer,
+    evaluatedAmountCents,
+    toAmountExpr,
+    targetCurrency,
+  ]);
+
+  const currencyPairKey = `${txType}|${sourceCurrency}|${
+    txType === 'transfer' ? targetCurrency : baseCurrency
+  }`;
+
+  if (!loading && currencyPair !== '' && currencyPair !== currencyPairKey) {
+    setCurrencyPair(currencyPairKey);
+    setRateOverride(null);
+    const sanitized = sanitizeAmountExpressionForCurrency(amountExpr, sourceCurrency);
+    setAmountExpr(sanitized);
+    if (txType === 'transfer') {
+      if (!isCrossCurrencyTransfer) {
+        setToAmountExpr(sanitized);
+      } else {
+        const autoRate = crossRateFromRatesPerBase(
+          effectiveRates,
+          baseCurrency,
+          sourceCurrency,
+          targetCurrency
+        );
+        setToAmountExpr(
+          autoRate ? convertExpressionAmount(sanitized, sourceCurrency, targetCurrency, autoRate) : ''
+        );
+      }
+    } else {
+      setToAmountExpr('');
+    }
+  }
+
+  const swapTransferAccounts = (): void => {
+    if (!accountId || !effectiveToAccountId) return;
+    if (txType === 'transfer') {
+      setCurrencyPair(`transfer|${targetCurrency}|${sourceCurrency}`);
+      setAmountExpr(toAmountExpr);
+      setToAmountExpr(amountExpr);
+      setRateOverride((prev) => (prev != null && prev > 0 ? 1 / prev : null));
+    }
+    const prevFrom = accountId;
+    setAccountId(effectiveToAccountId);
+    setToAccountId(prevFrom);
+    setFormError(null);
+  };
+
+  function handlePressAmountKey(key: AmountKey): void {
+    const editingTarget = txType === 'transfer' && activeTransferSlot === 'target';
+    const currentExpr = editingTarget ? toAmountExpr : amountExpr;
+    const currency = editingTarget ? targetCurrency : sourceCurrency;
+    const nextExpr = applyAmountKey(currentExpr, key, currency);
+    if (txType !== 'transfer') {
+      setAmountExpr(nextExpr);
+      return;
+    }
+    if (!isCrossCurrencyTransfer) {
+      setAmountExpr(nextExpr);
+      setToAmountExpr(nextExpr);
+      return;
+    }
+    if (!editingTarget) {
+      setAmountExpr(nextExpr);
+      setToAmountExpr(
+        resolvedCrossRate
+          ? convertExpressionAmount(nextExpr, sourceCurrency, targetCurrency, resolvedCrossRate)
+          : ''
+      );
+    } else {
+      setToAmountExpr(nextExpr);
+      setAmountExpr(
+        resolvedCrossRate
+          ? convertExpressionAmount(nextExpr, targetCurrency, sourceCurrency, 1 / resolvedCrossRate)
+          : ''
+      );
+    }
+  }
+
+  const clearAmountInputs = (): void => {
+    setAmountExpr('');
+    if (txType === 'transfer') setToAmountExpr('');
+    setFormError(null);
+  };
 
   const {
     handleSwapTransferAccounts,
@@ -221,7 +424,8 @@ export default function RecordScreen(): React.JSX.Element {
     setAccountId,
     effectiveToAccountId,
     setToAccountId,
-    setAmountExpr,
+    onPressAmountKey: handlePressAmountKey,
+    onSwapTransferAccounts: swapTransferAccounts,
     categoryId,
     setCategoryId,
     setExpandedRootId,
@@ -256,12 +460,34 @@ export default function RecordScreen(): React.JSX.Element {
     };
   }, [db, ledgerAccount]);
 
+  const rateHint = (() => {
+    if (txType === 'transfer' && isCrossCurrencyTransfer) {
+      return resolvedCrossRate
+        ? `1 ${sourceCurrency} = ${formatExchangeRate(resolvedCrossRate)} ${targetCurrency}`
+        : `缺少 ${sourceCurrency}→${targetCurrency} 汇率`;
+    }
+    if (txType !== 'transfer' && sourceCurrency !== baseCurrency) {
+      return resolvedBaseRate
+        ? `1 ${sourceCurrency} = ${formatExchangeRate(resolvedBaseRate)} ${baseCurrency}`
+        : `缺少 ${sourceCurrency}→${baseCurrency} 汇率`;
+    }
+    return null;
+  })();
+
+  const handleSaveExchangeRate = (rate: number): void => {
+    setRateOverride(rate);
+    if (txType === 'transfer' && isCrossCurrencyTransfer) {
+      setToAmountExpr(convertExpressionAmount(amountExpr, sourceCurrency, targetCurrency, rate));
+    }
+    setRateSheetOpen(false);
+  };
+
   const handleSave = async (continueRecording: boolean) => {
     if (saving) return;
     Keyboard.dismiss();
     setFormError(null);
 
-    const amountCents = evaluateAmountExpression(amountExpr);
+    const amountCents = evaluateAmountExpression(amountExpr, sourceCurrency);
     const validationError = validateRecordSubmission({
       txType,
       amountCents,
@@ -277,6 +503,25 @@ export default function RecordScreen(): React.JSX.Element {
       return;
     }
 
+    let targetAmountCents: number | null = null;
+    if (txType === 'transfer') {
+      if (isCrossCurrencyTransfer) {
+        targetAmountCents = evaluateAmountExpression(toAmountExpr, targetCurrency);
+        if (targetAmountCents === null || targetAmountCents <= 0) {
+          hapticWarning();
+          setFormError('请输入有效的转入金额');
+          return;
+        }
+        if (targetAmountCents > MAX_AMOUNT_CENTS) {
+          hapticWarning();
+          setFormError('转入金额超出上限');
+          return;
+        }
+      } else {
+        targetAmountCents = amountCents;
+      }
+    }
+
     setSaving(true);
     try {
       const payload = {
@@ -288,6 +533,12 @@ export default function RecordScreen(): React.JSX.Element {
         occurredOn,
         note,
         counterparty: ledgerAccount ? counterparty : '',
+        ...(txType !== 'transfer' && sourceCurrency !== baseCurrency && rateOverride !== null
+          ? { exchangeRate: rateOverride }
+          : {}),
+        ...(txType === 'transfer' && isCrossCurrencyTransfer && targetAmountCents !== null
+          ? { toAmountMinor: targetAmountCents }
+          : {}),
       };
 
       let createdTransactionId: string | null = null;
@@ -314,6 +565,8 @@ export default function RecordScreen(): React.JSX.Element {
         }
         setAccountLocked(Boolean(prefilledAccountId));
         setAmountExpr('');
+        setToAmountExpr('');
+        setRateOverride(null);
         setNote('');
         setCounterparty('');
       }
@@ -360,9 +613,13 @@ export default function RecordScreen(): React.JSX.Element {
 
   const keypadSubtitle =
     txType === 'transfer'
-      ? activeTransferSlot === 'source'
-        ? '选择转出账户'
-        : '选择转入账户'
+      ? isCrossCurrencyTransfer
+        ? activeTransferSlot === 'source'
+          ? `转出 ${sourceCurrency}`
+          : `转入 ${targetCurrency}`
+        : activeTransferSlot === 'source'
+          ? '选择转出账户'
+          : '选择转入账户'
       : (selectedCategoryInfo?.label ?? null);
 
   const keypadAccounts = useMemo(() => {
@@ -406,7 +663,10 @@ export default function RecordScreen(): React.JSX.Element {
               txType={txType}
               isEditing={isEditing}
               onClose={() => router.back()}
-              onSelectType={handleSelectTxType}
+              onSelectType={(nextType) => {
+                dismiss.setScrollOffsetY(0);
+                handleSelectTxType(nextType);
+              }}
               onDelete={() => {
                 if (!editId || !editingItem) return;
                 Keyboard.dismiss();
@@ -448,6 +708,13 @@ export default function RecordScreen(): React.JSX.Element {
                 activeTransferSlot={activeTransferSlot}
                 onChangeActiveSlot={setActiveTransferSlot}
                 evaluatedAmountCents={evaluatedAmountCents}
+                evaluatedTargetAmountCents={evaluatedTargetAmountCents}
+                amountExpr={amountExpr}
+                toAmountExpr={toAmountExpr}
+                rateHint={isCrossCurrencyTransfer ? rateHint : null}
+                resolvedCrossRate={isCrossCurrencyTransfer ? resolvedCrossRate : null}
+                onPressRate={isCrossCurrencyTransfer ? () => setRateSheetOpen(true) : undefined}
+                onClearTransferAmounts={clearAmountInputs}
                 onSwapTransferAccounts={handleSwapTransferAccounts}
                 ledgerAccount={ledgerAccount}
                 counterparty={counterparty}
@@ -466,18 +733,18 @@ export default function RecordScreen(): React.JSX.Element {
 
             <RecordKeypad
               txType={txType}
-              amountExpr={amountExpr}
+              amountExpr={keypadAmountExpr}
+              amountPlaceholder={getCurrencyDecimals(keypadCurrency) === 0 ? '0' : '0.00'}
+              currency={keypadCurrency}
+              rateHint={isCrossCurrencyTransfer ? null : rateHint}
+              onPressRate={
+                !isCrossCurrencyTransfer && rateHint ? () => setRateSheetOpen(true) : undefined
+              }
               note={note}
               onChangeNote={setNote}
               onPressKey={handlePressKey}
-              onLongPressBackspace={() => {
-                setAmountExpr('');
-                setFormError(null);
-              }}
-              onClearAmount={() => {
-                setAmountExpr('');
-                setFormError(null);
-              }}
+              onLongPressBackspace={clearAmountInputs}
+              onClearAmount={clearAmountInputs}
               onSave={(continueRecording) => void handleSave(continueRecording)}
               isEditing={isEditing}
               saving={saving}
@@ -534,6 +801,27 @@ export default function RecordScreen(): React.JSX.Element {
               }
             }}
             onConfirm={() => void handleConfirmDelete()}
+          />
+
+          <ExchangeRateSheet
+            visible={rateSheetOpen}
+            fromCurrency={sourceCurrency}
+            toCurrency={isCrossCurrencyTransfer ? targetCurrency : baseCurrency}
+            initialRate={
+              isCrossCurrencyTransfer
+                ? (resolvedCrossRate ?? 1)
+                : sourceCurrency === baseCurrency
+                  ? 1
+                  : effectiveBaseRate
+            }
+            title={isCrossCurrencyTransfer ? '修改转账汇率' : '修改交易汇率'}
+            description={
+              isCrossCurrencyTransfer
+                ? `1 ${sourceCurrency} 兑换 ${targetCurrency}，保存后按该汇率自动更新转入金额`
+                : `1 ${sourceCurrency} 兑换 ${baseCurrency}，仅作用于当前这笔记账`
+            }
+            onClose={() => setRateSheetOpen(false)}
+            onSave={handleSaveExchangeRate}
           />
 
         </SafeScreen>

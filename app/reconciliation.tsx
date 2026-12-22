@@ -27,9 +27,9 @@ import { listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
+import { getCurrencyMeta, normalizeCurrencyCode, type CurrencyCode } from '../src/shared/currency/currency';
 import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
 import {
-  CURRENCY_SYMBOL,
   formatCentsToYuan,
   parseSignedYuanToCents,
   truncateExcessDecimalsInput,
@@ -45,8 +45,8 @@ function firstParam(value: string | string[] | undefined): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
-function signedCentsText(cents: number): string {
-  return `${cents >= 0 ? '+' : '-'}${formatCentsToYuan(Math.abs(cents))}`;
+function signedCentsText(cents: number, currency: CurrencyCode): string {
+  return `${cents >= 0 ? '+' : '-'}${formatCentsToYuan(Math.abs(cents), currency)}`;
 }
 
 export default function ReconciliationScreen(): React.JSX.Element {
@@ -142,11 +142,12 @@ export default function ReconciliationScreen(): React.JSX.Element {
   }, [db, revision, selectedAccountId]);
 
   const account = data?.account ?? null;
+  const accountCurrency = normalizeCurrencyCode(account?.currency);
   const parsedActual = useMemo(() => {
     const trimmed = actualInput.trim();
     if (!trimmed) return null;
-    return parseSignedYuanToCents(trimmed);
-  }, [actualInput]);
+    return parseSignedYuanToCents(trimmed, accountCurrency);
+  }, [actualInput, accountCurrency]);
   const previewDelta =
     account && parsedActual !== null ? parsedActual - account.balanceCents : null;
 
@@ -172,7 +173,7 @@ export default function ReconciliationScreen(): React.JSX.Element {
       return;
     }
     if (parsedActual === null) {
-      setFormError('请输入有效金额（支持负数与最多两位小数，例如 -1200.50）');
+      setFormError('请输入有效金额（支持负数，且小数位不超过账户币种精度）');
       return;
     }
     if (noteInput.trim().length > 80) {
@@ -195,7 +196,7 @@ export default function ReconciliationScreen(): React.JSX.Element {
         saved.record.deltaCents === 0
           ? '已保存对账记录：账面与实际一致。'
           : `已保存对账记录：差额 ${maskSensitiveAmount(
-              signedCentsText(saved.record.deltaCents),
+              signedCentsText(saved.record.deltaCents, accountCurrency),
               amountsHidden
             )}，可在账户详情点「平账」修正账面余额。`
       );
@@ -289,13 +290,15 @@ export default function ReconciliationScreen(): React.JSX.Element {
                 ]}
               >
                 <Text style={{ color: theme.colors.textSecondary, fontSize: 18, fontWeight: '600' }}>
-                  {CURRENCY_SYMBOL}
+                  {getCurrencyMeta(accountCurrency).symbol}
                 </Text>
                 <TextInput
                   accessibilityLabel="账户实际余额"
                   value={actualInput}
                   onChangeText={(text) => {
-                    setActualInput(truncateExcessDecimalsInput(text.replace(/，/g, ',')));
+                    setActualInput(
+                      truncateExcessDecimalsInput(text.replace(/，/g, ','), accountCurrency)
+                    );
                     setFormError(null);
                     setFeedback(null);
                   }}
@@ -355,9 +358,9 @@ export default function ReconciliationScreen(): React.JSX.Element {
                     ]}
                   >
                     {previewDelta === 0
-                      ? '¥0.00（一致）'
+                      ? `${formatCentsToYuan(0, accountCurrency)}（一致）`
                       : maskSensitiveAmount(
-                          signedCentsText(previewDelta),
+                          signedCentsText(previewDelta, accountCurrency),
                           amountsHidden
                         )}
                   </Text>

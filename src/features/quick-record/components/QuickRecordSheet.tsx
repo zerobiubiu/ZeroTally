@@ -243,7 +243,7 @@ export function QuickRecordSheet({
           }}
         />
 
-        {/* 常用推荐：低于自定义模板区视觉权重的紧凑区，仅当存在未被模板覆盖的高频项时渲染 */}
+        {/* 常用推荐 / 推荐模板：低于自定义模板区视觉权重的紧凑区，高频项为空时展示冷启动推荐模板 */}
         <QuickRecordRecommendations
           recommendations={data.recommendations}
           undoCards={data.undoCards}

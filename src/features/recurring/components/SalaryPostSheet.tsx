@@ -5,6 +5,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { CurrencyCode } from '../../../shared/currency/currency';
 import { getTodayIsoDate } from '../../../shared/date/date';
 import { hapticLight, hapticSuccess, hapticWarning } from '../../../shared/haptics/haptics';
 import {
@@ -22,16 +23,19 @@ import type { RecurringPlan, SalaryAdjustmentInput } from '../types';
 
 export interface SalaryPostSheetProps {
   plan: RecurringPlan | null;
+  currency?: CurrencyCode;
   onClose: () => void;
   onConfirm: (planId: string, adjustment: SalaryAdjustmentInput) => Promise<void>;
 }
 
 export function SalaryPostSheet({
   plan,
+  currency = 'CNY',
   onClose,
   onConfirm,
 }: SalaryPostSheetProps): React.JSX.Element {
   const { theme } = useTheme();
+  const fmt = (cents: number): string => formatCentsToYuan(cents, currency);
   const insets = useSafeAreaInsets();
   const sheetRef = useRef<BottomSheetHandle>(null);
 
@@ -55,8 +59,8 @@ export function SalaryPostSheet({
     setLastPlanId('');
   }
 
-  const deductionCents = parseYuanToCents(deductionText) ?? 0;
-  const bonusCents = parseYuanToCents(bonusText) ?? 0;
+  const deductionCents = parseYuanToCents(deductionText, currency) ?? 0;
+  const bonusCents = parseYuanToCents(bonusText, currency) ?? 0;
 
   const preview = useMemo(() => {
     if (!plan) {
@@ -105,7 +109,7 @@ export function SalaryPostSheet({
         title={plan ? `${plan.name} · 发薪入账确认` : '发薪确认'}
         subtitle={
           plan
-            ? `基准 ${formatCentsToYuan(plan.amountCents)} · 常规每月 ${plan.dayOfCycle} 日`
+            ? `基准 ${fmt(plan.amountCents)} · 常规每月 ${plan.dayOfCycle} 日`
             : undefined
         }
         backdropLabel="关闭发薪确认"
@@ -174,12 +178,14 @@ export function SalaryPostSheet({
 
           <View style={styles.twoCol}>
             <View style={styles.flex}>
-              <Text style={[styles.label, { color: theme.colors.textMuted }]}>当月扣款（元）</Text>
+              <Text style={[styles.label, { color: theme.colors.textMuted }]}>
+                当月扣款（{currency}）
+              </Text>
               <TextInput
                 accessibilityLabel="当月扣款"
                 value={deductionText}
                 onChangeText={(t) => {
-                  setDeductionText(truncateExcessDecimalsInput(t));
+                  setDeductionText(truncateExcessDecimalsInput(t, currency));
                   setError(null);
                 }}
                 inputMode="decimal"
@@ -194,12 +200,14 @@ export function SalaryPostSheet({
               />
             </View>
             <View style={styles.flex}>
-              <Text style={[styles.label, { color: theme.colors.textMuted }]}>补贴 / 绩效（元）</Text>
+              <Text style={[styles.label, { color: theme.colors.textMuted }]}>
+                补贴 / 绩效（{currency}）
+              </Text>
               <TextInput
                 accessibilityLabel="当月补贴或绩效"
                 value={bonusText}
                 onChangeText={(t) => {
-                  setBonusText(truncateExcessDecimalsInput(t));
+                  setBonusText(truncateExcessDecimalsInput(t, currency));
                   setError(null);
                 }}
                 inputMode="decimal"
@@ -243,7 +251,7 @@ export function SalaryPostSheet({
                   { color: theme.colors.action, fontSize: 20, fontWeight: theme.fontWeight.semibold },
                 ]}
               >
-                +{formatCentsToYuan(preview.netAmountCents)}
+                +{fmt(preview.netAmountCents)}
               </Text>
             </View>
           ) : null}

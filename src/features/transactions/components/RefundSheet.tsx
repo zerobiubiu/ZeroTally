@@ -8,6 +8,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../../db/database-context';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { getTodayIsoDate, shiftIsoDate } from '../../../shared/date/date';
 import { hapticSuccess, hapticWarning } from '../../../shared/haptics/haptics';
 import { formatCentsPlain, normalizePositiveAmountInput } from '../../../shared/money/money';
@@ -100,11 +101,20 @@ export function RefundSheet({
       }
 
       const currentRefundAccountId = target.mode === 'edit' ? target.refund.accountId : null;
-      // 退款为收入性质：投资理财可入账，debt/lent 虚拟账户剔除；编辑回填账户始终保留
+      const originalCurrency = normalizeCurrencyCode(
+        resolvedOriginal?.currency ??
+          resolvedOriginal?.accountCurrency ??
+          (target.mode === 'create'
+            ? (target.expense.currency ?? target.expense.accountCurrency)
+            : (target.refund.currency ?? target.refund.accountCurrency))
+      );
+      // 退款为收入性质：投资理财可入账，debt/lent 虚拟账户剔除；退款入账账户必须与原支出同币种
       const visibleAccounts = allAccounts.filter(
         (acc) =>
           ((!acc.isArchived && acc.isSelectable) || acc.id === currentRefundAccountId) &&
-          (isAccountSelectableForTxType(acc, 'refund') || acc.id === currentRefundAccountId)
+          (isAccountSelectableForTxType(acc, 'refund') || acc.id === currentRefundAccountId) &&
+          (acc.id === currentRefundAccountId ||
+            normalizeCurrencyCode(acc.currency) === originalCurrency)
       );
       setAccounts(visibleAccounts);
       setAccountUsage(usage);
@@ -147,9 +157,18 @@ export function RefundSheet({
   const todayIso = getTodayIsoDate();
   const yesterdayIso = shiftIsoDate(todayIso, -1);
   const isEdit = activeTarget.mode === 'edit';
+  const selectedAccount = orderedAccounts.find((a) => a.id === accountId) ?? null;
+  const editRefund = activeTarget.mode === 'edit' ? activeTarget.refund : null;
+  const currency: CurrencyCode = normalizeCurrencyCode(
+    selectedAccount?.currency ??
+      originalExpense?.currency ??
+      originalExpense?.accountCurrency ??
+      editRefund?.currency ??
+      editRefund?.accountCurrency
+  );
   const amountPlaceholder =
-    defaultAmountCents > 0 ? formatCentsPlain(defaultAmountCents, false) : '输入金额';
-  const selectedAccountName = orderedAccounts.find((a) => a.id === accountId)?.name ?? null;
+    defaultAmountCents > 0 ? formatCentsPlain(defaultAmountCents, false, currency) : '输入金额';
+  const selectedAccountName = selectedAccount?.name ?? null;
 
   const originalTitle = originalExpense
     ? originalExpense.categoryParentName
@@ -159,7 +178,7 @@ export function RefundSheet({
 
   /** 输入完成后自动规整（.5->0.5、去多余前导零、截断超两位小数）并校验是否 > 0 */
   const handleAmountFinishEditing = () => {
-    const result = normalizePositiveAmountInput(amountInput);
+    const result = normalizePositiveAmountInput(amountInput, currency);
     if (result.kind === 'empty') {
       if (amountInput.length > 0) {
         setAmountInput('');
@@ -180,7 +199,7 @@ export function RefundSheet({
 
   const handleSubmit = async () => {
     setError(null);
-    const parsed = normalizePositiveAmountInput(amountInput);
+    const parsed = normalizePositiveAmountInput(amountInput, currency);
 
     let amountCents: number;
     if (parsed.kind === 'invalid') {
@@ -299,6 +318,7 @@ export function RefundSheet({
         ) : (
           <RefundSheetForm
             isEdit={isEdit}
+            currency={currency}
             originalExpense={originalExpense}
             originalTitle={originalTitle}
             defaultAmountCents={defaultAmountCents}

@@ -26,6 +26,7 @@ export interface RecordAccountDockCardProps {
   cardWidth: number;
   /** 收起态横滑条使用 #E5E8EE 细描边，展开网格使用更清晰的 #DCE1E8 描边 */
   variant?: 'strip' | 'grid';
+  showSelectedCheck?: boolean;
   style?: StyleProp<ViewStyle>;
   onLayout?: (event: LayoutChangeEvent) => void;
   onPress: () => void;
@@ -38,6 +39,7 @@ export function RecordAccountDockCard({
   counterpartBadge,
   cardWidth,
   variant = 'grid',
+  showSelectedCheck = false,
   style,
   onLayout,
   onPress,
@@ -54,6 +56,7 @@ export function RecordAccountDockCard({
         option={item.option}
         selected={selected}
         variant={variant}
+        showSelectedCheck={showSelectedCheck}
         style={cardStyle}
         onLayout={onLayout}
         onPress={onPress}
@@ -69,6 +72,7 @@ export function RecordAccountDockCard({
       counterpartBadge={counterpartBadge}
       amountsHidden={amountsHidden}
       variant={variant}
+      showSelectedCheck={showSelectedCheck}
       style={cardStyle}
       onLayout={onLayout}
       onPress={onPress}

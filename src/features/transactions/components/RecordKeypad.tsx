@@ -13,6 +13,7 @@ import {
   type TextInput,
   View,
 } from 'react-native';
+import type { CurrencyCode } from '../../../shared/currency/currency';
 import { hapticSelection } from '../../../shared/haptics/haptics';
 import { useReducedMotion } from '../../../shared/motion/use-reduced-motion';
 import { useTheme } from '../../../theme/theme-context';
@@ -93,6 +94,11 @@ interface RecordKeypadProps {
   saveAccessibilityLabel?: string;
   /** 可选：当前分类近 30 天高频备注胶囊（聚焦备注输入时展示） */
   noteSuggestions?: readonly string[];
+  /** 当前输入金额所属币种（决定小数位与货币符号；默认 CNY） */
+  currency?: CurrencyCode;
+  /** 外币/跨币种汇率提示 */
+  rateHint?: string | null;
+  onPressRate?: () => void;
   /** 可选：通知宿主页账户展开层是否处于展开/收起过程中（用于覆盖顶部分类区） */
   onExpansionVisibilityChange?: (visible: boolean) => void;
   /** 可选：宿主页遮罩点击时调用收起 */
@@ -132,6 +138,9 @@ export function RecordKeypad({
   includeBottomInset = true,
   saveAccessibilityLabel = '保存账目',
   noteSuggestions = [],
+  currency = 'CNY',
+  rateHint = null,
+  onPressRate,
   onExpansionVisibilityChange,
   externalCloseRef,
 }: RecordKeypadProps): React.JSX.Element {
@@ -299,7 +308,7 @@ export function RecordKeypad({
   };
 
   const pendingOp = hasPendingOperation(amountExpr);
-  const previewCents = pendingOp ? evaluateAmountExpression(amountExpr) : null;
+  const previewCents = pendingOp ? evaluateAmountExpression(amountExpr, currency) : null;
   const trailingOp = amountExpr.at(-1);
 
   const amountColor =
@@ -357,6 +366,9 @@ export function RecordKeypad({
           previewCents={previewCents}
           selectedCategoryLabel={selectedCategoryLabel}
           formError={formError}
+          currency={currency}
+          rateHint={rateHint}
+          onPressRate={onPressRate}
           noteSuggestions={noteSuggestions}
           interceptNoteFocus={dockActive}
           onInterceptNotePress={handleInterceptNotePress}

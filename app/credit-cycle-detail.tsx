@@ -212,7 +212,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
   };
 
   const spendingSections = useMemo(
-    () => groupTransactionsByDay(detail?.spendingItems ?? []),
+    () => groupTransactionsByDay(detail?.spendingItems ?? [], 'native'),
     [detail?.spendingItems],
   );
 
@@ -267,6 +267,7 @@ export default function CreditCycleDetailScreen(): React.JSX.Element {
           <Animated.View style={{ transform: [{ translateX: cycleTranslateX }] }}>
             <CreditCycleSummaryCard
               cycle={activeCycle}
+              currency={account.currency}
               amountsHidden={amountsHidden}
               canGoPrev={canGoPrev}
               canGoNext={canGoNext}

@@ -9,6 +9,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
 import { isTransferOnlyTemplate } from '../src/features/accounts/rules';
+import { useCurrency } from '../src/features/currency';
 import { listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
 import {
@@ -31,6 +32,10 @@ import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
 import { useTransactionListInteractions } from '../src/features/transactions/components/useTransactionListInteractions';
 import type { TransactionListItem } from '../src/features/transactions/types';
+import {
+  normalizeCurrencyCode,
+  type CurrencyCode,
+} from '../src/shared/currency/currency';
 import { getTodayIsoDate } from '../src/shared/date/date';
 import { hapticLight, hapticSuccess } from '../src/shared/haptics/haptics';
 import {
@@ -61,6 +66,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
   const { db, revision, notifyChange } = useDatabase();
+  const { baseCurrency } = useCurrency();
   const { amountsHidden } = useSecurity();
   const interactions = useTransactionListInteractions();
 
@@ -172,12 +178,31 @@ export default function ReimbursementsScreen(): React.JSX.Element {
     }
   };
 
+  const settleTargetCurrency: CurrencyCode = normalizeCurrencyCode(
+    settleTarget?.transaction.accountCurrency ?? settleTarget?.transaction.currency
+  );
+  const settleAccounts = useMemo(
+    () =>
+      accounts.filter(
+        (acc) => normalizeCurrencyCode(acc.currency) === settleTargetCurrency
+      ),
+    [accounts, settleTargetCurrency]
+  );
+
   const openSettleSheet = (view: ReimbursementItemView) => {
     hapticLight();
+    const txCurrency = normalizeCurrencyCode(
+      view.transaction.accountCurrency ?? view.transaction.currency
+    );
+    const sameCurrencyAccounts = accounts.filter(
+      (a) => normalizeCurrencyCode(a.currency) === txCurrency
+    );
     const preferredAccount =
-      accounts.find((a) => a.id === view.transaction.accountId)?.id ?? accounts[0]?.id ?? '';
+      sameCurrencyAccounts.find((a) => a.id === view.transaction.accountId)?.id ??
+      sameCurrencyAccounts[0]?.id ??
+      '';
     setSettleTarget(view);
-    setSettleAmountText(centsToInputString(view.record.expectedCents));
+    setSettleAmountText(centsToInputString(view.record.expectedCents, txCurrency));
     setSettleMode(overview?.config.defaultSettlementMode ?? 'refund');
     setSettleAccountId(preferredAccount);
     setSettleDate(getTodayIsoDate());
@@ -186,7 +211,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
 
   const handleConfirmSettle = async () => {
     if (!settleTarget || settling) return;
-    const parsedCents = parseYuanToCents(settleAmountText);
+    const parsedCents = parseYuanToCents(settleAmountText, settleTargetCurrency);
     if (parsedCents === null || parsedCents <= 0) {
       setSettleError('请输入大于 0 的有效报销金额');
       return;
@@ -214,8 +239,8 @@ export default function ReimbursementsScreen(): React.JSX.Element {
       await loadData();
       setNotice(
         settleMode === 'refund'
-          ? `已完成报销核销（关联退款 ${maskSensitiveAmount(formatCentsToYuan(parsedCents), amountsHidden)}）`
-          : `已完成报销核销（记为收入 ${maskSensitiveAmount(formatCentsToYuan(parsedCents), amountsHidden)}）`,
+          ? `已完成报销核销（关联退款 ${maskSensitiveAmount(formatCentsToYuan(parsedCents, settleTargetCurrency), amountsHidden)}）`
+          : `已完成报销核销（记为收入 ${maskSensitiveAmount(formatCentsToYuan(parsedCents, settleTargetCurrency), amountsHidden)}）`,
       );
     } catch (err) {
       setSettleError(err instanceof Error ? err.message : '核销入账失败');
@@ -308,7 +333,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
                     ]}
                   >
                     {maskSensitiveAmount(
-                      formatCentsToYuan(overview?.summary.pendingTotalCents ?? 0),
+                      formatCentsToYuan(overview?.summary.pendingTotalCents ?? 0, baseCurrency),
                       amountsHidden,
                     )}
                   </Text>
@@ -332,7 +357,10 @@ export default function ReimbursementsScreen(): React.JSX.Element {
                     ]}
                   >
                     {maskSensitiveAmount(
-                      formatCentsToYuan(overview?.summary.reimbursedTotalCents ?? 0),
+                      formatCentsToYuan(
+                        overview?.summary.reimbursedTotalCents ?? 0,
+                        baseCurrency
+                      ),
                       amountsHidden,
                     )}
                   </Text>
@@ -460,6 +488,7 @@ export default function ReimbursementsScreen(): React.JSX.Element {
                             {maskSensitiveAmount(
                               formatCentsToYuan(
                                 isPending ? view.record.expectedCents : view.record.settledCents,
+                                normalizeCurrencyCode(tx.accountCurrency ?? tx.currency)
                               ),
                               amountsHidden,
                             )}
@@ -524,7 +553,8 @@ export default function ReimbursementsScreen(): React.JSX.Element {
       <ReimbursementSettleSheet
         sheetRef={settleSheetRef}
         target={settleTarget}
-        accounts={accounts}
+        currency={settleTargetCurrency}
+        accounts={settleAccounts}
         amountText={settleAmountText}
         mode={settleMode}
         accountId={settleAccountId}

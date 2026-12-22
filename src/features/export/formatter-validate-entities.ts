@@ -1,3 +1,8 @@
+import {
+  isCurrencyCode,
+  normalizeCurrencyCode,
+  type CurrencyCode,
+} from '../../shared/currency/currency';
 import { formatCentsPlain, MAX_AMOUNT_CENTS } from '../../shared/money/money';
 import {
   enforceSwitchHierarchy,
@@ -93,6 +98,13 @@ export function validateImportedAccounts(
     if (typeof balanceCents !== 'number' || !Number.isSafeInteger(balanceCents)) {
       throw new Error(`账户「${name}」的余额必须为安全整数（分）`);
     }
+    let currency: CurrencyCode = 'CNY';
+    if (a.currency !== undefined) {
+      if (!isCurrencyCode(a.currency)) {
+        throw new Error(`账户「${name}」的 currency 无效`);
+      }
+      currency = normalizeCurrencyCode(a.currency);
+    }
 
     const cardInfo = normalizeAccountCardInfo({
       cardNumber: typeof a.cardNumber === 'string' ? a.cardNumber : '',
@@ -141,8 +153,9 @@ export function validateImportedAccounts(
       categoryLabel: getAccountCategoryMeta(typedCategory).label,
       templateType,
       templateLabel: getAccountTemplateMeta(templateType).label,
+      currency,
       balanceCents,
-      balanceYuan: formatCentsPlain(balanceCents, false),
+      balanceYuan: formatCentsPlain(balanceCents, false, currency),
       ...enforceSwitchHierarchy({
         includeInTotalAssets:
           typeof a.includeInTotalAssets === 'boolean'

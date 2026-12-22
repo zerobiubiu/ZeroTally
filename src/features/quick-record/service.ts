@@ -1,5 +1,5 @@
 import type { SqlExecutor } from '../../db/types';
-import { getTodayIsoDate, shiftIsoDate } from '../../shared/date/date';
+import { getTodayIsoDate } from '../../shared/date/date';
 import { traceWriteOperation } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
 import { MAX_AMOUNT_CENTS } from '../../shared/money/money';
@@ -13,12 +13,18 @@ import {
   findActiveQuickTemplateButtons,
   findAllQuickTemplates,
   findQuickTemplateById,
-  findRecommendedQuickButtons,
+  findRecommendedQuickCandidates,
+  findStarterQuickTemplateContext,
   getNextQuickTemplateSortOrder,
   insertQuickTemplateRow,
   updateQuickTemplateRow,
 } from './repository';
-import { filterUncoveredRecommendations } from './recommendation-rules';
+import {
+  buildStarterRecommendedQuickButtons,
+  rankRecommendedQuickButtons,
+  resolveRecommendationWindow,
+  STARTER_QUICK_TEMPLATE_SPECS,
+} from './recommendation-rules';
 import type {
   CreateQuickTemplateInput,
   QuickRecordButtonItem,
@@ -80,8 +86,6 @@ async function verifyTemplateReferences(
   }
 }
 
-const MAX_RECOMMENDATIONS = 8;
-
 export async function listAllQuickTemplates(db: SqlExecutor): Promise<QuickTemplate[]> {
   return findAllQuickTemplates(db);
 }
@@ -89,26 +93,31 @@ export async function listAllQuickTemplates(db: SqlExecutor): Promise<QuickTempl
 /**
  * 加载快捷记账面板按钮列表：自定义模板与常用推荐同时返回。
  * - custom：全部活跃自定义模板（面板主体网格）；
- * - recommendations：近 30 天高频收支推荐，剔除与活跃模板同签名（type+分类+账户+金额）的已覆盖项，
- *   并对推荐内部同签名去重；每次打开面板或账本 revision 变化时由调用方重新拉取，无后台定时器。
+ * - recommendations：优先返回近 30 天常用收支推荐（含今日，近 7 天权重 3 / 8–14 天权重 2 / 15–30 天权重 1，至少出现 2 次），
+ *   在纯规则中按加权得分稳定排名后剔除与活跃模板同签名（type+分类+账户+金额）的已覆盖项并截取上限；
+ *   当一条常用推荐都没有时，回退为冷启动推荐模板（预设日常分类 + 首个可用支出账户，同样经模板覆盖过滤）；
+ *   每次打开面板或账本 revision 变化时由调用方重新拉取，无后台定时器。
  */
 export async function listQuickRecordButtons(
   db: SqlExecutor,
   todayIso: string = getTodayIsoDate()
 ): Promise<{ custom: QuickRecordButtonItem[]; recommendations: QuickRecordButtonItem[] }> {
-  const custom = await findActiveQuickTemplateButtons(db);
-  const aggregated = await findRecommendedQuickButtons(
+  const window = resolveRecommendationWindow(todayIso);
+  const [custom, candidates] = await Promise.all([
+    findActiveQuickTemplateButtons(db),
+    findRecommendedQuickCandidates(db, window),
+  ]);
+  const recommendations = rankRecommendedQuickButtons(candidates, custom);
+  if (recommendations.length > 0) {
+    return { custom, recommendations };
+  }
+  const starterContext = await findStarterQuickTemplateContext(
     db,
-    shiftIsoDate(todayIso, -30),
-    // 先放宽候选再剔除已覆盖项，固化靠前的推荐后仍能补位
-    custom.length + MAX_RECOMMENDATIONS
+    STARTER_QUICK_TEMPLATE_SPECS.map((spec) => spec.categoryId)
   );
   return {
     custom,
-    recommendations: filterUncoveredRecommendations(aggregated, custom).slice(
-      0,
-      MAX_RECOMMENDATIONS
-    ),
+    recommendations: buildStarterRecommendedQuickButtons(starterContext, custom),
   };
 }
 

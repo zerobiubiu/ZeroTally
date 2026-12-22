@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type RefObject } from 'react';
 import { Keyboard, type ScrollView, type TextInput } from 'react-native';
 import type { SqlExecutor } from '../../../db/types';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { getTodayIsoDate, shiftIsoDate } from '../../../shared/date/date';
 import {
   hapticLight,
@@ -21,7 +22,12 @@ import { listCategories } from '../../categories/service';
 import type { Category } from '../../categories/types';
 import { listQuickRecordButtons } from '../../quick-record/service';
 import type { QuickRecordButtonItem } from '../../quick-record/types';
-import { applyAmountKey, type AmountKey } from '../amount-expression';
+import { useCurrency } from '../../currency';
+import {
+  applyAmountKey,
+  sanitizeAmountExpressionForCurrency,
+  type AmountKey,
+} from '../amount-expression';
 import {
   buildBatchInputs,
   copyBatchRow,
@@ -63,6 +69,7 @@ export function useBatchRecord({
   scrollRef,
   noteInputRef,
 }: UseBatchRecordParams) {
+  const { baseCurrency, convertToBase } = useCurrency();
   const [occurredOn, setOccurredOn] = useState(getTodayIsoDate());
   const [dateOpen, setDateOpen] = useState(false);
   const [accounts, setAccounts] = useState<Account[]>([]);
@@ -169,7 +176,26 @@ export function useBatchRecord({
     return map;
   }, [accounts]);
 
-  const stats = useMemo(() => summarizeBatchRows(rows), [rows]);
+  const accCurrencyMap = useMemo(() => {
+    const map = new Map<string, CurrencyCode>();
+    for (const a of accounts) {
+      map.set(a.id, normalizeCurrencyCode(a.currency));
+    }
+    return map;
+  }, [accounts]);
+
+  const accountCurrency = (accountId: string): CurrencyCode =>
+    accCurrencyMap.get(accountId) ?? 'CNY';
+  const rowCurrency = (row: BatchDraftRow): CurrencyCode => accountCurrency(row.accountId);
+
+  const stats = useMemo(
+    () =>
+      summarizeBatchRows(rows, {
+        rowCurrency: (row) => accCurrencyMap.get(row.accountId) ?? 'CNY',
+        convertToBase,
+      }),
+    [rows, accCurrencyMap, convertToBase]
+  );
 
   // 新增/复制/下一笔产生的新行自动滚入视野（点按已有行不触发滚动）
   useEffect(() => {
@@ -191,7 +217,28 @@ export function useBatchRecord({
 
   const updateRow = (localId: string, patch: Partial<BatchDraftRow>) => {
     setFormError(null);
-    setRows((prev) => prev.map((r) => (r.localId === localId ? { ...r, ...patch } : r)));
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r.localId !== localId) {
+          return r;
+        }
+        if (
+          patch.accountId !== undefined &&
+          patch.accountId !== r.accountId &&
+          patch.amountExpr === undefined
+        ) {
+          return {
+            ...r,
+            ...patch,
+            amountExpr: sanitizeAmountExpressionForCurrency(
+              r.amountExpr,
+              accountCurrency(patch.accountId)
+            ),
+          };
+        }
+        return { ...r, ...patch };
+      })
+    );
   };
 
   const dismissSystemKeyboard = () => {
@@ -240,10 +287,11 @@ export function useBatchRecord({
     hapticLight();
     setFormError(null);
     dismissSystemKeyboard();
+    const itemCurrency = normalizeCurrencyCode(item.currency ?? accCurrencyMap.get(item.accountId));
     const created: BatchDraftRow = {
       localId: nextDraftId(),
       type: item.type,
-      amountExpr: centsToInputString(item.amountCents),
+      amountExpr: centsToInputString(item.amountCents, itemCurrency),
       categoryId: item.categoryId,
       accountId: item.accountId,
       note: item.note || item.name,
@@ -287,7 +335,10 @@ export function useBatchRecord({
       return;
     }
     hapticSelection();
-    updateRow(activeRow.localId, { amountExpr: applyAmountKey(activeRow.amountExpr, key) });
+    const activeCurrency = rowCurrency(activeRow);
+    updateRow(activeRow.localId, {
+      amountExpr: applyAmountKey(activeRow.amountExpr, key, activeCurrency),
+    });
   };
 
   /** 「下一笔」：落当前行（运算先求值）并在其后插入继承行，金额空聚焦 */
@@ -295,7 +346,7 @@ export function useBatchRecord({
     if (!activeRow || saving) {
       return;
     }
-    const settled = settleRowAmountExpr(activeRow);
+    const settled = settleRowAmountExpr(activeRow, rowCurrency(activeRow));
     if (settled === null) {
       hapticWarning();
       setFormError(`第 ${activeIndex + 1} 行金额无效，请输入大于 0 的金额`);
@@ -351,7 +402,7 @@ export function useBatchRecord({
       return;
     }
     setFormError(null);
-    const result = buildBatchInputs({ rows, occurredOn });
+    const result = buildBatchInputs({ rows, occurredOn, rowCurrency });
     if (!result.ok) {
       hapticWarning();
       setFormError(result.message);
@@ -377,6 +428,7 @@ export function useBatchRecord({
     ? resolveBatchCategoryLabel(categories, activeRow.categoryId)
     : '';
   const activeAccountName = activeRow ? (accNameMap.get(activeRow.accountId) ?? '') : '';
+  const activeCurrency: CurrencyCode = activeRow ? rowCurrency(activeRow) : baseCurrency;
 
   return {
     occurredOn,
@@ -395,6 +447,9 @@ export function useBatchRecord({
     pickerAccounts,
     catById,
     accNameMap,
+    accCurrencyMap,
+    activeCurrency,
+    baseCurrency,
     stats,
     categorySheetOpen,
     setCategorySheetOpen,

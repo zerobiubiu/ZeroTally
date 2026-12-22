@@ -14,6 +14,7 @@ import {
   hapticSuccess,
   hapticWarning,
 } from '../../../shared/haptics/haptics';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsPlain, formatCentsToYuan } from '../../../shared/money/money';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import {
@@ -85,6 +86,7 @@ export function SettleBalanceSheet({
 }: SettleBalanceSheetProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const sheetRef = useRef<BottomSheetHandle>(null);
+  const currency = normalizeCurrencyCode(account.currency);
 
   const [wasVisible, setWasVisible] = useState(visible);
   const [step, setStep] = useState<'main' | 'category'>('main');
@@ -102,7 +104,8 @@ export function SettleBalanceSheet({
       setAmountExpr(
         initialTargetCents !== null && initialTargetCents !== undefined
           ? centsToSettleExpression(
-              account.kind === 'liability' ? Math.abs(initialTargetCents) : initialTargetCents
+              account.kind === 'liability' ? Math.abs(initialTargetCents) : initialTargetCents,
+              currency
             )
           : ''
       );
@@ -119,14 +122,14 @@ export function SettleBalanceSheet({
       ? Math.abs(account.balanceCents)
       : 0
     : account.balanceCents;
-  const currentPlaceholder = formatCentsPlain(currentDisplayCents, false);
+  const currentPlaceholder = formatCentsPlain(currentDisplayCents, false, currency);
 
   const pendingOp = hasPendingSettleOperation(amountExpr);
   const trailingOp = amountExpr.length > 1 ? amountExpr.at(-1) : undefined;
 
   const evaluatedInputCents = useMemo(
-    () => evaluateSettleAmountExpression(amountExpr),
-    [amountExpr]
+    () => evaluateSettleAmountExpression(amountExpr, currency),
+    [amountExpr, currency]
   );
 
   /** 折算为账户内部净余额分（负债欠款存为负数） */
@@ -239,7 +242,7 @@ export function SettleBalanceSheet({
     }
     hapticSelection();
     setAmountExpr((prev) =>
-      applySettleAmountKey(prev, key, { allowLeadingNegative: !isLiability })
+      applySettleAmountKey(prev, key, { allowLeadingNegative: !isLiability, currency })
     );
     if (error) {
       setError(null);
@@ -335,7 +338,7 @@ export function SettleBalanceSheet({
           ? undefined
           : interestPosting
             ? `${account.name} · 确认后将更新余额并顺延计息起点`
-            : `${account.name} · 当前${isLiability ? '待还' : '余额'} ${formatCentsToYuan(currentDisplayCents)}`
+            : `${account.name} · 当前${isLiability ? '待还' : '余额'} ${formatCentsToYuan(currentDisplayCents, currency)}`
       }
       backdropLabel="关闭平账弹窗"
       expandable={false}
@@ -364,6 +367,7 @@ export function SettleBalanceSheet({
           {/* 上方平账信息区（无 TextInput，绝不触发系统软键盘） */}
           <SettleBalancePreview
             isLiability={isLiability}
+            currency={currency}
             accountBalanceCents={account.balanceCents}
             amountExpr={amountExpr}
             currentPlaceholder={currentPlaceholder}

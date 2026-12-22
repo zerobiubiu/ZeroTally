@@ -1,4 +1,5 @@
 import type { SqlExecutor } from '../../../db/types';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { getTodayIsoDate, shiftIsoDate } from '../../../shared/date/date';
 import { formatCentsPlain } from '../../../shared/money/money';
 import { ACCOUNT_USAGE_WINDOW_DAYS } from '../../accounts/rules/account-order-rules';
@@ -109,7 +110,11 @@ export async function loadRepaymentBootstrap(
     if (editingItem.toAccountId) {
       const feeRows = await listRepaymentFeeRows(db, editingItem.id);
       const feeTotal = feeRows.reduce((sum, row) => sum + row.amountCents, 0);
-      feeInput = feeTotal > 0 ? formatCentsPlain(feeTotal, false) : '';
+      const sourceAccount = allAccounts.find((acc) => acc.id === editingItem.toAccountId);
+      const sourceCurrency: CurrencyCode = normalizeCurrencyCode(
+        sourceAccount?.currency ?? editingItem.toAccountCurrency
+      );
+      feeInput = feeTotal > 0 ? formatCentsPlain(feeTotal, false, sourceCurrency) : '';
     }
   } else {
     if (!matchedParamCycle) {

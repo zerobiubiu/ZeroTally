@@ -11,15 +11,20 @@ import {
 } from '../repository';
 import {
   computeBalanceDeltas,
+  convertTransactionAmountToBase,
   invertBalanceDeltas,
   mergeBalanceDeltas,
   normalizeTransactionInput,
+  resolveTransactionCurrency,
 } from '../rules';
 import type { CreateTransactionInput, Transaction, UpdateTransactionInput } from '../types';
 import {
   verifyTransactionReferences,
   transactionLogSnapshot,
   readBalanceSnapshots,
+  loadTransactionCurrencyContext,
+  resolveExchangeRateToBase,
+  resolveCounterAmountMinor,
 } from './shared';
 
 /**
@@ -48,13 +53,41 @@ export async function createTransaction(
     run: async (step) =>
       db.withTransaction(async (tx) => {
         const input = normalizeTransactionInput(rawInput);
-        await verifyTransactionReferences(tx, input);
+        const { sourceAccount, targetAccount } = await verifyTransactionReferences(tx, input);
+        const currencyContext = await loadTransactionCurrencyContext(tx);
+        const currency = resolveTransactionCurrency(sourceAccount);
+        const exchangeRate = resolveExchangeRateToBase(
+          currencyContext,
+          currency,
+          input.exchangeRate
+        );
+        const baseAmountMinor = convertTransactionAmountToBase(
+          input.amountCents,
+          currency,
+          currencyContext.baseCurrency,
+          exchangeRate
+        );
+        const toAmountMinor =
+          input.type === 'transfer' && targetAccount
+            ? resolveCounterAmountMinor({
+                ctx: currencyContext,
+                sourceCurrency: currency,
+                targetCurrency: resolveTransactionCurrency(targetAccount),
+                sourceAmountMinor: input.amountCents,
+                sourceRateToBase: exchangeRate,
+                explicit: input.toAmountMinor,
+              })
+            : null;
         step('校验引用', { accountId: input.accountId, toAccountId: input.toAccountId });
 
         const record: Transaction = {
           id: createId('tx'),
           type: input.type,
           amountCents: input.amountCents,
+          currency,
+          exchangeRate,
+          baseAmountMinor,
+          toAmountMinor,
           categoryId: input.categoryId,
           accountId: input.accountId,
           toAccountId: input.toAccountId,
@@ -143,13 +176,47 @@ export async function updateTransaction(
           }
         }
 
-        await verifyTransactionReferences(tx, input, existing);
+        const { sourceAccount, targetAccount } = await verifyTransactionReferences(tx, input, existing);
+        const currencyContext = await loadTransactionCurrencyContext(tx);
+        const currency = resolveTransactionCurrency(sourceAccount);
+        const preservedRate =
+          resolveTransactionCurrency(existing) === currency &&
+          typeof existing.exchangeRate === 'number' &&
+          existing.exchangeRate > 0
+            ? existing.exchangeRate
+            : undefined;
+        const exchangeRate = resolveExchangeRateToBase(
+          currencyContext,
+          currency,
+          input.exchangeRate ?? preservedRate
+        );
+        const baseAmountMinor = convertTransactionAmountToBase(
+          input.amountCents,
+          currency,
+          currencyContext.baseCurrency,
+          exchangeRate
+        );
+        const toAmountMinor =
+          input.type === 'transfer' && targetAccount
+            ? resolveCounterAmountMinor({
+                ctx: currencyContext,
+                sourceCurrency: currency,
+                targetCurrency: resolveTransactionCurrency(targetAccount),
+                sourceAmountMinor: input.amountCents,
+                sourceRateToBase: exchangeRate,
+                explicit: input.toAmountMinor,
+              })
+            : null;
         step('校验引用', { accountId: input.accountId, toAccountId: input.toAccountId });
 
         const updated: Transaction = {
           ...existing,
           type: input.type,
           amountCents: input.amountCents,
+          currency,
+          exchangeRate,
+          baseAmountMinor,
+          toAmountMinor,
           categoryId: input.categoryId,
           accountId: input.accountId,
           toAccountId: input.toAccountId,

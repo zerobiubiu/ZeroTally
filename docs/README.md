@@ -149,6 +149,17 @@
 | [changes/0125-record-account-plan-a-flip-polish.md](changes/0125-record-account-plan-a-flip-polish.md) | 变更记录 | 已执行 | 方案 A 共享卡 FLIP 各归各位衔接、收起双路径防瞬移、外层弹窗手势隔离与卡片边界对比提升（v2.26.0） |
 | [changes/0126-blank-tap-close-and-content-height.md](changes/0126-blank-tap-close-and-content-height.md) | 变更记录 | 已执行 | 补齐展开层卡缝/底部空白点击收起与 1–3 账户共享卡起始内容高度边界（v2.26.1） |
 | [changes/0127-render-memoization-and-checksum-perf.md](changes/0127-render-memoization-and-checksum-perf.md) | 变更记录 | 已执行 | 明细列表行 memo 化与备份校验 FNV-1a 双字优化（v2.26.2） |
+| [changes/0128-quick-record-recommendation-model.md](changes/0128-quick-record-recommendation-model.md) | 变更记录 | 已执行 | 快捷记账常用推荐改为近 30 天时间分档加权模型（近 7 天 3 / 8–14 天 2 / 15–30 天 1，至少 2 次），排除未来日期并按 occurred_on 计权（v2.26.3） |
+| [changes/0129-quick-record-starter-recommendations.md](changes/0129-quick-record-starter-recommendations.md) | 变更记录 | 已执行 | 快捷记账常用推荐为空时展示冷启动推荐模板（5 个默认日常支出预设，按可用分类与首个可选支出账户生成、受模板覆盖过滤，常驻后自动补位）（v2.27.0） |
+| [changes/0130-multi-currency-and-exchange-rates.md](changes/0130-multi-currency-and-exchange-rates.md) | 变更记录 | 已执行 | 多货币账户、交易时汇率快照与手动改汇率、跨币种转账/还款、基准币切换与货币汇率设置页（v2.28.0，Schema v12，备份 v9） |
+| [changes/0131-account-form-ui-polish.md](changes/0131-account-form-ui-polish.md) | 变更记录 | 已执行 | 账户新建/编辑表单 UI 优化：结算货币单行摘要与选择面板、锁定原因提示、编辑态分类只读摘要与新建态 3×2 模板网格（v2.28.1） |
+| [changes/0132-credit-repayment-ui-polish.md](changes/0132-credit-repayment-ui-polish.md) | 变更记录 | 已执行 | 信用还款页 UI 优化：可滚动紧凑流向卡片、账期信息条与模式胶囊、付款账户卡片内手续费弹窗与顶栏下滑关闭（v2.28.2，UI 布局由 0133 替代） |
+| [changes/0133-dedicated-credit-repayment-ui.md](changes/0133-dedicated-credit-repayment-ui.md) | 变更记录 | 已执行 | 独立信用还款页 UI 重构：免滚动单行账单卡 + 并排双输入与标准左侧占位光标，保留记一笔同款 `RecordKeypad`（v2.28.3） |
+| [changes/0134-compact-transfer-route-ui.md](changes/0134-compact-transfer-route-ui.md) | 变更记录 | 已执行 | 转账页免滚动紧凑 UI 重构：单卡流向 + 内嵌互换 + 跨币种并排双输入与共享 `InputCaret`（v2.28.4，流向选择交互由 0135 替代） |
+| [changes/0135-transfer-dual-horizontal-strips.md](changes/0135-transfer-dual-horizontal-strips.md) | 变更记录 | 已执行 | 转账页改为上下独立双横滑紧凑账户条并移除键盘上方账户条，左侧按需展示参考汇率或对方摘要（v2.28.5，UI 已由 0136 替代） |
+| [changes/0136-transfer-b2c-dual-card-ui.md](changes/0136-transfer-b2c-dual-card-ui.md) | 变更记录 | 已执行 | 转账页 B2-c 舒展无框双卡重构（右缘悬浮 ⇅ + 独立变动预览/跨币种双输汇率卡）并回归原装 `RecordKeypad`（v2.28.6） |
+| [changes/0137-account-panel-bidirectional-grouped.md](changes/0137-account-panel-bidirectional-grouped.md) | 变更记录 | 已执行 | 账户横滑条改为上下双向滑展开、展开态不因滑动收起，并升级方案 A 紧凑抬头与分组 3 列白卡（v2.29.0） |
+| [changes/0138-recurring-ordered-deduction.md](changes/0138-recurring-ordered-deduction.md) | 变更记录 | 已执行 | 周期账单新增「仅单账户 / 按顺序 / 每次手动」三种扣款模式（余额/额度不足整笔切换、全部不足跳过不入账、手动不绑户现选并关自动）（v2.30.0） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 | [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 

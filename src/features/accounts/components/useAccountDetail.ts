@@ -276,7 +276,10 @@ export function useAccountDetail({
     };
   }, [scrollY, animateFabVisibility]);
 
-  const sections = useMemo(() => groupTransactionsByDay(transactions), [transactions]);
+  const sections = useMemo(
+    () => groupTransactionsByDay(transactions, 'native'),
+    [transactions]
+  );
   const todayIso = getTodayIsoDate();
   const showYearInSections = useMemo(
     () => transactions.some((item) => item.occurredOn.slice(0, 4) !== todayIso.slice(0, 4)),

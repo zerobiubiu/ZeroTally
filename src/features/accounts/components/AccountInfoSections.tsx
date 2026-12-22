@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { isFullColorBrandIconName } from '../../../shared/ui/brand-icons';
@@ -32,8 +33,9 @@ export function buildAccountInfoRows(
   account: Account,
   amountsHidden: boolean,
 ): AccountInfoRowItem[] {
+  const currency = normalizeCurrencyCode(account.currency);
   const maskAmount = (cents: number) =>
-    maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
+    maskSensitiveAmount(formatCentsToYuan(cents, currency), amountsHidden);
   const infoRows: AccountInfoRowItem[] = [];
 
   if (account.counterparty) {
@@ -83,7 +85,7 @@ export function buildAccountInfoRows(
       key: 'creditLimit',
       label: '信用额度',
       displayValue: maskAmount(account.creditLimitCents),
-      copyValue: formatCentsToYuan(account.creditLimitCents),
+      copyValue: formatCentsToYuan(account.creditLimitCents, currency),
       tabular: true,
     });
   }

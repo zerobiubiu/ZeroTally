@@ -10,6 +10,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { hapticMedium, hapticSelection } from '../../../shared/haptics/haptics';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
@@ -42,6 +43,8 @@ export interface ActiveQuickScrubState {
   stepCents: AmountScrubStepCents;
   accountId: string;
   accountName: string;
+  /** 当前预览账户的结算货币（决定金额符号与小数位） */
+  currency?: CurrencyCode;
 }
 
 export interface QuickCardUndoState {
@@ -207,6 +210,7 @@ export function QuickRecordTile({
         stepCents: amountSessionRef.current.stepCents,
         accountId: startAcc?.id ?? curItem.accountId,
         accountName: startAcc?.name ?? curItem.accountName,
+        currency: normalizeCurrencyCode(startAcc?.currency ?? curItem.currency),
       });
     },
     onUpdate: (event) => {
@@ -245,6 +249,7 @@ export function QuickRecordTile({
           stepCents: nextSession.stepCents,
           accountId: acc?.id ?? curItem.accountId,
           accountName: acc?.name ?? curItem.accountName,
+          currency: normalizeCurrencyCode(acc?.currency ?? curItem.currency),
         });
       } else if (axisRef.current === 'account') {
         const nextIdx = computeScrubbedAccountIndex(
@@ -264,6 +269,7 @@ export function QuickRecordTile({
           stepCents: amountSessionRef.current.stepCents,
           accountId: acc?.id ?? curItem.accountId,
           accountName: acc?.name ?? curItem.accountName,
+          currency: normalizeCurrencyCode(acc?.currency ?? curItem.currency),
         });
       }
     },
@@ -280,14 +286,18 @@ export function QuickRecordTile({
   const shownAccountName =
     isScrubbingThis && scrubPreview ? scrubPreview.accountName : item.accountName;
   const amountColor = item.type === 'expense' ? theme.colors.expense : theme.colors.income;
-  const rawSignedAmount = `${item.type === 'expense' ? '-' : '+'}${formatCentsToYuan(shownAmountCents)}`;
+  const itemCurrency = normalizeCurrencyCode(item.currency);
+  const shownCurrency = normalizeCurrencyCode(
+    isScrubbingThis && scrubPreview?.currency ? scrubPreview.currency : itemCurrency
+  );
+  const rawSignedAmount = `${item.type === 'expense' ? '-' : '+'}${formatCentsToYuan(shownAmountCents, shownCurrency)}`;
   const signedAmount =
     isScrubbingThis && scrubPreview?.axis === 'amount'
       ? rawSignedAmount
       : maskSensitiveAmount(rawSignedAmount, amountsHidden);
   const signedUndoAmount = undoState
     ? maskSensitiveAmount(
-        `${undoState.type === 'expense' ? '-' : '+'}${formatCentsToYuan(undoState.amountCents)}`,
+        `${undoState.type === 'expense' ? '-' : '+'}${formatCentsToYuan(undoState.amountCents, itemCurrency)}`,
         amountsHidden
       )
     : '';

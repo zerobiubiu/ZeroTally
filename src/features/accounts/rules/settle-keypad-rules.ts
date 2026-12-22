@@ -4,6 +4,7 @@
  * - 资产账户平账支持前导负号（如 -200）与任意加减运算（如 500-600 = -100）；
  * - 负债账户平账输入非负待还欠款（如 0 或 1200+50.5），禁止前导负号。
  */
+import { getCurrencyDecimals, type CurrencyCode } from '../../../shared/currency/currency';
 import { centsToInputString, MAX_AMOUNT_CENTS, parseYuanToCents } from '../../../shared/money/money';
 
 export type SettleAmountOperator = '+' | '-';
@@ -39,8 +40,9 @@ function currentOperand(expr: string): string {
 export function applySettleAmountKey(
   expr: string,
   key: SettleAmountKey,
-  options: { allowLeadingNegative: boolean }
+  options: { allowLeadingNegative: boolean; currency?: CurrencyCode }
 ): string {
+  const decimals = getCurrencyDecimals(options.currency ?? 'CNY');
   if (key === 'backspace') {
     return expr.slice(0, -1);
   }
@@ -58,7 +60,7 @@ export function applySettleAmountKey(
   const operand = currentOperand(expr);
 
   if (key === '.') {
-    if (operand.includes('.')) {
+    if (decimals === 0 || operand.includes('.')) {
       return expr;
     }
     return `${expr}${operand === '' ? '0.' : '.'}`;
@@ -66,7 +68,7 @@ export function applySettleAmountKey(
 
   const [intPart = '', decPart] = operand.split('.');
   if (decPart !== undefined) {
-    return decPart.length >= 2 ? expr : `${expr}${key}`;
+    return decPart.length >= decimals ? expr : `${expr}${key}`;
   }
   if (intPart === '0') {
     return `${expr.slice(0, -1)}${key}`;
@@ -87,7 +89,10 @@ export function hasPendingSettleOperation(expr: string): boolean {
 /**
  * 将平账表达式求值为整数「分」（允许 0 与负数）；空串、仅负号或越界返回 null。
  */
-export function evaluateSettleAmountExpression(expr: string): number | null {
+export function evaluateSettleAmountExpression(
+  expr: string,
+  currency: CurrencyCode = 'CNY'
+): number | null {
   let trimmed = expr.trim();
   if (trimmed === '' || trimmed === '-' || trimmed === '+') {
     return null;
@@ -119,7 +124,7 @@ export function evaluateSettleAmountExpression(expr: string): number | null {
     } else if (token === '-') {
       sign = -1;
     } else {
-      const cents = parseYuanToCents(token);
+      const cents = parseYuanToCents(token, currency);
       if (cents === null) {
         return null;
       }
@@ -136,10 +141,10 @@ export function evaluateSettleAmountExpression(expr: string): number | null {
 /**
  * 将求值结果（分）回写为可继续编辑的表达式文本（支持 0 与负数）。
  */
-export function centsToSettleExpression(cents: number): string {
+export function centsToSettleExpression(cents: number, currency: CurrencyCode = 'CNY'): string {
   if (cents === 0) {
     return '0';
   }
-  const absText = centsToInputString(Math.abs(cents));
+  const absText = centsToInputString(Math.abs(cents), currency);
   return cents < 0 ? `-${absText}` : absText;
 }

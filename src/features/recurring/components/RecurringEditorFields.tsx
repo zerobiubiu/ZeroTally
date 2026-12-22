@@ -1,5 +1,6 @@
 import React from 'react';
 import { Keyboard, Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { hapticLight } from '../../../shared/haptics/haptics';
 import { truncateExcessDecimalsInput } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
@@ -10,9 +11,11 @@ import { formatCategoryDisplayPath } from '../../categories/components/CategoryP
 import type { Category } from '../../categories/types';
 import type {
   MortgageRepaymentMethod,
+  RecurringDeductMode,
   RecurringFrequency,
   RecurringPlanKind,
 } from '../types';
+import { RecurringDeductOrderSection } from './RecurringDeductOrderSection';
 
 const KIND_OPTIONS: readonly { value: RecurringPlanKind; label: string }[] = [
   { value: 'fixed_expense', label: '固定支出' },
@@ -48,6 +51,10 @@ export interface RecurringEditorFieldsProps {
   dueDayText: string;
   accountLabel: string;
   selectedAccount: Account | null;
+  baseCurrency: CurrencyCode;
+  deductMode: RecurringDeductMode;
+  orderedAccounts: readonly Account[];
+  canAddFallbackAccount: boolean;
   selectedCategory: Category | null;
   categories: readonly Category[];
   categoryId: string | null;
@@ -65,7 +72,11 @@ export interface RecurringEditorFieldsProps {
   onChangeMonthsText: (value: string) => void;
   onChangeStatementDayText: (value: string) => void;
   onChangeDueDayText: (value: string) => void;
+  onChangeDeductMode: (mode: RecurringDeductMode) => void;
   onOpenAccountPicker: () => void;
+  onOpenAddFallbackPicker: () => void;
+  onMoveDeductAccount: (index: number, direction: -1 | 1) => void;
+  onRemoveDeductAccount: (index: number) => void;
   onOpenCategoryPicker: () => void;
   onChangeAutoPost: (value: boolean) => void;
   onChangeNote: (value: string) => void;
@@ -86,6 +97,10 @@ export function RecurringEditorFields({
   dueDayText,
   accountLabel,
   selectedAccount,
+  baseCurrency,
+  deductMode,
+  orderedAccounts,
+  canAddFallbackAccount,
   selectedCategory,
   categories,
   categoryId,
@@ -103,12 +118,19 @@ export function RecurringEditorFields({
   onChangeMonthsText,
   onChangeStatementDayText,
   onChangeDueDayText,
+  onChangeDeductMode,
   onOpenAccountPicker,
+  onOpenAddFallbackPicker,
+  onMoveDeductAccount,
+  onRemoveDeductAccount,
   onOpenCategoryPicker,
   onChangeAutoPost,
   onChangeNote,
 }: RecurringEditorFieldsProps): React.JSX.Element {
   const { theme } = useTheme();
+  const isManualDeduct =
+    (kind === 'fixed_expense' || kind === 'mortgage') && deductMode === 'manual';
+  const currency = normalizeCurrencyCode(selectedAccount?.currency ?? baseCurrency);
 
   return (
     <>
@@ -177,12 +199,12 @@ export function RecurringEditorFields({
           <View style={styles.twoCol}>
             <View style={styles.flex}>
               <Text style={[styles.label, { color: theme.colors.textMuted }]}>
-                {kind === 'salary' ? '基准月薪（元）' : '固定金额（元）'}
+                {kind === 'salary' ? `基准月薪（${currency}）` : `固定金额（${currency}）`}
               </Text>
               <TextInput
                 accessibilityLabel="金额"
                 value={amountText}
-                onChangeText={(t) => onChangeAmountText(truncateExcessDecimalsInput(t))}
+                onChangeText={(t) => onChangeAmountText(truncateExcessDecimalsInput(t, currency))}
                 inputMode="decimal"
                 keyboardType="decimal-pad"
                 placeholder="0.00"
@@ -306,11 +328,15 @@ export function RecurringEditorFields({
 
           <View style={styles.twoCol}>
             <View style={styles.flex}>
-              <Text style={[styles.label, { color: theme.colors.textMuted }]}>剩余本金（元）</Text>
+              <Text style={[styles.label, { color: theme.colors.textMuted }]}>
+                剩余本金（{currency}）
+              </Text>
               <TextInput
                 accessibilityLabel="剩余本金"
                 value={principalText}
-                onChangeText={(t) => onChangePrincipalText(truncateExcessDecimalsInput(t))}
+                onChangeText={(t) =>
+                  onChangePrincipalText(truncateExcessDecimalsInput(t, currency))
+                }
                 inputMode="decimal"
                 keyboardType="decimal-pad"
                 placeholder="如 800000"
@@ -415,38 +441,53 @@ export function RecurringEditorFields({
         </View>
       ) : null}
 
-      <View>
-        <Text style={[styles.label, { color: theme.colors.textMuted }]}>{accountLabel}</Text>
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`选择${accountLabel}`}
-          onPress={() => {
-            Keyboard.dismiss();
-            hapticLight();
-            onOpenAccountPicker();
-          }}
-          style={({ pressed }) => [
-            styles.selectorRow,
-            { backgroundColor: theme.colors.surfaceGrouped, borderRadius: 10 },
-            pressed && { opacity: theme.opacity.pressed },
-          ]}
-        >
-          <Text
-            numberOfLines={1}
-            style={{
-              flex: 1,
-              color: selectedAccount ? theme.colors.text : theme.colors.placeholder,
-              fontSize: 14,
-              fontWeight: selectedAccount ? theme.fontWeight.semibold : theme.fontWeight.regular,
+      {kind === 'fixed_expense' || kind === 'mortgage' ? (
+        <RecurringDeductOrderSection
+          accountLabel={accountLabel}
+          deductMode={deductMode}
+          selectedAccount={selectedAccount}
+          orderedAccounts={orderedAccounts}
+          canAddMore={canAddFallbackAccount}
+          onChangeMode={onChangeDeductMode}
+          onOpenSinglePicker={onOpenAccountPicker}
+          onOpenAddFallbackPicker={onOpenAddFallbackPicker}
+          onMove={onMoveDeductAccount}
+          onRemove={onRemoveDeductAccount}
+        />
+      ) : (
+        <View>
+          <Text style={[styles.label, { color: theme.colors.textMuted }]}>{accountLabel}</Text>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`选择${accountLabel}`}
+            onPress={() => {
+              Keyboard.dismiss();
+              hapticLight();
+              onOpenAccountPicker();
             }}
+            style={({ pressed }) => [
+              styles.selectorRow,
+              { backgroundColor: theme.colors.surfaceGrouped, borderRadius: 10 },
+              pressed && { opacity: theme.opacity.pressed },
+            ]}
           >
-            {selectedAccount
-              ? `${selectedAccount.name}${selectedAccount.isArchived ? '（已归档）' : ''}`
-              : '请选择账户'}
-          </Text>
-          <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
-        </Pressable>
-      </View>
+            <Text
+              numberOfLines={1}
+              style={{
+                flex: 1,
+                color: selectedAccount ? theme.colors.text : theme.colors.placeholder,
+                fontSize: 14,
+                fontWeight: selectedAccount ? theme.fontWeight.semibold : theme.fontWeight.regular,
+              }}
+            >
+              {selectedAccount
+                ? `${selectedAccount.name}${selectedAccount.isArchived ? '（已归档）' : ''}`
+                : '请选择账户'}
+            </Text>
+            <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
+          </Pressable>
+        </View>
+      )}
 
       {kind !== 'credit_card' ? (
         <View>
@@ -491,19 +532,22 @@ export function RecurringEditorFields({
       ) : null}
 
       {kind !== 'credit_card' ? (
-        <View style={styles.switchRow}>
+        <View style={[styles.switchRow, isManualDeduct && { opacity: theme.opacity.disabled }]}>
           <View style={styles.flex}>
             <Text style={{ color: theme.colors.text, fontSize: 14, fontWeight: '600' }}>
               到期自动入账
             </Text>
             <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
-              {kind === 'salary'
-                ? '如常有提前/延时或扣款，建议关闭并改用手动发薪确认'
-                : '启动应用检测到达触发日后自动记入账本（同周期不重复）'}
+              {isManualDeduct
+                ? '每次手动选户模式不支持自动入账，到期请手动入账并选户'
+                : kind === 'salary'
+                  ? '如常有提前/延时或扣款，建议关闭并改用手动发薪确认'
+                  : '启动应用检测到达触发日后自动记入账本（同周期不重复）'}
             </Text>
           </View>
           <Switch
-            value={autoPost}
+            value={isManualDeduct ? false : autoPost}
+            disabled={isManualDeduct}
             onValueChange={onChangeAutoPost}
             trackColor={{ false: theme.colors.chipInactive, true: theme.colors.action }}
             thumbColor={theme.colors.surfaceRaised}

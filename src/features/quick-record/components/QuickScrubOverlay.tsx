@@ -6,6 +6,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { Animated, StyleSheet, Text, View } from 'react-native';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
@@ -56,13 +57,14 @@ export function QuickScrubOverlay({
 
   const sign = scrub.item.type === 'expense' ? '-' : '+';
   const amountColor = scrub.item.type === 'expense' ? theme.colors.expense : theme.colors.income;
-  const rawFormattedAmount = `${sign}${formatCentsToYuan(scrub.amountCents)}`;
+  const currency = normalizeCurrencyCode(scrub.currency ?? scrub.item.currency);
+  const rawFormattedAmount = `${sign}${formatCentsToYuan(scrub.amountCents, currency)}`;
   // 主动上下滑调金额时实时显示数字便于精确调整；静态悬停/切账户态遵循隐私隐藏
   const formattedAmount =
     scrub.axis === 'amount'
       ? rawFormattedAmount
       : maskSensitiveAmount(rawFormattedAmount, amountsHidden);
-  const stepText = formatCentsToYuan(scrub.stepCents);
+  const stepText = formatCentsToYuan(scrub.stepCents, currency);
 
   const scale = anim.interpolate({
     inputRange: [0, 1],

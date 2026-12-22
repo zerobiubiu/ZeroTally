@@ -78,8 +78,8 @@ export function buildTransactionSearchWhere(filter: TransactionSearchFilter): {
     params.push(endDate);
   }
 
-  // 区间匹配明细显示的金额大小；退款流水本身始终按到账额检索。
-  const amount = "CASE WHEN t.type = 'expense' THEN ABS(t.expense_cents) ELSE t.amount_cents END";
+  // 区间匹配按基准币口径检索：支出用视图净额，其余类型用交易基准币折算额。
+  const amount = "CASE WHEN t.type = 'expense' THEN ABS(t.expense_cents) ELSE t.base_amount_minor END";
   if (
     typeof filter.minAmountCents === 'number' &&
     Number.isSafeInteger(filter.minAmountCents) &&

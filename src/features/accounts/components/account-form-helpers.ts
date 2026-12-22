@@ -1,3 +1,4 @@
+import type { CurrencyCode } from '../../../shared/currency/currency';
 import { parseSignedYuanToCents, parseYuanToCents } from '../../../shared/money/money';
 import type { StatementDayRule } from '../types';
 
@@ -32,6 +33,7 @@ export interface AccountExtraInfoDraft {
   depositStartDate: string;
   counterparty: string;
   reminderDaysBefore: number;
+  currency?: CurrencyCode;
 }
 
 function parseDayOfMonth(raw: string, label: string): number | null {
@@ -55,9 +57,9 @@ export function parseAccountFormExtraInfo(
   try {
     let creditLimitCents: number | null = null;
     if (draft.isCreditTemplate && draft.creditLimitInput.trim()) {
-      const parsed = parseYuanToCents(draft.creditLimitInput.trim());
+      const parsed = parseYuanToCents(draft.creditLimitInput.trim(), draft.currency ?? 'CNY');
       if (parsed === null) {
-        throw new Error('信用额度格式无效（最多两位小数）');
+        throw new Error('信用额度格式无效或超出该币种小数位');
       }
       creditLimitCents = parsed;
     }
@@ -112,22 +114,23 @@ export function parseAccountFormExtraInfo(
  */
 export function parseAccountInitialBalanceCents(
   initialInput: string,
-  isLiability: boolean
+  isLiability: boolean,
+  currency: CurrencyCode = 'CNY'
 ): { ok: true; cents: number } | { ok: false; message: string } {
   const trimmedInitial = initialInput.trim();
   if (!trimmedInitial) {
     return { ok: true, cents: 0 };
   }
   if (isLiability) {
-    const debtCents = parseYuanToCents(trimmedInitial);
+    const debtCents = parseYuanToCents(trimmedInitial, currency);
     if (debtCents === null) {
-      return { ok: false, message: '待还欠款须为非负数字（最多两位小数）' };
+      return { ok: false, message: '待还欠款须为非负数字且符合该币种小数位' };
     }
     return { ok: true, cents: debtCents === 0 ? 0 : -debtCents };
   }
-  const parsed = parseSignedYuanToCents(trimmedInitial);
+  const parsed = parseSignedYuanToCents(trimmedInitial, currency);
   if (parsed === null) {
-    return { ok: false, message: '初始余额格式无效（最多两位小数）' };
+    return { ok: false, message: '初始余额格式无效或超出该币种小数位' };
   }
   return { ok: true, cents: parsed };
 }

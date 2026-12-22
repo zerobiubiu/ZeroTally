@@ -1,6 +1,7 @@
 /**
  * 资产与负债账户领域类型定义
  */
+import type { CurrencyCode } from '../../shared/currency/currency';
 import { ALL_ACCOUNT_CATALOG_ICONS } from '../../shared/ui/icon-catalog';
 
 export type AccountKind = 'asset' | 'liability';
@@ -46,6 +47,8 @@ export interface Account {
   templateType: AccountTemplateType;
   /** 模板下细分子类型（创建后锁定，与 templateType 匹配） */
   category: AccountCategory;
+  /** 账户资产结算货币（账户内余额、限额与流水原币均以该币种最小单位计；缺省兼容 CNY） */
+  currency?: CurrencyCode;
   /**
    * 账户净余额（单位：分）
    * 资产账户通常 >= 0；负债账户欠款以负数表示（如欠 500 元为 -50000）
@@ -95,8 +98,10 @@ export interface CreateAccountInput {
   /** 模板类型；缺省按子类型映射推导（兼容旧调用） */
   templateType?: AccountTemplateType;
   category: AccountCategory;
-  /** 账户初始净余额（单位：分；负债欠款应传入负数） */
+  /** 账户初始净余额（账户结算货币最小单位；负债欠款应传入负数） */
   initialBalanceCents: number;
+  /** 账户结算货币；新建缺省使用当前账本基准货币 */
+  currency?: CurrencyCode;
   includeInNetWorth?: boolean;
   includeInTotalAssets?: boolean;
   isSelectable?: boolean;
@@ -122,6 +127,8 @@ export interface CreateAccountInput {
 /** 编辑输入：模板类型与子类型创建后锁定，不在编辑范围内 */
 export interface UpdateAccountInput {
   name: string;
+  /** 账户结算货币；缺省保持原值（仅无流水且余额为 0 时允许变更） */
+  currency?: CurrencyCode;
   includeInNetWorth: boolean;
   includeInTotalAssets: boolean;
   isSelectable: boolean;

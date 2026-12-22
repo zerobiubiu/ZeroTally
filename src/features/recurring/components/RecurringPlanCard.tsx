@@ -1,11 +1,14 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { hapticLight } from '../../../shared/haptics/haptics';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
 import type { Account } from '../../accounts/types';
+import { useCurrency } from '../../currency';
 import { maskSensitiveAmount } from '../../security/rules';
+import { formatDeductOrderSummary } from '../deduct-order-rules';
 import { computeNextMortgageInstallment } from '../mortgage-rules';
 import { computeCreditCardCycleStatus, getPeriodKeyForDate } from '../rules';
 import type { RecurringPlan, RecurringPlanKind } from '../types';
@@ -27,6 +30,7 @@ const FREQ_LABEL = {
 export interface RecurringPlanCardProps {
   plan: RecurringPlan;
   account: Account | undefined;
+  accountsById?: ReadonlyMap<string, Account>;
   todayIso: string;
   amountsHidden: boolean;
   postingPlanId: string | null;
@@ -43,6 +47,7 @@ export interface RecurringPlanCardProps {
 export function RecurringPlanCard({
   plan,
   account,
+  accountsById,
   todayIso,
   amountsHidden,
   postingPlanId,
@@ -56,6 +61,9 @@ export function RecurringPlanCard({
   onRequestDelete,
 }: RecurringPlanCardProps): React.JSX.Element {
   const { theme } = useTheme();
+  const { baseCurrency } = useCurrency();
+  const currency = normalizeCurrencyCode(account?.currency ?? baseCurrency);
+  const fmt = (cents: number): string => formatCentsToYuan(cents, currency);
   const currentPeriod = getPeriodKeyForDate(todayIso, plan.frequency);
   const postedThisPeriod = plan.lastPostedPeriod === currentPeriod;
 
@@ -118,8 +126,16 @@ export function RecurringPlanCard({
             {plan.kind === 'credit_card' && plan.creditCard
               ? `${account?.name ?? '未绑定账户'} · 账单日 ${plan.creditCard.statementDay} 日 · 还款日 ${plan.creditCard.dueDay} 日`
               : plan.kind === 'mortgage' && plan.mortgage
-                ? `${plan.mortgage.method === 'equal_installment' ? '等额本息' : '等额本金'} · 剩 ${plan.mortgage.remainingMonths} 期 · ${(plan.mortgage.annualRateBps / 100).toFixed(2)}% · 每月 ${plan.dayOfCycle} 日`
-                : `${FREQ_LABEL[plan.frequency]} ${plan.dayOfCycle} ${plan.frequency === 'weekly' ? '' : '日'} · ${account?.name ?? '未选账户'}${plan.autoPost ? ' · 自动入账' : ''}`}
+                ? `${plan.mortgage.method === 'equal_installment' ? '等额本息' : '等额本金'} · 剩 ${plan.mortgage.remainingMonths} 期 · ${(plan.mortgage.annualRateBps / 100).toFixed(2)}% · 每月 ${plan.dayOfCycle} 日${
+                    (plan.deductMode === 'ordered' || plan.deductMode === 'manual') && accountsById
+                      ? ` · ${formatDeductOrderSummary(plan, accountsById)}`
+                      : ''
+                  }`
+                : `${FREQ_LABEL[plan.frequency]} ${plan.dayOfCycle} ${plan.frequency === 'weekly' ? '' : '日'} · ${
+                    accountsById
+                      ? formatDeductOrderSummary(plan, accountsById)
+                      : (account?.name ?? '未选账户')
+                  }${plan.autoPost && plan.deductMode !== 'manual' ? ' · 自动入账' : ''}`}
           </Text>
         </View>
 
@@ -141,13 +157,13 @@ export function RecurringPlanCard({
           >
             {plan.kind === 'mortgage'
               ? mortgageNext
-                ? maskSensitiveAmount(formatCentsToYuan(mortgageNext.paymentCents), amountsHidden)
+                ? maskSensitiveAmount(fmt(mortgageNext.paymentCents), amountsHidden)
                 : '已结清'
               : plan.kind === 'credit_card'
-                ? maskSensitiveAmount(formatCentsToYuan(creditDebtCents), amountsHidden)
+                ? maskSensitiveAmount(fmt(creditDebtCents), amountsHidden)
                 : plan.kind === 'salary'
-                  ? maskSensitiveAmount(`+${formatCentsToYuan(plan.amountCents)}`, amountsHidden)
-                  : maskSensitiveAmount(formatCentsToYuan(plan.amountCents), amountsHidden)}
+                  ? maskSensitiveAmount(`+${fmt(plan.amountCents)}`, amountsHidden)
+                  : maskSensitiveAmount(fmt(plan.amountCents), amountsHidden)}
           </Text>
           <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
             {plan.kind === 'mortgage'
@@ -173,13 +189,10 @@ export function RecurringPlanCard({
             ]}
           >
             剩本金{' '}
-            {maskSensitiveAmount(
-              formatCentsToYuan(plan.mortgage.remainingPrincipalCents),
-              amountsHidden,
-            )}{' '}
+            {maskSensitiveAmount(fmt(plan.mortgage.remainingPrincipalCents), amountsHidden)}{' '}
             · 下期本金{' '}
-            {maskSensitiveAmount(formatCentsToYuan(mortgageNext.principalCents), amountsHidden)} +
-            利息 {maskSensitiveAmount(formatCentsToYuan(mortgageNext.interestCents), amountsHidden)}
+            {maskSensitiveAmount(fmt(mortgageNext.principalCents), amountsHidden)} +
+            利息 {maskSensitiveAmount(fmt(mortgageNext.interestCents), amountsHidden)}
             {plan.lastPostedDate ? ` · 上次入账 ${plan.lastPostedDate}` : ''}
           </Text>
           <Pressable

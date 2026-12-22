@@ -1,4 +1,5 @@
 import type { SqlExecutor } from '../../db/types';
+import { normalizeCurrencyCode } from '../../shared/currency/currency';
 import { buildTransactionSearchWhere, normalizeSearchPagination } from './search-rules';
 import type {
   AdjustmentKind,
@@ -14,6 +15,10 @@ interface TransactionRow {
   id: string;
   type: TransactionType;
   amount_cents: number;
+  currency: string;
+  exchange_rate: number;
+  base_amount_minor: number;
+  to_amount_minor: number | null;
   category_id: string | null;
   account_id: string;
   to_account_id: string | null;
@@ -41,7 +46,10 @@ interface TransactionJoinRow extends TransactionRow {
   category_parent_color: string | null;
   account_name: string;
   to_account_name: string | null;
+  account_currency: string;
+  to_account_currency: string | null;
   refunded_cents: number;
+  refunded_base_minor: number;
   offset_refunds: number;
   refund_of_occurred_on: string | null;
 }
@@ -70,6 +78,10 @@ function mapTransactionRow(row: TransactionRow): Transaction {
     id: row.id,
     type: row.type,
     amountCents: row.amount_cents,
+    currency: normalizeCurrencyCode(row.currency),
+    exchangeRate: row.exchange_rate,
+    baseAmountMinor: row.base_amount_minor,
+    toAmountMinor: row.to_amount_minor,
     categoryId: row.category_id,
     accountId: row.account_id,
     toAccountId: row.to_account_id,
@@ -100,7 +112,12 @@ function mapTransactionJoinRow(row: TransactionJoinRow): TransactionListItem {
     categoryParentColor: row.category_parent_color,
     accountName: row.account_name,
     toAccountName: row.to_account_name,
+    accountCurrency: normalizeCurrencyCode(row.account_currency),
+    toAccountCurrency: row.to_account_currency
+      ? normalizeCurrencyCode(row.to_account_currency)
+      : null,
     refundedCents: row.refunded_cents,
+    refundedBaseMinor: row.refunded_base_minor ?? 0,
     offsetRefunds: row.offset_refunds === 1,
     refundOfOccurredOn: row.refund_of_occurred_on ?? null,
   };
@@ -111,6 +128,10 @@ SELECT
   t.id,
   t.type,
   t.amount_cents,
+  t.currency,
+  t.exchange_rate,
+  t.base_amount_minor,
+  t.to_amount_minor,
   t.category_id,
   t.account_id,
   t.to_account_id,
@@ -134,9 +155,12 @@ SELECT
   p.icon AS category_parent_icon,
   p.color AS category_parent_color,
   a1.name AS account_name,
+  a1.currency AS account_currency,
   a2.name AS to_account_name,
+  a2.currency AS to_account_currency,
   ro.occurred_on AS refund_of_occurred_on,
   t.refunded_cents,
+  t.refunded_base_minor,
   t.offset_refunds
 FROM ledger_transactions t
 LEFT JOIN categories c ON c.id = t.category_id
@@ -234,8 +258,8 @@ export async function summarizeTransactionsByDateRange(
        COUNT(*) AS total_count,
        SUM(expense_cents) AS expense_cents,
        SUM(income_cents) AS income_cents,
-       SUM(CASE WHEN type = 'transfer' THEN amount_cents ELSE 0 END) AS transfer_cents,
-       SUM(CASE WHEN type = 'refund' THEN amount_cents ELSE 0 END) AS refund_cents
+       SUM(CASE WHEN type = 'transfer' THEN base_amount_minor ELSE 0 END) AS transfer_cents,
+       SUM(CASE WHEN type = 'refund' THEN base_amount_minor ELSE 0 END) AS refund_cents
      FROM ledger_transactions
      ${whereSql}`,
     params
@@ -339,10 +363,10 @@ export async function searchTransactionsPage(
   const summaryRow = await db.getFirst<SearchSummaryRow>(
     `SELECT
        COUNT(*) AS total_count,
-       SUM(CASE WHEN t.type = 'expense' THEN t.amount_cents ELSE 0 END) AS original_expense_cents,
+       SUM(CASE WHEN t.type = 'expense' THEN t.base_amount_minor ELSE 0 END) AS original_expense_cents,
        SUM(t.expense_cents) AS expense_cents,
        SUM(t.income_cents) AS income_cents,
-       SUM(CASE WHEN t.type = 'refund' THEN t.amount_cents ELSE 0 END) AS refund_cents
+       SUM(CASE WHEN t.type = 'refund' THEN t.base_amount_minor ELSE 0 END) AS refund_cents
      FROM ledger_transactions t
      LEFT JOIN categories c ON c.id = t.category_id
      LEFT JOIN categories p ON p.id = c.parent_id

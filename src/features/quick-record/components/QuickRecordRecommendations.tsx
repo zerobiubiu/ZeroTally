@@ -1,10 +1,12 @@
 /**
- * 快捷记账「常用推荐」紧凑列表区：
- * - 展示未被自定义模板覆盖的高频消费模式（最多 2 行），支持一秒入账、3 秒圆环撤销与一键「常驻」
+ * 快捷记账「常用推荐 / 推荐模板」紧凑列表区：
+ * - 有历史高频时展示未被自定义模板覆盖的常用推荐；冷启动无高频时展示推荐模板（最多 2 行）
+ * - 支持一秒入账、3 秒圆环撤销与一键「常驻」
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Pressable as GesturePressable } from 'react-native-gesture-handler';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
@@ -41,6 +43,8 @@ export function QuickRecordRecommendations({
     return null;
   }
 
+  const isStarter = recommendations.every((rec) => rec.source === 'suggested');
+
   return (
     <View
       style={[
@@ -61,13 +65,13 @@ export function QuickRecordRecommendations({
           marginBottom: 6,
         }}
       >
-        常用推荐
+        {isStarter ? '推荐模板' : '常用推荐'}
       </Text>
       {recommendations.slice(0, 2).map((rec) => {
         const undo = undoCards[rec.id];
         const sign = rec.type === 'expense' ? '-' : '+';
         const formattedAmount = maskSensitiveAmount(
-          `${sign}${formatCentsToYuan(rec.amountCents)}`,
+          `${sign}${formatCentsToYuan(rec.amountCents, normalizeCurrencyCode(rec.currency))}`,
           amountsHidden
         );
         return (

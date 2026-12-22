@@ -6,6 +6,7 @@
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, Easing, StyleSheet, Text, View } from 'react-native';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
@@ -170,7 +171,7 @@ export function QuickRadialOverlay({
                 ]}
               >
                 {maskSensitiveAmount(
-                  `${activeItem.type === 'expense' ? '-' : '+'}${formatCentsToYuan(activeItem.amountCents)}`,
+                  `${activeItem.type === 'expense' ? '-' : '+'}${formatCentsToYuan(activeItem.amountCents, normalizeCurrencyCode(activeItem.currency))}`,
                   amountsHidden
                 )}
               </Text>

@@ -11,6 +11,7 @@ import {
   shiftMonthKey,
 } from '../../../shared/date/date';
 import { hapticLight } from '../../../shared/haptics/haptics';
+import { useCurrency } from '../../currency';
 import { truncateExcessDecimalsInput } from '../../../shared/money/money';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import { Button } from '../../../shared/ui/Button';
@@ -53,6 +54,7 @@ export function SearchFilterSheet({
 }): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const { baseCurrency } = useCurrency();
   const sheetRef = useRef<BottomSheetHandle>(null);
 
   const [prevVisible, setPrevVisible] = useState(false);
@@ -238,13 +240,13 @@ export function SearchFilterSheet({
 
         <View>
           <Text style={[styles.sheetSectionLabel, { color: theme.colors.textMuted }]}>
-            金额范围（元）
+            金额范围（{baseCurrency}）
           </Text>
           <View style={styles.rangeRow}>
             <TextInput
               accessibilityLabel="最小金额"
               value={draftMinYuan}
-              onChangeText={(t) => setDraftMinYuan(truncateExcessDecimalsInput(t))}
+              onChangeText={(t) => setDraftMinYuan(truncateExcessDecimalsInput(t, baseCurrency))}
               inputMode="decimal"
               keyboardType="decimal-pad"
               placeholder="最低金额"
@@ -263,7 +265,7 @@ export function SearchFilterSheet({
             <TextInput
               accessibilityLabel="最大金额"
               value={draftMaxYuan}
-              onChangeText={(t) => setDraftMaxYuan(truncateExcessDecimalsInput(t))}
+              onChangeText={(t) => setDraftMaxYuan(truncateExcessDecimalsInput(t, baseCurrency))}
               inputMode="decimal"
               keyboardType="decimal-pad"
               placeholder="最高金额"

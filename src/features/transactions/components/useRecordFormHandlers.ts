@@ -4,7 +4,7 @@ import { buildCategoryTree } from '../../categories/rules';
 import type { Account } from '../../accounts/types';
 import type { Category } from '../../categories/types';
 import { hapticSelection } from '../../../shared/haptics/haptics';
-import { applyAmountKey, type AmountKey } from '../amount-expression';
+import type { AmountKey } from '../amount-expression';
 import {
   isAccountSelectableForTxType,
   resolveRememberedAccountId,
@@ -22,7 +22,9 @@ export interface UseRecordFormHandlersParams {
   setAccountId: React.Dispatch<React.SetStateAction<string>>;
   effectiveToAccountId: string;
   setToAccountId: React.Dispatch<React.SetStateAction<string>>;
-  setAmountExpr: React.Dispatch<React.SetStateAction<string>>;
+  onPressAmountKey: (key: AmountKey) => void;
+  /** 可选：宿主页覆写转账互换逻辑（用于同步双币种金额表达式与汇率方向） */
+  onSwapTransferAccounts?: () => void;
   categoryId: string | null;
   setCategoryId: (id: string | null) => void;
   setExpandedRootId: (id: string | null | undefined) => void;
@@ -47,7 +49,8 @@ export function useRecordFormHandlers({
   setAccountId,
   effectiveToAccountId,
   setToAccountId,
-  setAmountExpr,
+  onPressAmountKey,
+  onSwapTransferAccounts,
   setCategoryId,
   setExpandedRootId,
   setAccountLocked,
@@ -60,13 +63,14 @@ export function useRecordFormHandlers({
   formError,
   setFormError,
 }: UseRecordFormHandlersParams) {
-  const handleSwapTransferAccounts = () => {
+  const defaultSwapTransferAccounts = () => {
     if (!accountId || !effectiveToAccountId) return;
     const prevFrom = accountId;
     setAccountId(effectiveToAccountId);
     setToAccountId(prevFrom);
     setFormError(null);
   };
+  const handleSwapTransferAccounts = onSwapTransferAccounts ?? defaultSwapTransferAccounts;
 
   const handleSelectTxType = (nextType: RecordableTransactionType) => {
     Keyboard.dismiss();
@@ -142,7 +146,7 @@ export function useRecordFormHandlers({
   };
 
   const handlePressKey = (key: AmountKey) => {
-    setAmountExpr((prev) => applyAmountKey(prev, key));
+    onPressAmountKey(key);
     if (formError) setFormError(null);
   };
 

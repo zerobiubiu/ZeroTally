@@ -1,4 +1,5 @@
 import type { SqlExecutor } from '../../../db/types';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { getTodayIsoDate, shiftIsoDate } from '../../../shared/date/date';
 import { centsToInputString } from '../../../shared/money/money';
 import { ACCOUNT_USAGE_WINDOW_DAYS } from '../../accounts/rules/account-order-rules';
@@ -22,6 +23,8 @@ export interface RecordBootstrapResult {
   initialFields?: {
     txType: RecordableTransactionType;
     amountExpr?: string;
+    toAmountExpr?: string;
+    existingExchangeRate?: number | null;
     categoryId?: string | null;
     accountId: string;
     toAccountId: string;
@@ -85,9 +88,18 @@ export async function loadRecordBootstrap(
       existingTx.type !== 'repayment' &&
       existingTx.type !== 'adjustment'
     ) {
+      const sourceAccount = visibleAccounts.find((a) => a.id === existingTx.accountId);
+      const targetAccount = visibleAccounts.find((a) => a.id === existingTx.toAccountId);
+      const sourceCurrency = normalizeCurrencyCode(sourceAccount?.currency);
+      const targetCurrency = normalizeCurrencyCode(targetAccount?.currency ?? sourceCurrency);
       initialFields = {
         txType: existingTx.type,
-        amountExpr: centsToInputString(existingTx.amountCents),
+        amountExpr: centsToInputString(existingTx.amountCents, sourceCurrency),
+        toAmountExpr:
+          existingTx.type === 'transfer'
+            ? centsToInputString(existingTx.toAmountMinor ?? existingTx.amountCents, targetCurrency)
+            : undefined,
+        existingExchangeRate: existingTx.exchangeRate ?? null,
         categoryId: existingTx.categoryId,
         accountId: existingTx.accountId,
         toAccountId: existingTx.toAccountId ?? '',
@@ -125,9 +137,19 @@ export async function loadRecordBootstrap(
           visibleAccounts.find((a) => a.id === templateTx.toAccountId)?.id) ||
         visibleAccounts.find((a) => a.id !== copiedSource)?.id ||
         '';
+      const copiedSourceAccount = visibleAccounts.find((a) => a.id === copiedSource);
+      const copiedTargetAccount = visibleAccounts.find((a) => a.id === copiedTarget);
+      const copiedSourceCurrency = normalizeCurrencyCode(copiedSourceAccount?.currency);
+      const copiedTargetCurrency = normalizeCurrencyCode(
+        copiedTargetAccount?.currency ?? copiedSourceCurrency
+      );
       initialFields = {
         txType: templateTx.type,
-        amountExpr: centsToInputString(templateTx.amountCents),
+        amountExpr: centsToInputString(templateTx.amountCents, copiedSourceCurrency),
+        toAmountExpr:
+          templateTx.type === 'transfer'
+            ? centsToInputString(templateTx.toAmountMinor ?? templateTx.amountCents, copiedTargetCurrency)
+            : undefined,
         categoryId: copiedCategoryId,
         accountId: copiedSource,
         toAccountId: copiedTarget,

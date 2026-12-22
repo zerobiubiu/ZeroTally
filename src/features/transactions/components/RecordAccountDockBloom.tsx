@@ -1,46 +1,41 @@
 /**
- * 记一笔账户「上滑抬升 · 双向原地撑满全输入区（Plan A 共享卡片各归各位 FLIP）」叠加层：
- * - 外层 ExpandDockShell 仅动画 top/left/width/height/borderRadius，overflow hidden + collapsable=false
- * - 内层固定 dockWidth/dockHeight 并反向补偿 (shellLeft, shellTop)，所有卡片锁定在 DockRect 坐标系
- * - 激活瞬间抓取横滑 scrollX 与各卡实时矩形快照；共享卡 FLIP 飞入固定槽位，非共享卡错峰延迟浮现
- * - 未换卡收起保持快照原路飞回；点选新卡在收起前静默滚动底层横滑条并重算快照，落地零跳变
+ * 记一笔 / 转账 / 还款 / 快捷卡片账户展开层（方案 A：紧凑抬头 + 按大类分组 3 列白卡）：
+ * - 收起态横向账户条向上或向下滑动 >=8dp 均可跟手撑满底部输入区；
+ * - 展开后上下滑动仅自由滚动账户列表，绝不触发收起；
+ * - 仅通过点选任意账户、点击右上角关闭按钮、点击面板空白/卡缝/上方分类区或返回键收起（取消时保留原账户）。
  */
-import React, { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, type ComponentRef } from 'react';
 import {
   Animated,
   Pressable,
   ScrollView,
   StyleSheet,
+  Text,
   View,
   type LayoutChangeEvent,
   type ViewStyle,
 } from 'react-native';
-import {
-  GestureDetector,
-  useNativeGesture,
-  usePanGesture,
-  useSimultaneousGestures,
-} from 'react-native-gesture-handler';
+import { GestureDetector, usePanGesture } from 'react-native-gesture-handler';
 import { useTheme } from '../../../theme/theme-context';
-import type { Account } from '../../accounts/types';
+import { groupForTemplate } from '../../accounts/rules';
+import { ACCOUNT_GROUP_METAS, type Account } from '../../accounts/types';
 import type { LeadingAccountOption } from './RecordKeypadAccountCard';
 import { RecordAccountDockCard, type DockAccountItem } from './RecordAccountDockCard';
-import { RecordAccountDockFlipCards } from './RecordAccountDockFlipCards';
+import { RecordAccountPanelHeader } from './RecordAccountPanelHeader';
 import {
   DOCK_BLOOM_BG_FADE_END,
   DOCK_BLOOM_CARD_HEIGHT,
+  DOCK_BLOOM_COLUMN_GAP,
   DOCK_BLOOM_FEATHER_WIDTH,
+  DOCK_BLOOM_PADDING_BOTTOM,
+  DOCK_BLOOM_PADDING_X,
   DOCK_BLOOM_RADIUS,
-  DOCK_BLOOM_SHELL_FADE_END,
-  DOCK_BLOOM_SHELL_FADE_START,
+  DOCK_BLOOM_ROW_GAP,
   DOCK_BLOOM_STRIP_LEFT,
   DOCK_BLOOM_WIDTH_PROGRESS_END,
-  captureDockBloomSnapshot,
-  computeDockBloomContentHeight,
   computeDockSelectedScrollX,
   type DockAccountLayout,
   type DockBloomGeometry,
-  type DockBloomSnapshot,
 } from './record-account-expand-rules';
 
 export interface RecordAccountDockBloomProps {
@@ -61,6 +56,12 @@ export interface RecordAccountDockBloomProps {
   onSelectCollapsed: (id: string) => void;
   onSelectExpandedAccount: (id: string) => void;
   onRequestClose: () => void;
+}
+
+interface DockAccountGroup {
+  key: string;
+  label: string;
+  items: DockAccountItem[];
 }
 
 function hexToRgba(hex: string, alpha: number): string {
@@ -111,18 +112,15 @@ export function RecordAccountDockBloom({
   const gridScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const scrollOffsetXRef = useRef(0);
   const scrollContentWidthRef = useRef(0);
-  const gridScrollYRef = useRef(0);
-  const downAbortedRef = useRef(false);
   const accountLayoutsRef = useRef<Record<string, { x: number; width: number }>>({});
+  const blankTouchStartRef = useRef<{ x: number; y: number } | null>(null);
   const selectingRef = useRef(false);
   const pickTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const settledOpenRef = useRef(settledOpen);
-  const [snapshot, setSnapshot] = useState<DockBloomSnapshot | null>(null);
 
   useEffect(() => {
     settledOpenRef.current = settledOpen;
     if (!settledOpen) {
-      gridScrollYRef.current = 0;
       gridScrollRef.current?.scrollTo({ y: 0, animated: false });
     }
   }, [settledOpen]);
@@ -150,6 +148,41 @@ export function RecordAccountDockBloom({
       list.push({ kind: 'account', id: account.id, account });
     }
     return list;
+  }, [accounts, leadingAccountOption]);
+
+  const groupedItems = useMemo<DockAccountGroup[]>(() => {
+    const out: DockAccountGroup[] = [];
+    if (leadingAccountOption) {
+      out.push({
+        key: 'leading',
+        label: '其他方式',
+        items: [
+          {
+            kind: 'leading',
+            id: leadingAccountOption.id,
+            option: leadingAccountOption,
+          },
+        ],
+      });
+    }
+    const bucket = new Map<string, DockAccountItem[]>();
+    for (const meta of ACCOUNT_GROUP_METAS) {
+      bucket.set(meta.value, []);
+    }
+    for (const account of accounts) {
+      const key = groupForTemplate(account.templateType);
+      const list = bucket.get(key);
+      if (list) {
+        list.push({ kind: 'account', id: account.id, account });
+      }
+    }
+    for (const meta of ACCOUNT_GROUP_METAS) {
+      const groupList = bucket.get(meta.value) ?? [];
+      if (groupList.length > 0) {
+        out.push({ key: meta.value, label: meta.label, items: groupList });
+      }
+    }
+    return out;
   }, [accounts, leadingAccountOption]);
 
   const collectLayouts = useCallback((): DockAccountLayout[] => {
@@ -232,44 +265,20 @@ export function RecordAccountDockBloom({
         });
         scrollOffsetXRef.current = nextScrollX;
         collapsedScrollRef.current?.scrollTo({ x: nextScrollX, animated: false });
-        const nextSnapshot = captureDockBloomSnapshot({
-          layouts,
-          scrollX: nextScrollX,
-          geometry,
-          stripTop,
-        });
-        setSnapshot(nextSnapshot);
         onRequestClose();
       }, 70);
     },
-    [
-      settledOpen,
-      onSelectExpandedAccount,
-      collectLayouts,
-      geometry,
-      stripTop,
-      onRequestClose,
-    ]
+    [settledOpen, onSelectExpandedAccount, collectLayouts, geometry.collapsedWidth, onRequestClose]
   );
 
-  // 收起态向上拖动 >=8dp 锁定展开；激活瞬间抓取横滑快照（零 scrollX 特殊分支）
-  const expandUpPan = usePanGesture({
+  // 收起态上下拖动 >=8dp 均可锁定展开；横向滑动交给 ScrollView 不误触发
+  const expandVerticalPan = usePanGesture({
     enabled: !settledOpen && !noteFocused,
     disableReanimated: true,
     runOnJS: true,
-    activeOffsetY: -8,
+    activeOffsetY: [-8, 8],
     failOffsetX: [-8, 8],
     onActivate: () => {
-      const layouts = collectLayouts();
-      setSnapshot(
-        captureDockBloomSnapshot({
-          layouts,
-          scrollX: scrollOffsetXRef.current,
-          geometry,
-          stripTop,
-        })
-      );
-      gridScrollYRef.current = 0;
       gridScrollRef.current?.scrollTo({ y: 0, animated: false });
       onBeginDrag();
     },
@@ -284,64 +293,14 @@ export function RecordAccountDockBloom({
     },
   });
 
-  // 展开态向下拖动 >=8dp 跟手回缩；网格已向下滚动时交还原生 ScrollView
-  const nativeScrollGesture = useNativeGesture({ disableReanimated: true });
-  const downPan = usePanGesture({
-    enabled: active && !noteFocused,
-    disableReanimated: true,
-    runOnJS: true,
-    activeOffsetY: 8,
-    failOffsetX: [-16, 16],
-    onActivate: () => {
-      downAbortedRef.current = false;
-      if (geometry.canScroll && gridScrollYRef.current > 0.5) {
-        downAbortedRef.current = true;
-        return;
-      }
-      onBeginDrag(true);
-    },
-    onUpdate: (event) => {
-      if (downAbortedRef.current) {
-        return;
-      }
-      if (geometry.canScroll && gridScrollYRef.current > 0.5) {
-        downAbortedRef.current = true;
-        return;
-      }
-      onUpdateDrag(event.translationY);
-    },
-    onDeactivate: (event) => {
-      const aborted = downAbortedRef.current;
-      downAbortedRef.current = false;
-      onEndDrag(aborted ? 0 : event.velocityY);
-    },
-    onFinalize: () => {
-      downAbortedRef.current = false;
-      onEndDrag(0);
-    },
-  });
-  const gridScrollGesture = useSimultaneousGestures(downPan, nativeScrollGesture);
-  const activeGridGesture =
-    settledOpen && geometry.canScroll ? gridScrollGesture : downPan;
-
   const leftAnimated = progress.interpolate({
     inputRange: [0, DOCK_BLOOM_WIDTH_PROGRESS_END],
     outputRange: [DOCK_BLOOM_STRIP_LEFT, 0],
     extrapolate: 'clamp',
   });
-  const innerTranslateX = progress.interpolate({
-    inputRange: [0, DOCK_BLOOM_WIDTH_PROGRESS_END],
-    outputRange: [-DOCK_BLOOM_STRIP_LEFT, 0],
-    extrapolate: 'clamp',
-  });
   const topAnimated = progress.interpolate({
     inputRange: [0, 1],
     outputRange: [stripTop, 0],
-    extrapolate: 'clamp',
-  });
-  const innerTranslateY = progress.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-stripTop, 0],
     extrapolate: 'clamp',
   });
   const widthAnimated = progress.interpolate({
@@ -364,9 +323,19 @@ export function RecordAccountDockBloom({
     outputRange: [0, 1],
     extrapolate: 'clamp',
   });
-  const shellEdgeFadeOpacity = progress.interpolate({
-    inputRange: [DOCK_BLOOM_SHELL_FADE_START, DOCK_BLOOM_SHELL_FADE_END],
+  const stripOpacity = progress.interpolate({
+    inputRange: [0, 0.16],
     outputRange: [1, 0],
+    extrapolate: 'clamp',
+  });
+  const contentOpacity = progress.interpolate({
+    inputRange: [0.18, 0.85],
+    outputRange: [0, 1],
+    extrapolate: 'clamp',
+  });
+  const contentTranslateY = progress.interpolate({
+    inputRange: [0.18, 1],
+    outputRange: [12, 0],
     extrapolate: 'clamp',
   });
 
@@ -374,13 +343,16 @@ export function RecordAccountDockBloom({
     () => buildCollapsedFadeGradient(theme.colors.surface),
     [theme.colors.surface]
   );
-  const contentHeight = computeDockBloomContentHeight(geometry, stripTop);
+
+  // 向下取整避免 Android 浮点误差导致 3 列末卡意外折行
+  const gridCardWidth = Math.floor(geometry.cardWidth);
 
   return (
     <View pointerEvents="box-none" style={[StyleSheet.absoluteFill, styles.root]}>
-      {/* 收起态横向直选条：p=0 时显示；上滑接管后立即隐身，由叠加层卡片完全接管渲染 */}
-      <GestureDetector gesture={expandUpPan}>
-        <View
+      {/* 收起态横向直选条：上滑或下滑 >=8dp 均可展开，展开中快速淡出避免叠字 */}
+      <GestureDetector gesture={expandVerticalPan}>
+        <Animated.View
+          pointerEvents={active ? 'none' : 'auto'}
           style={[
             styles.collapsedViewport,
             {
@@ -388,7 +360,7 @@ export function RecordAccountDockBloom({
               top: stripTop,
               width: geometry.collapsedWidth,
               height: DOCK_BLOOM_CARD_HEIGHT,
-              opacity: active ? 0 : 1,
+              opacity: stripOpacity,
             },
           ]}
         >
@@ -438,10 +410,10 @@ export function RecordAccountDockBloom({
             pointerEvents="none"
             style={[styles.collapsedFade, { backgroundImage: fadeGradient }]}
           />
-        </View>
+        </Animated.View>
       </GestureDetector>
 
-      {/* 双向 ExpandDockShell：top/left/width/height/borderRadius 统一由 p 驱动，内部锁定 DockRect 坐标 */}
+      {/* 双向 ExpandDockShell：方案 A（紧凑抬头 + 按大类分组 3 列白卡），展开后自由上下滚动不收起 */}
       <Animated.View
         collapsable={false}
         pointerEvents={active ? 'auto' : 'none'}
@@ -467,77 +439,89 @@ export function RecordAccountDockBloom({
 
         <Animated.View
           style={[
-            styles.innerFixed,
+            styles.expandedInner,
             {
-              width: geometry.expandedWidth,
-              height: geometry.expandedHeight,
-              transform: [
-                { translateX: innerTranslateX },
-                { translateY: innerTranslateY },
-              ],
+              opacity: contentOpacity,
+              transform: [{ translateY: contentTranslateY }],
             },
           ]}
         >
-          <GestureDetector gesture={activeGridGesture}>
-            <ScrollView
-              ref={gridScrollRef}
-              style={StyleSheet.absoluteFill}
-              showsVerticalScrollIndicator={false}
-              bounces={false}
-              overScrollMode="never"
-              scrollEnabled={settledOpen && geometry.canScroll}
-              scrollEventThrottle={16}
-              onScroll={(event) => {
-                gridScrollYRef.current = Math.max(
-                  0,
-                  event.nativeEvent.contentOffset.y
-                );
-              }}
-              contentContainerStyle={{
-                width: geometry.expandedWidth,
-                height: contentHeight,
-              }}
-            >
-              <View
-                style={{
-                  width: geometry.expandedWidth,
-                  height: contentHeight,
-                }}
-              >
-                {/* 空白区透明点击层：位于卡片下方，覆盖卡缝、四周内边距与底部灰底空白 */}
-                <Pressable
-                  accessible={false}
-                  importantForAccessibility="no"
-                  disabled={!settledOpen}
-                  onPress={() => onRequestClose()}
-                  style={StyleSheet.absoluteFill}
-                />
-                <RecordAccountDockFlipCards
-                  progress={progress}
-                  snapshot={snapshot}
-                  items={items}
-                  geometry={geometry}
-                  selectedAccountId={selectedAccountId}
-                  counterpartAccountId={counterpartAccountId}
-                  counterpartBadge={counterpartBadge}
-                  onSelectItem={handleSelectExpanded}
-                />
-              </View>
-            </ScrollView>
-          </GestureDetector>
-        </Animated.View>
+          <RecordAccountPanelHeader
+            count={items.length}
+            disabled={!settledOpen}
+            onClose={() => onRequestClose()}
+          />
 
-        {/* 壳右缘 28dp 羽化遮罩：与收起态右内壁衔接，柔化共享卡在壳右缘的裁切 */}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.shellRightFade,
-            {
-              opacity: shellEdgeFadeOpacity,
-              backgroundImage: fadeGradient,
-            },
-          ]}
-        />
+          <ScrollView
+            ref={gridScrollRef}
+            style={styles.flex}
+            showsVerticalScrollIndicator={false}
+            bounces={false}
+            overScrollMode="never"
+            scrollEnabled={settledOpen}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.scrollContent}
+          >
+            {/* 空白区轻点层：仅位移 <8dp 的原地轻点才收起，在空白或卡缝上下滑动绝不误关 */}
+            <Pressable
+              accessible={false}
+              importantForAccessibility="no"
+              disabled={!settledOpen}
+              onPressIn={(event) => {
+                blankTouchStartRef.current = {
+                  x: event.nativeEvent.pageX,
+                  y: event.nativeEvent.pageY,
+                };
+              }}
+              onPress={(event) => {
+                const start = blankTouchStartRef.current;
+                blankTouchStartRef.current = null;
+                if (!start) return;
+                const moved = Math.hypot(
+                  event.nativeEvent.pageX - start.x,
+                  event.nativeEvent.pageY - start.y
+                );
+                if (moved < 8) {
+                  onRequestClose();
+                }
+              }}
+              style={StyleSheet.absoluteFill}
+            />
+
+            {groupedItems.map((group) => (
+              <View key={group.key} style={styles.groupBlock} pointerEvents="box-none">
+                <Text
+                  pointerEvents="none"
+                  style={[
+                    styles.groupLabel,
+                    {
+                      color: theme.colors.textMuted,
+                      fontSize: theme.fontSize.xs,
+                      fontWeight: theme.fontWeight.semibold,
+                    },
+                  ]}
+                >
+                  {`${group.label} · ${group.items.length}`}
+                </Text>
+                <View style={styles.gridWrap} pointerEvents="box-none">
+                  {group.items.map((item) => (
+                    <RecordAccountDockCard
+                      key={item.id}
+                      item={item}
+                      variant="grid"
+                      showSelectedCheck
+                      selected={item.id === selectedAccountId}
+                      counterpartAccountId={counterpartAccountId}
+                      counterpartBadge={counterpartBadge}
+                      cardWidth={gridCardWidth}
+                      onPress={() => handleSelectExpanded(item.id)}
+                    />
+                  ))}
+                </View>
+              </View>
+            ))}
+          </ScrollView>
+        </Animated.View>
       </Animated.View>
     </View>
   );
@@ -545,6 +529,7 @@ export function RecordAccountDockBloom({
 
 const styles = StyleSheet.create({
   root: { zIndex: 2 },
+  flex: { flex: 1 },
   collapsedViewport: {
     position: 'absolute',
     overflow: 'hidden',
@@ -566,12 +551,26 @@ const styles = StyleSheet.create({
     zIndex: 30,
     overflow: 'hidden',
   },
-  innerFixed: { position: 'absolute', top: 0, left: 0 },
-  shellRightFade: {
-    position: 'absolute',
-    right: 0,
-    top: 0,
-    bottom: 0,
-    width: DOCK_BLOOM_FEATHER_WIDTH,
+  expandedInner: {
+    flex: 1,
+  },
+  scrollContent: {
+    flexGrow: 1,
+    paddingHorizontal: DOCK_BLOOM_PADDING_X,
+    paddingTop: 10,
+    paddingBottom: DOCK_BLOOM_PADDING_BOTTOM,
+    gap: 12,
+  },
+  groupBlock: {
+    gap: 6,
+  },
+  groupLabel: {
+    paddingHorizontal: 2,
+  },
+  gridWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    columnGap: DOCK_BLOOM_COLUMN_GAP,
+    rowGap: DOCK_BLOOM_ROW_GAP,
   },
 });

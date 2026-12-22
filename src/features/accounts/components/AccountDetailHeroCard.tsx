@@ -1,6 +1,7 @@
 import React from 'react';
 import { Animated, Pressable, Text, View } from 'react-native';
 import { GestureDetector, type PanGesture } from 'react-native-gesture-handler';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { hapticLight } from '../../../shared/haptics/haptics';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
@@ -18,8 +19,8 @@ import type { Account } from '../types';
 import { accountDetailStyles as styles } from './AccountDetailStyles';
 import type { AccountDetailLedger } from './useAccountDetail';
 
-function formatCounterpartyBalance(balanceCents: number): string {
-  return `${balanceCents < 0 ? '欠' : '借出'} ${formatCentsToYuan(Math.abs(balanceCents))}`;
+function formatCounterpartyBalance(balanceCents: number, currency: CurrencyCode): string {
+  return `${balanceCents < 0 ? '欠' : '借出'} ${formatCentsToYuan(Math.abs(balanceCents), currency)}`;
 }
 
 interface AccountDetailHeroCardProps {
@@ -98,8 +99,9 @@ export function AccountDetailHeroCard({
   onOpenSettle,
 }: AccountDetailHeroCardProps): React.JSX.Element {
   const { theme } = useTheme();
+  const currency = normalizeCurrencyCode(account.currency);
   const maskAmount = (cents: number) =>
-    maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
+    maskSensitiveAmount(formatCentsToYuan(cents, currency), amountsHidden);
   const cycleRemainingCents = viewedCycle?.remainingCents ?? 0;
   const cycleIssued = viewedCycle?.issued ?? false;
 
@@ -277,7 +279,7 @@ export function AccountDetailHeroCard({
                       { color: theme.colors.textMuted, fontSize: theme.fontSize.xs },
                     ]}
                   >
-                    {`全部账户合计 ${maskSensitiveAmount(formatCounterpartyBalance(item.mergedCents), amountsHidden)}`}
+                    {`全部账户合计 ${maskSensitiveAmount(formatCounterpartyBalance(item.mergedCents, currency), amountsHidden)}`}
                   </Text>
                 ) : null}
               </View>
@@ -291,7 +293,7 @@ export function AccountDetailHeroCard({
                   },
                 ]}
               >
-                {maskSensitiveAmount(formatCounterpartyBalance(item.balanceCents), amountsHidden)}
+                {maskSensitiveAmount(formatCounterpartyBalance(item.balanceCents, currency), amountsHidden)}
               </Text>
             </View>
           ))}

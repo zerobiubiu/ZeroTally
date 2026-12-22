@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
+import type { CurrencyCode } from '../../../shared/currency/currency';
 import { hapticLight } from '../../../shared/haptics/haptics';
 import { truncateExcessDecimalsInput } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
@@ -15,6 +16,7 @@ import {
 
 interface AccountFormTemplateCardsProps {
   templateType: AccountTemplateType;
+  currency: CurrencyCode;
   isCreditTemplate: boolean;
   isDebtOrLent: boolean;
   isInvestmentTemplate: boolean;
@@ -48,6 +50,7 @@ interface AccountFormTemplateCardsProps {
  */
 export function AccountFormTemplateCards({
   templateType,
+  currency,
   isCreditTemplate,
   isDebtOrLent,
   isInvestmentTemplate,
@@ -131,9 +134,11 @@ export function AccountFormTemplateCards({
               <TextInput
                 accessibilityLabel="信用额度"
                 value={creditLimitInput}
-                onChangeText={(text) => onChangeCreditLimitInput(truncateExcessDecimalsInput(text))}
+                onChangeText={(text) =>
+                  onChangeCreditLimitInput(truncateExcessDecimalsInput(text, currency))
+                }
                 keyboardType="decimal-pad"
-                placeholder="选填，元"
+                placeholder="选填金额"
                 placeholderTextColor={theme.colors.placeholder}
                 style={[styles.rowInput, styles.tabular, { color: theme.colors.text }]}
               />

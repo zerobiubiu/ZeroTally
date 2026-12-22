@@ -1,3 +1,7 @@
+import {
+  getCurrencyDecimals,
+  type CurrencyCode,
+} from '../../shared/currency/currency';
 import { isValidIsoDate } from '../../shared/date/date';
 import { MAX_AMOUNT_CENTS } from '../../shared/money/money';
 import { decodeStatementText, parseCsvRows } from './csv';
@@ -198,8 +202,14 @@ export function normalizeStatementDate(raw: string): string | null {
   return isValidIsoDate(iso) ? iso : null;
 }
 
-/** 将账单金额文本解析为整数分（支持 ¥、逗号、括号负数、前置正负号与最多四位小数四舍五入到分）。 */
-export function parseStatementAmount(raw: string): { sign: -1 | 0 | 1; cents: number } | null {
+/**
+ * 将账单金额文本解析为目标币种最小货币单位（支持符号、逗号、括号负数、前置正负号与最多四位小数四舍五入）。
+ * 金额文本按「主单位」语义解析，小数位按目标币种精度取整（如 JPY/KRW 无小数）。
+ */
+export function parseStatementAmount(
+  raw: string,
+  currency: CurrencyCode = 'CNY'
+): { sign: -1 | 0 | 1; cents: number } | null {
   let text = raw.trim().replace(/["'¥￥$,\s，]/g, '');
   if (!text) return null;
   let negativeByParens = false;
@@ -215,11 +225,15 @@ export function parseStatementAmount(raw: string): { sign: -1 | 0 | 1; cents: nu
     text = text.slice(1);
   }
   if (!/^\d+(?:\.\d{1,4})?$/.test(text)) return null;
+  const decimals = getCurrencyDecimals(currency);
   const [wholePart = '0', fracPart = ''] = text.split('.');
   if (wholePart.length > 12) return null;
-  const padded = (fracPart + '000').slice(0, 3);
-  let cents = Number(wholePart) * 100 + Number(padded.slice(0, 2));
-  if (Number(padded[2] ?? '0') >= 5) cents += 1;
+  const padLength = decimals + 1;
+  const padded = (fracPart + '0'.repeat(padLength)).slice(0, padLength);
+  const factor = 10 ** decimals;
+  let cents =
+    Number(wholePart) * factor + (decimals > 0 ? Number(padded.slice(0, decimals) || '0') : 0);
+  if (Number(padded[decimals] ?? '0') >= 5) cents += 1;
   if (!Number.isSafeInteger(cents) || cents < 0 || cents > MAX_AMOUNT_CENTS) return null;
   if (cents === 0) return { sign: 0, cents: 0 };
   if (negativeByParens) sign = -1;
@@ -268,7 +282,8 @@ function pickStatementDate(row: readonly string[], mapping: SourceMapping): stri
 function parseWechatRow(
   row: readonly string[],
   mapping: SourceMapping,
-  sourceRow: number
+  sourceRow: number,
+  currency: CurrencyCode
 ): RowParseResult {
   const direction = cellAt(row, mapping.direction);
   if (direction !== '支出' && direction !== '收入') {
@@ -280,7 +295,7 @@ function parseWechatRow(
   }
   const occurredOn = pickStatementDate(row, mapping);
   if (!occurredOn) return { ok: false, reason: '日期缺失或无效' };
-  const amount = parseStatementAmount(cellAt(row, mapping.amount));
+  const amount = parseStatementAmount(cellAt(row, mapping.amount), currency);
   if (!amount || amount.cents <= 0) return { ok: false, reason: '金额缺失或无效' };
   const rawNote = joinNoteParts([cellAt(row, mapping.item), cellAt(row, mapping.note)]);
   return {
@@ -300,7 +315,8 @@ function parseWechatRow(
 function parseAlipayRow(
   row: readonly string[],
   mapping: SourceMapping,
-  sourceRow: number
+  sourceRow: number,
+  currency: CurrencyCode
 ): RowParseResult {
   const direction = cellAt(row, mapping.direction);
   if (direction !== '支出' && direction !== '收入') {
@@ -312,7 +328,7 @@ function parseAlipayRow(
   }
   const occurredOn = pickStatementDate(row, mapping);
   if (!occurredOn) return { ok: false, reason: '日期缺失或无效' };
-  const amount = parseStatementAmount(cellAt(row, mapping.amount));
+  const amount = parseStatementAmount(cellAt(row, mapping.amount), currency);
   if (!amount || amount.cents <= 0) return { ok: false, reason: '金额缺失或无效' };
   const rawNote = joinNoteParts([cellAt(row, mapping.item), cellAt(row, mapping.note)]);
   return {
@@ -335,7 +351,8 @@ const BANK_EXPENSE_DIRECTION = /^(支出|借|借方|转出|取出|支|出账)/;
 function parseBankRow(
   row: readonly string[],
   mapping: SourceMapping,
-  sourceRow: number
+  sourceRow: number,
+  currency: CurrencyCode
 ): RowParseResult {
   const status = cellAt(row, mapping.status);
   if (/退款|失败|错误|拒绝|冲正|撤销|待处理|关闭/.test(status)) {
@@ -349,8 +366,8 @@ function parseBankRow(
   const incomeText = cellAt(row, mapping.incomeAmount);
   const expenseText = cellAt(row, mapping.expenseAmount);
   if (incomeText || expenseText) {
-    const incomeParsed = incomeText ? parseStatementAmount(incomeText) : null;
-    const expenseParsed = expenseText ? parseStatementAmount(expenseText) : null;
+    const incomeParsed = incomeText ? parseStatementAmount(incomeText, currency) : null;
+    const expenseParsed = expenseText ? parseStatementAmount(expenseText, currency) : null;
     if (incomeParsed && incomeParsed.cents > 0) {
       type = 'income';
       cents = incomeParsed.cents;
@@ -361,7 +378,7 @@ function parseBankRow(
       return { ok: false, reason: '收支金额为空或无效' };
     }
   } else {
-    const amount = parseStatementAmount(cellAt(row, mapping.amount));
+    const amount = parseStatementAmount(cellAt(row, mapping.amount), currency);
     if (!amount || amount.cents <= 0) return { ok: false, reason: '金额缺失或无效' };
     cents = amount.cents;
     const directionRaw = cellAt(row, mapping.direction).replace(/\s+/g, '');
@@ -394,7 +411,11 @@ function parseBankRow(
  * 解析账单文件字节（微信支付 / 支付宝 / 银行常见 XLSX、CSV）。
  * 自动识别路径为同步计算，页面在 UI 线程外先让出渲染后再调用。
  */
-export function parseStatementBytes(bytes: Uint8Array, filename: string): ParsedStatement {
+export function parseStatementBytes(
+  bytes: Uint8Array,
+  filename: string,
+  currency: CurrencyCode = 'CNY'
+): ParsedStatement {
   if (bytes.byteLength === 0) throw new Error('账单文件为空');
   if (bytes.byteLength > MAX_STATEMENT_FILE_BYTES) {
     throw new Error('账单文件超过 20 MiB 上限，请拆分文件后导入');
@@ -434,10 +455,10 @@ export function parseStatementBytes(bytes: Uint8Array, filename: string): Parsed
     if (row.every((cell) => cell.trim().length === 0)) continue;
     const result =
       match.source === 'wechat'
-        ? parseWechatRow(row, match.mapping, i + 1)
+        ? parseWechatRow(row, match.mapping, i + 1, currency)
         : match.source === 'alipay'
-          ? parseAlipayRow(row, match.mapping, i + 1)
-          : parseBankRow(row, match.mapping, i + 1);
+          ? parseAlipayRow(row, match.mapping, i + 1, currency)
+          : parseBankRow(row, match.mapping, i + 1, currency);
     if (!result.ok) {
       skipped.set(result.reason, (skipped.get(result.reason) ?? 0) + 1);
       continue;

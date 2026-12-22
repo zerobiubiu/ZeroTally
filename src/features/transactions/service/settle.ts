@@ -1,6 +1,7 @@
 import type { SqlExecutor } from '../../../db/types';
 import { traceWriteOperation } from '../../../shared/diagnostics/logger';
 import { getTodayIsoDate } from '../../../shared/date/date';
+import { convertMinorUnits } from '../../../shared/currency/currency';
 import { createId } from '../../../shared/id/id';
 import { formatCentsPlain, MAX_AMOUNT_CENTS } from '../../../shared/money/money';
 import { findAccountById, setAccountBalanceExact } from '../../accounts/repository';
@@ -8,11 +9,13 @@ import { validateAccountBalanceCents } from '../../accounts/rules';
 import type { Account } from '../../accounts/types';
 import { findCategories, findCategoryById } from '../../categories/repository';
 import { insertTransactionRow } from '../repository';
-import { checkAccountTransactionRestriction } from '../rules';
+import { checkAccountTransactionRestriction, resolveTransactionCurrency } from '../rules';
 import type { Transaction } from '../types';
 import {
   transactionLogSnapshot,
   advanceInterestStart,
+  loadTransactionCurrencyContext,
+  resolveExchangeRateToBase,
 } from './shared';
 
 export interface SettleAccountBalanceOptions {
@@ -103,10 +106,23 @@ export async function settleAccountBalance(
             }
           }
 
+          const currencyContext = await loadTransactionCurrencyContext(tx);
+          const currency = resolveTransactionCurrency(existing);
+          const exchangeRate = resolveExchangeRateToBase(currencyContext, currency);
+          const baseAmountMinor = convertMinorUnits(
+            Math.abs(deltaCents),
+            currency,
+            currencyContext.baseCurrency,
+            exchangeRate
+          );
           record = {
             id: createId('tx'),
             type,
             amountCents: Math.abs(deltaCents),
+            currency,
+            exchangeRate,
+            baseAmountMinor,
+            toAmountMinor: null,
             categoryId,
             accountId: id,
             toAccountId: null,
@@ -119,7 +135,7 @@ export async function settleAccountBalance(
             balanceBeforeCents: null,
             balanceAfterCents: null,
             occurredOn: getTodayIsoDate(),
-            note: `平账(${formatCentsPlain(existing.balanceCents)} ~ ${formatCentsPlain(validated)})`,
+            note: `平账(${formatCentsPlain(existing.balanceCents, true, currency)} ~ ${formatCentsPlain(validated, true, currency)})`,
             createdAt: now,
             updatedAt: now,
           };

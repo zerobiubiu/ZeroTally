@@ -2,9 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../../../../db/database-context';
+import {
+  normalizeCurrencyCode,
+  truncateExcessCurrencyDecimals,
+} from '../../../../shared/currency/currency';
 import { getTodayIsoDate } from '../../../../shared/date/date';
 import { hapticSuccess, hapticWarning } from '../../../../shared/haptics/haptics';
 import {
+  centsToInputString,
   formatCentsToYuan,
   parseYuanToCents,
   truncateExcessDecimalsInput,
@@ -54,9 +59,13 @@ export function SubscriptionEditorSheet({
     categories.find((cat) => cat.id === 'cat_exp_other')?.id ??
     categories.find((cat) => cat.parentId === null)?.id ??
     '';
+  const initialAccountId = subscription?.accountId ?? accounts[0]?.id ?? '';
+  const initialCurrency = normalizeCurrencyCode(
+    accounts.find((account) => account.id === initialAccountId)?.currency
+  );
   const [name, setName] = useState(subscription?.name ?? '');
   const [amountText, setAmountText] = useState(
-    subscription ? (subscription.amountCents / 100).toFixed(2) : ''
+    subscription ? centsToInputString(subscription.amountCents, initialCurrency) : ''
   );
   const [dayText, setDayText] = useState(String(subscription?.dayOfCycle ?? 1));
   const [frequency, setFrequency] = useState<'monthly' | 'quarterly' | 'yearly'>(
@@ -67,7 +76,7 @@ export function SubscriptionEditorSheet({
       ? String(subscription?.monthOfCycle ?? Number(todayIso.slice(5, 7)))
       : String(subscription?.monthOfCycle ?? 1)
   );
-  const [accountId, setAccountId] = useState(subscription?.accountId ?? accounts[0]?.id ?? '');
+  const [accountId, setAccountId] = useState(initialAccountId);
   const [categoryId, setCategoryId] = useState(subscription?.categoryId ?? fallbackRoot);
   const [autoPost, setAutoPost] = useState(subscription?.autoPost ?? false);
   const [note, setNote] = useState(subscription?.note ?? '');
@@ -87,6 +96,11 @@ export function SubscriptionEditorSheet({
     () => categories.filter((cat) => cat.parentId === selectedRootId),
     [categories, selectedRootId]
   );
+  const selectedAccount = accounts.find((account) => account.id === accountId) ?? null;
+  const currency = normalizeCurrencyCode(selectedAccount?.currency);
+  const subscriptionCurrency = normalizeCurrencyCode(
+    accounts.find((account) => account.id === subscription?.accountId)?.currency
+  );
 
   const handleSave = async () => {
     if (saving) return;
@@ -99,9 +113,9 @@ export function SubscriptionEditorSheet({
       setError('订阅名称不能超过 40 个字符');
       return;
     }
-    const amountCents = parseYuanToCents(amountText);
+    const amountCents = parseYuanToCents(amountText, currency);
     if (amountCents === null || amountCents <= 0) {
-      setError('请输入大于 0 的订阅金额（最多两位小数）');
+      setError(`请输入大于 0 的订阅金额（${currency}）`);
       return;
     }
     const day = Number.parseInt(dayText, 10);
@@ -226,12 +240,12 @@ export function SubscriptionEditorSheet({
           />
         </Field>
 
-        <Field label="每期费用（元）">
+        <Field label={`每期费用（${currency}）`}>
           <TextInput
             accessibilityLabel="订阅费用"
             value={amountText}
             onChangeText={(text) => {
-              setAmountText(truncateExcessDecimalsInput(text));
+              setAmountText(truncateExcessDecimalsInput(text, currency));
               setError(null);
             }}
             inputMode="decimal"
@@ -328,6 +342,10 @@ export function SubscriptionEditorSheet({
                   selected={accountId === account.id}
                   onPress={() => {
                     setAccountId(account.id);
+                    const nextCurrency = normalizeCurrencyCode(account.currency);
+                    setAmountText((prev) =>
+                      truncateExcessCurrencyDecimals(prev, nextCurrency)
+                    );
                     setError(null);
                   }}
                 />
@@ -407,7 +425,8 @@ export function SubscriptionEditorSheet({
 
         {subscription ? (
           <Text style={{ color: theme.colors.textMuted, fontSize: 12 }}>
-            当前费用 {formatCentsToYuan(subscription.amountCents)} · 修改后将用于后续预测
+            当前费用 {formatCentsToYuan(subscription.amountCents, subscriptionCurrency)} ·
+            修改后将用于后续预测
           </Text>
         ) : null}
         {error ? (

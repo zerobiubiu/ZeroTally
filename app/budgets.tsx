@@ -36,6 +36,7 @@ import {
 import type { BudgetConfig } from '../src/features/budgets/types';
 import { listCategories } from '../src/features/categories/service';
 import type { Category } from '../src/features/categories/types';
+import { useCurrency } from '../src/features/currency';
 import { useSecurity } from '../src/features/security/security-context';
 import { getDateRangeSummary } from '../src/features/transactions';
 import {
@@ -43,10 +44,13 @@ import {
   getMonthDateRange,
   getTodayIsoDate,
 } from '../src/shared/date/date';
+import {
+  getCurrencyDecimals,
+  getCurrencyMeta,
+} from '../src/shared/currency/currency';
 import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
 import {
   centsToInputString,
-  CURRENCY_SYMBOL,
   parseYuanToCents,
   truncateExcessDecimalsInput,
 } from '../src/shared/money/money';
@@ -84,6 +88,7 @@ export default function BudgetsScreen(): React.JSX.Element {
 
   const sheetRef = useRef<BottomSheetHandle>(null);
   const [editTarget, setEditTarget] = useState<EditBudgetTarget | null>(null);
+  const { baseCurrency } = useCurrency();
   const [amountInput, setAmountInput] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
 
@@ -226,7 +231,9 @@ export default function BudgetsScreen(): React.JSX.Element {
   const openEditor = (target: EditBudgetTarget) => {
     hapticLight();
     setEditTarget(target);
-    setAmountInput(target.currentCents > 0 ? centsToInputString(target.currentCents) : '');
+    setAmountInput(
+      target.currentCents > 0 ? centsToInputString(target.currentCents, baseCurrency) : ''
+    );
     setInputError(null);
   };
 
@@ -235,10 +242,10 @@ export default function BudgetsScreen(): React.JSX.Element {
     const trimmed = amountInput.trim();
     let nextCents = 0;
     if (trimmed.length > 0) {
-      const parsed = parseYuanToCents(trimmed);
+      const parsed = parseYuanToCents(trimmed, baseCurrency);
       if (parsed === null) {
         hapticWarning();
-        setInputError('请输入非负数字（最多两位小数）');
+        setInputError(`请输入非负数字（${baseCurrency}，符合该币种小数位）`);
         return;
       }
       nextCents = parsed;
@@ -415,18 +422,18 @@ export default function BudgetsScreen(): React.JSX.Element {
             ]}
           >
             <Text style={[styles.currency, { color: theme.colors.textSecondary }]}>
-              {CURRENCY_SYMBOL}
+              {getCurrencyMeta(baseCurrency).symbol}
             </Text>
             <TextInput
               accessibilityLabel="预算金额"
               value={amountInput}
               onChangeText={(text) => {
-                setAmountInput(truncateExcessDecimalsInput(text));
+                setAmountInput(truncateExcessDecimalsInput(text, baseCurrency));
                 setInputError(null);
               }}
               inputMode="decimal"
               keyboardType="decimal-pad"
-              placeholder="0.00"
+              placeholder={getCurrencyDecimals(baseCurrency) === 0 ? '0' : '0.00'}
               placeholderTextColor={theme.colors.placeholder}
               autoFocus
               style={[styles.amountInput, styles.tabular, { color: theme.colors.text }]}

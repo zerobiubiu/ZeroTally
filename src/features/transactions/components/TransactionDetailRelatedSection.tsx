@@ -6,6 +6,7 @@
  */
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
@@ -38,6 +39,7 @@ export function TransactionDetailRelatedSection({
   const { theme } = useTheme();
   const isExpense = item.type === 'expense';
   const isRefund = item.type === 'refund';
+  const currency = normalizeCurrencyCode(item.accountCurrency ?? item.currency);
 
   return (
     <>
@@ -62,7 +64,7 @@ export function TransactionDetailRelatedSection({
               }}
             >
               {reimbursementRecord?.status === 'reimbursed'
-                ? `已报销 ${maskSensitiveAmount(formatCentsToYuan(reimbursementRecord.settledCents), amountsHidden)}`
+                ? `已报销 ${maskSensitiveAmount(formatCentsToYuan(reimbursementRecord.settledCents, currency), amountsHidden)}`
                 : reimbursementRecord?.status === 'pending'
                   ? '待报销'
                   : '报销追踪'}
@@ -135,7 +137,7 @@ export function TransactionDetailRelatedSection({
               <Pressable
                 key={ref.id}
                 accessibilityRole="button"
-                accessibilityLabel={`查看退款 ${maskSensitiveAmount(formatCentsToYuan(ref.amountCents), amountsHidden)}`}
+                accessibilityLabel={`查看退款 ${maskSensitiveAmount(formatCentsToYuan(ref.amountCents, normalizeCurrencyCode(ref.accountCurrency ?? ref.currency)), amountsHidden)}`}
                 onPress={() => onSelectItem(ref)}
                 style={({ pressed }) => [
                   styles.linkedRow,
@@ -255,7 +257,13 @@ export function TransactionDetailRelatedSection({
                 },
               ]}
             >
-              {maskSensitiveAmount(`-${formatCentsToYuan(originalTx.amountCents)}`, amountsHidden)}
+              {maskSensitiveAmount(
+                `-${formatCentsToYuan(
+                  originalTx.amountCents,
+                  normalizeCurrencyCode(originalTx.accountCurrency ?? originalTx.currency)
+                )}`,
+                amountsHidden
+              )}
             </Text>
             <AppIcon name="chevron-forward" size={16} color={theme.colors.textMuted} />
           </Pressable>

@@ -5,6 +5,7 @@
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { formatDaySectionTitle } from '../../../shared/date/date';
 import { maskSensitiveAmount } from '../../security/rules';
 import { useSecurity } from '../../security/security-context';
@@ -43,6 +44,8 @@ export function DeleteTransactionDialog({
   const isRepayment = item.type === 'repayment';
   const isAdjustment = item.type === 'adjustment';
   const hasLinkedRefunds = item.type === 'expense' && item.refundedCents > 0;
+  const currency = normalizeCurrencyCode(item.accountCurrency ?? item.currency);
+  const toCurrency = normalizeCurrencyCode(item.toAccountCurrency ?? currency);
 
   const categoryTitle = item.categoryParentName
     ? `${item.categoryParentName} · ${item.categoryName ?? ''}`
@@ -107,13 +110,20 @@ export function DeleteTransactionDialog({
     subtitleParts.push(
       item.toAccountName ? `${item.toAccountName} 转入` : '无账户支出还款'
     );
+    if (item.toAccountId && toCurrency !== currency && item.toAmountMinor != null) {
+      subtitleParts.push(`付款账户扣款 ${formatCentsToYuan(item.toAmountMinor, toCurrency)}`);
+    }
   } else if (isAdjustment) {
     if (item.balanceBeforeCents !== null && item.balanceAfterCents !== null) {
       subtitleParts.push(
-        `${maskSensitiveAmount(formatCentsToYuan(item.balanceBeforeCents), amountsHidden)} → ${maskSensitiveAmount(formatCentsToYuan(item.balanceAfterCents), amountsHidden)}`
+        `${maskSensitiveAmount(formatCentsToYuan(item.balanceBeforeCents, currency), amountsHidden)} → ${maskSensitiveAmount(formatCentsToYuan(item.balanceAfterCents, currency), amountsHidden)}`
       );
     }
-  } else if (!isTransfer) {
+  } else if (isTransfer) {
+    if (toCurrency !== currency && item.toAmountMinor != null) {
+      subtitleParts.push(`转入 ${formatCentsToYuan(item.toAmountMinor, toCurrency)}`);
+    }
+  } else {
     subtitleParts.push(item.accountName);
   }
   if (item.note) {
@@ -212,7 +222,12 @@ export function DeleteTransactionDialog({
           ]}
         >
           {maskSensitiveAmount(
-            formatTransactionAmount(item.type, item.amountCents, item.adjustmentDeltaCents),
+            formatTransactionAmount(
+              item.type,
+              item.amountCents,
+              item.adjustmentDeltaCents,
+              currency
+            ),
             amountsHidden
           )}
         </Text>
@@ -246,7 +261,7 @@ export function DeleteTransactionDialog({
               flex: 1,
             }}
           >
-            已关联退款 {maskSensitiveAmount(formatCentsToYuan(item.refundedCents), amountsHidden)}，将一并删除并回滚全部相关账户余额
+            已关联退款 {maskSensitiveAmount(formatCentsToYuan(item.refundedCents, currency), amountsHidden)}，将一并删除并回滚全部相关账户余额
           </Text>
         </View>
       ) : null}

@@ -1,7 +1,7 @@
 import { logInfo } from '../shared/diagnostics/logger';
 import type { SqlExecutor } from './types';
 
-export const CURRENT_SCHEMA_VERSION = 11;
+export const CURRENT_SCHEMA_VERSION = 12;
 /** 仅在旧版 v1 升至 v2+ 时由迁移写入的一次性标记，提示种子层补齐 v2 默认二级分类 */
 export const LEGACY_V2_BACKFILL_PENDING_KEY = 'pending_v2_preset_child_backfill';
 
@@ -471,6 +471,37 @@ FROM (
 ) ledger;
 `;
 
+/**
+ * v12：多货币与交易时汇率快照。
+ * - accounts.currency：账户资产结算货币（默认 CNY，兼容存量）；
+ * - transactions.currency / exchange_rate / base_amount_minor / to_amount_minor：
+ *   交易原币、1 原币 = X 基准币的交易时汇率快照、折算基准币金额（最小单位）、跨币种转账/还款对端金额（对端币种最小单位）；
+ * - 重建 ledger_transactions 视图：expense_cents / income_cents / refund_cents 改为基准币口径，
+ *   并补充 refunded_base_minor（退款折算基准币汇总）；refunded_cents 仍为原币累计退款（用于原币展示与退款上限）。
+ */
+const MIGRATION_V12_VIEW_SQL = `
+DROP VIEW ledger_transactions;
+CREATE VIEW ledger_transactions AS
+SELECT ledger.*,
+  CASE WHEN type = 'expense'
+    THEN base_amount_minor - CASE WHEN offset_refunds THEN refunded_base_minor ELSE 0 END
+    ELSE 0 END AS expense_cents,
+  CASE WHEN type = 'income' OR (type = 'refund' AND NOT offset_refunds)
+    THEN base_amount_minor ELSE 0 END AS income_cents
+FROM (
+  SELECT t.*,
+    EXISTS (SELECT 1 FROM app_settings WHERE key = 'refund_accounting_mode' AND value = 'offset')
+      AS offset_refunds,
+    CASE WHEN t.type = 'expense' THEN COALESCE(
+      (SELECT SUM(r.amount_cents) FROM transactions r WHERE r.refund_of_id = t.id), 0
+    ) ELSE 0 END AS refunded_cents,
+    CASE WHEN t.type = 'expense' THEN COALESCE(
+      (SELECT SUM(r.base_amount_minor) FROM transactions r WHERE r.refund_of_id = t.id), 0
+    ) ELSE 0 END AS refunded_base_minor
+  FROM transactions t
+) ledger;
+`;
+
 interface MigrationRow {
   version: number;
 }
@@ -622,6 +653,38 @@ export async function initializeSchema(db: SqlExecutor): Promise<void> {
       await tx.run(
         'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
         [11, new Date().toISOString()]
+      );
+    });
+  }
+
+  if (currentVersion < 12) {
+    logInfo('db', 'migration_step', '开始数据库迁移', { from: currentVersion, target: 12 });
+    await db.withTransaction(async (tx) => {
+      const accountColumns = await tx.getAll<{ name: string }>('PRAGMA table_info(accounts);');
+      if (!accountColumns.some((col) => col.name === 'currency')) {
+        await tx.exec("ALTER TABLE accounts ADD COLUMN currency TEXT NOT NULL DEFAULT 'CNY';");
+      }
+      const txColumns = await tx.getAll<{ name: string }>('PRAGMA table_info(transactions);');
+      const txColumnNames = new Set(txColumns.map((col) => col.name));
+      if (!txColumnNames.has('currency')) {
+        await tx.exec("ALTER TABLE transactions ADD COLUMN currency TEXT NOT NULL DEFAULT 'CNY';");
+      }
+      if (!txColumnNames.has('exchange_rate')) {
+        await tx.exec('ALTER TABLE transactions ADD COLUMN exchange_rate REAL NOT NULL DEFAULT 1;');
+      }
+      if (!txColumnNames.has('base_amount_minor')) {
+        await tx.exec(
+          'ALTER TABLE transactions ADD COLUMN base_amount_minor INTEGER NOT NULL DEFAULT 0;'
+        );
+        await tx.exec('UPDATE transactions SET base_amount_minor = amount_cents;');
+      }
+      if (!txColumnNames.has('to_amount_minor')) {
+        await tx.exec('ALTER TABLE transactions ADD COLUMN to_amount_minor INTEGER;');
+      }
+      await tx.exec(MIGRATION_V12_VIEW_SQL);
+      await tx.run(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [12, new Date().toISOString()]
       );
     });
   }

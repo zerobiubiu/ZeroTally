@@ -3,10 +3,16 @@
  * - 按交易类型（转账、还款、调账、支出/收入/退款）呈现账户、分类、归属账期、手续费、日期、备注与记录时间
  */
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import {
+  formatExchangeRate,
+  getCurrencyMeta,
+  normalizeCurrencyCode,
+} from '../../../shared/currency/currency';
 import { formatDaySectionTitle } from '../../../shared/date/date';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { useTheme } from '../../../theme/theme-context';
+import { useCurrency } from '../../currency';
 import { maskSensitiveAmount } from '../../security/rules';
 import type { TransactionListItem } from '../types';
 
@@ -27,19 +33,26 @@ export interface TransactionDetailMetaCardProps {
   item: TransactionListItem;
   repaymentFeeCents: number;
   amountsHidden: boolean;
+  onPressRate?: () => void;
 }
 
 export function TransactionDetailMetaCard({
   item,
   repaymentFeeCents,
   amountsHidden,
+  onPressRate,
 }: TransactionDetailMetaCardProps): React.JSX.Element {
   const { theme } = useTheme();
+  const { baseCurrency } = useCurrency();
 
   const isTransfer = item.type === 'transfer';
   const isRefund = item.type === 'refund';
   const isRepayment = item.type === 'repayment';
   const isAdjustment = item.type === 'adjustment';
+  const currency = normalizeCurrencyCode(item.accountCurrency ?? item.currency);
+  const toCurrency = normalizeCurrencyCode(item.toAccountCurrency ?? currency);
+  const exchangeRate = item.exchangeRate ?? 1;
+  const baseAmountMinor = item.baseAmountMinor ?? item.amountCents;
   const categoryTitle = item.categoryParentName
     ? `${item.categoryParentName} · ${item.categoryName ?? ''}`
     : (item.categoryName ?? '未分类');
@@ -57,8 +70,21 @@ export function TransactionDetailMetaCard({
     >
       {isTransfer ? (
         <>
-          <MetaRow label="转出账户" value={item.accountName} showDivider />
-          <MetaRow label="转入账户" value={item.toAccountName ?? '未知账户'} showDivider />
+          <MetaRow label="转出账户" value={`${item.accountName}（${currency}）`} showDivider />
+          <MetaRow
+            label="转入账户"
+            value={`${item.toAccountName ?? '未知账户'}（${toCurrency}）`}
+            showDivider
+          />
+          <MetaRow
+            label="转入金额"
+            value={maskSensitiveAmount(
+              formatCentsToYuan(item.toAmountMinor ?? item.amountCents, toCurrency),
+              amountsHidden
+            )}
+            tabular
+            showDivider
+          />
           {item.counterparty ? (
             <MetaRow label="往来对方" value={item.counterparty} showDivider />
           ) : null}
@@ -79,10 +105,24 @@ export function TransactionDetailMetaCard({
           {item.cycleStatementDate ? (
             <MetaRow label="归属账期" value={`${item.cycleStatementDate} 出账`} showDivider />
           ) : null}
+          {item.toAccountId && toCurrency !== currency ? (
+            <MetaRow
+              label="付款账户扣款"
+              value={maskSensitiveAmount(
+                formatCentsToYuan(item.toAmountMinor ?? item.amountCents, toCurrency),
+                amountsHidden
+              )}
+              tabular
+              showDivider
+            />
+          ) : null}
           {repaymentFeeCents > 0 ? (
             <MetaRow
               label="还款手续费"
-              value={maskSensitiveAmount(formatCentsToYuan(repaymentFeeCents), amountsHidden)}
+              value={maskSensitiveAmount(
+                formatCentsToYuan(repaymentFeeCents, item.toAccountId ? toCurrency : currency),
+                amountsHidden
+              )}
               tabular
               showDivider
             />
@@ -105,7 +145,10 @@ export function TransactionDetailMetaCard({
           {item.balanceBeforeCents !== null ? (
             <MetaRow
               label="调整前余额"
-              value={maskSensitiveAmount(formatCentsToYuan(item.balanceBeforeCents), amountsHidden)}
+              value={maskSensitiveAmount(
+                formatCentsToYuan(item.balanceBeforeCents, currency),
+                amountsHidden
+              )}
               tabular
               showDivider
             />
@@ -113,7 +156,10 @@ export function TransactionDetailMetaCard({
           {item.balanceAfterCents !== null ? (
             <MetaRow
               label="调整后余额"
-              value={maskSensitiveAmount(formatCentsToYuan(item.balanceAfterCents), amountsHidden)}
+              value={maskSensitiveAmount(
+                formatCentsToYuan(item.balanceAfterCents, currency),
+                amountsHidden
+              )}
               tabular
               showDivider
             />
@@ -132,6 +178,33 @@ export function TransactionDetailMetaCard({
           <MetaRow label="分类" value={categoryTitle} showDivider />
         </>
       )}
+      {currency !== baseCurrency ? (
+        <>
+          <MetaRow
+            label="交易币种"
+            value={`${currency} · ${getCurrencyMeta(currency).name}`}
+            showDivider
+          />
+          <MetaRow
+            label={`交易汇率（${baseCurrency}）`}
+            value={`1 ${currency} = ${formatExchangeRate(exchangeRate)} ${baseCurrency}${
+              onPressRate ? ' · 修改' : ''
+            }`}
+            tabular
+            showDivider
+            onPress={onPressRate}
+          />
+          <MetaRow
+            label="折合基准币"
+            value={maskSensitiveAmount(
+              formatCentsToYuan(baseAmountMinor, baseCurrency),
+              amountsHidden
+            )}
+            tabular
+            showDivider
+          />
+        </>
+      ) : null}
       <MetaRow label="日期" value={formatDaySectionTitle(item.occurredOn)} showDivider />
       <MetaRow label="备注" value={item.note || '无'} mutedValue={!item.note} showDivider />
       <MetaRow
@@ -150,6 +223,7 @@ interface MetaRowProps {
   mutedValue?: boolean;
   tabular?: boolean;
   showDivider: boolean;
+  onPress?: () => void;
 }
 
 function MetaRow({
@@ -158,9 +232,10 @@ function MetaRow({
   mutedValue = false,
   tabular = false,
   showDivider,
+  onPress,
 }: MetaRowProps): React.JSX.Element {
   const { theme } = useTheme();
-  return (
+  const row = (
     <View
       style={[
         styles.metaRow,
@@ -186,6 +261,19 @@ function MetaRow({
         {value}
       </Text>
     </View>
+  );
+  if (!onPress) {
+    return row;
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={`${label} ${value}，点按修改`}
+      onPress={onPress}
+      style={({ pressed }) => [pressed && { opacity: theme.opacity.pressed }]}
+    >
+      {row}
+    </Pressable>
   );
 }
 

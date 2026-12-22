@@ -35,6 +35,7 @@ import {
 import type { RecurringPlan } from '../src/features/recurring/types';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
+import { normalizeCurrencyCode } from '../src/shared/currency/currency';
 import { getTodayIsoDate } from '../src/shared/date/date';
 import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
 import { formatCentsToYuan } from '../src/shared/money/money';
@@ -119,6 +120,14 @@ export default function CashflowScreen(): React.JSX.Element {
     () => categories.filter((cat) => !cat.isArchived && cat.type === 'expense'),
     [categories]
   );
+  const accountCurrencyById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const account of accounts) {
+      map.set(account.id, normalizeCurrencyCode(account.currency));
+    }
+    return map;
+  }, [accounts]);
+
   const subscriptions = useMemo(
     () =>
       plans
@@ -270,7 +279,10 @@ export default function CashflowScreen(): React.JSX.Element {
                             ]}
                           >
                             {maskSensitiveAmount(
-                              formatCentsToYuan(subscription.amountCents),
+                              formatCentsToYuan(
+                                subscription.amountCents,
+                                normalizeCurrencyCode(accountCurrencyById.get(subscription.accountId))
+                              ),
                               amountsHidden
                             )}{' '}
                             · {frequencyDescription(subscription)}

@@ -1,7 +1,22 @@
+import {
+  convertMinorUnits,
+  isCurrencyCode,
+  isValidExchangeRate,
+  normalizeCurrencyCode,
+  type CurrencyCode,
+} from '../../shared/currency/currency';
 import { isValidIsoDate } from '../../shared/date/date';
 import { CHECKSUM_ALGORITHM, computeJsonChecksum } from '../../shared/integrity/checksum';
 import { formatCentsPlain, MAX_AMOUNT_CENTS } from '../../shared/money/money';
 import type { ThemePreference } from '../../theme/theme-context';
+import {
+  BASE_CURRENCY_SETTING_KEY,
+  FX_MANUAL_RATES_SETTING_KEY,
+  FX_RATES_SETTING_KEY,
+  buildEffectiveRates,
+  parseApiRateCache,
+  parseManualRateCache,
+} from '../currency/rules';
 import { filterExportableAppSettings } from '../settings/repository';
 import {
   computeNetWorthSummary,
@@ -26,7 +41,7 @@ import type {
   ValidatedLedgerImport,
 } from './types';
 
-export const EXPORT_SCHEMA_VERSION = 8;
+export const EXPORT_SCHEMA_VERSION = 9;
 
 const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
   expense: '支出',
@@ -80,19 +95,34 @@ export function buildLedgerExportPayload(params: {
 }): LedgerExportPayload {
   const exportedAt = params.exportedAt ?? new Date().toISOString();
   const themePreference: ThemePreference = params.themePreference ?? 'system';
-  const netWorth = computeNetWorthSummary(params.accounts);
+  const rawAppSettings = filterExportableAppSettings(params.appSettings);
+  const baseCurrency = normalizeCurrencyCode(
+    rawAppSettings[BASE_CURRENCY_SETTING_KEY] ?? 'CNY'
+  );
+  const effectiveRates = buildEffectiveRates(
+    baseCurrency,
+    parseApiRateCache(rawAppSettings[FX_RATES_SETTING_KEY] ?? null, baseCurrency),
+    parseManualRateCache(rawAppSettings[FX_MANUAL_RATES_SETTING_KEY] ?? null, baseCurrency)
+  );
+  const netWorth = computeNetWorthSummary(params.accounts, {
+    baseCurrency,
+    rates: effectiveRates,
+  });
 
-  const accounts: ExportedAccount[] = params.accounts.map((acc) => ({
-    id: acc.id,
-    name: acc.name,
-    kind: acc.kind,
-    kindLabel: acc.kind === 'liability' ? '负债' : '资产',
-    category: acc.category,
-    categoryLabel: getAccountCategoryMeta(acc.category).label,
-    templateType: acc.templateType,
-    templateLabel: getAccountTemplateMeta(acc.templateType).label,
-    balanceCents: acc.balanceCents,
-    balanceYuan: formatCentsPlain(acc.balanceCents, false),
+  const accounts: ExportedAccount[] = params.accounts.map((acc) => {
+    const currency = normalizeCurrencyCode(acc.currency);
+    return {
+      id: acc.id,
+      name: acc.name,
+      kind: acc.kind,
+      kindLabel: acc.kind === 'liability' ? '负债' : '资产',
+      category: acc.category,
+      categoryLabel: getAccountCategoryMeta(acc.category).label,
+      templateType: acc.templateType,
+      templateLabel: getAccountTemplateMeta(acc.templateType).label,
+      currency,
+      balanceCents: acc.balanceCents,
+      balanceYuan: formatCentsPlain(acc.balanceCents, false, currency),
     includeInNetWorth: acc.includeInNetWorth,
     includeInTotalAssets: acc.includeInTotalAssets,
     isSelectable: acc.isSelectable,
@@ -114,10 +144,12 @@ export function buildLedgerExportPayload(params: {
     interestStartDate: acc.interestStartDate,
     depositTermMonths: acc.depositTermMonths,
     depositStartDate: acc.depositStartDate,
-    reminderDaysBefore: acc.reminderDaysBefore,
-    createdAt: acc.createdAt,
-    updatedAt: acc.updatedAt,
-  }));
+      reminderDaysBefore: acc.reminderDaysBefore,
+      createdAt: acc.createdAt,
+      updatedAt: acc.updatedAt,
+    };
+  });
+  const accountCurrencyById = new Map(accounts.map((acc) => [acc.id, acc.currency]));
 
   const categoryNameById = new Map(params.categories.map((cat) => [cat.id, cat.name]));
   const categories: ExportedCategory[] = params.categories.map((cat) => ({
@@ -140,7 +172,11 @@ export function buildLedgerExportPayload(params: {
     name: tpl.name,
     type: tpl.type,
     amountCents: tpl.amountCents,
-    amountYuan: formatCentsPlain(tpl.amountCents, false),
+    amountYuan: formatCentsPlain(
+      tpl.amountCents,
+      false,
+      accountCurrencyById.get(tpl.accountId) ?? baseCurrency
+    ),
     categoryId: tpl.categoryId,
     accountId: tpl.accountId,
     note: tpl.note,
@@ -149,13 +185,25 @@ export function buildLedgerExportPayload(params: {
     updatedAt: tpl.updatedAt,
   }));
 
-  const transactions: ExportedTransaction[] = params.transactions.map((tx) => ({
-    id: tx.id,
-    occurredOn: tx.occurredOn,
-    type: tx.type,
-    typeLabel: TRANSACTION_TYPE_LABELS[tx.type],
-    amountCents: tx.amountCents,
-    amountYuan: formatCentsPlain(tx.amountCents, false),
+  const transactions: ExportedTransaction[] = params.transactions.map((tx) => {
+    const currency = normalizeCurrencyCode(tx.currency ?? tx.accountCurrency);
+    return {
+      id: tx.id,
+      occurredOn: tx.occurredOn,
+      type: tx.type,
+      typeLabel: TRANSACTION_TYPE_LABELS[tx.type],
+      amountCents: tx.amountCents,
+      amountYuan: formatCentsPlain(tx.amountCents, false, currency),
+      currency,
+      exchangeRate: isValidExchangeRate(tx.exchangeRate ?? 1) ? (tx.exchangeRate ?? 1) : 1,
+      baseAmountMinor:
+        typeof tx.baseAmountMinor === 'number' && Number.isSafeInteger(tx.baseAmountMinor)
+          ? tx.baseAmountMinor
+          : tx.amountCents,
+      toAmountMinor:
+        typeof tx.toAmountMinor === 'number' && Number.isSafeInteger(tx.toAmountMinor)
+          ? tx.toAmountMinor
+          : null,
     categoryId: tx.categoryId,
     categoryName: tx.categoryName,
     parentCategoryName: tx.categoryParentName,
@@ -173,13 +221,14 @@ export function buildLedgerExportPayload(params: {
     balanceAfterCents: tx.balanceAfterCents,
     refundedCents: tx.refundedCents,
     note: tx.note,
-    createdAt: tx.createdAt,
-    updatedAt: tx.updatedAt,
-  }));
+      createdAt: tx.createdAt,
+      updatedAt: tx.updatedAt,
+    };
+  });
 
   const settings = {
     themePreference,
-    appSettings: filterExportableAppSettings(params.appSettings),
+    appSettings: rawAppSettings,
   };
   const checksum = computeBackupCoreChecksum({
     settings,
@@ -193,7 +242,7 @@ export function buildLedgerExportPayload(params: {
     schemaVersion: EXPORT_SCHEMA_VERSION,
     app: 'ZeroTally',
     kind: 'full-backup',
-    currency: 'CNY',
+    currency: baseCurrency,
     exportedAt,
     integrity: {
       algorithm: CHECKSUM_ALGORITHM,
@@ -202,11 +251,11 @@ export function buildLedgerExportPayload(params: {
     settings,
     summary: {
       netWorthCents: netWorth.netWorthCents,
-      netWorthYuan: formatCentsPlain(netWorth.netWorthCents, false),
+      netWorthYuan: formatCentsPlain(netWorth.netWorthCents, false, baseCurrency),
       totalAssetsCents: netWorth.totalAssetsCents,
-      totalAssetsYuan: formatCentsPlain(netWorth.totalAssetsCents, false),
+      totalAssetsYuan: formatCentsPlain(netWorth.totalAssetsCents, false, baseCurrency),
       totalLiabilitiesCents: netWorth.totalLiabilitiesCents,
-      totalLiabilitiesYuan: formatCentsPlain(netWorth.totalLiabilitiesCents, false),
+      totalLiabilitiesYuan: formatCentsPlain(netWorth.totalLiabilitiesCents, false, baseCurrency),
       accountCount: accounts.length,
       categoryCount: categories.length,
       quickTemplateCount: quickTemplates.length,
@@ -271,10 +320,17 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
 
   const fallbackNow =
     typeof obj.exportedAt === 'string' && obj.exportedAt ? obj.exportedAt : new Date().toISOString();
+  const rawSettings =
+    obj.settings && typeof obj.settings === 'object' && !Array.isArray(obj.settings)
+      ? (obj.settings as Record<string, unknown>)
+      : null;
+  const appSettings = filterExportableAppSettings(rawSettings?.appSettings);
+  const baseCurrency = normalizeCurrencyCode(appSettings[BASE_CURRENCY_SETTING_KEY] ?? 'CNY');
 
   // 1. 校验账户与 2. 校验分类
   const { accounts, accountIds, accountKindMap } = validateImportedAccounts(obj.accounts, fallbackNow);
   const { categories, categoryMap } = validateImportedCategories(obj.categories, fallbackNow);
+  const accountCurrencyById = new Map(accounts.map((acc) => [acc.id, acc.currency]));
 
   // 3. 校验交易明细（含外键与退款总额上限）
   const txMap = new Map<string, ExportedTransaction>();
@@ -312,6 +368,54 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
     const accountId = typeof t.accountId === 'string' ? t.accountId.trim() : '';
     if (!accountIds.has(accountId)) {
       throw new Error(`交易 ${id} 引用的账户不存在：${accountId}`);
+    }
+    const accountCurrency = accountCurrencyById.get(accountId) ?? 'CNY';
+    if (t.currency !== undefined) {
+      if (!isCurrencyCode(t.currency)) {
+        throw new Error(`交易 ${id} 的币种无效`);
+      }
+      if (t.currency !== accountCurrency) {
+        throw new Error(`交易 ${id} 的币种与账户不一致`);
+      }
+    }
+    const currency: CurrencyCode = accountCurrency;
+    let exchangeRate = 1;
+    if (t.exchangeRate !== undefined) {
+      if (typeof t.exchangeRate !== 'number' || !isValidExchangeRate(t.exchangeRate)) {
+        throw new Error(`交易 ${id} 的汇率无效`);
+      }
+      exchangeRate = t.exchangeRate;
+    }
+    let baseAmountMinor: number;
+    if (t.baseAmountMinor === undefined) {
+      baseAmountMinor =
+        currency === baseCurrency
+          ? amountCents
+          : convertMinorUnits(amountCents, currency, baseCurrency, exchangeRate);
+      if (!Number.isSafeInteger(baseAmountMinor) || baseAmountMinor <= 0) {
+        throw new Error(`交易 ${id} 的基准币金额无效`);
+      }
+    } else {
+      if (
+        typeof t.baseAmountMinor !== 'number' ||
+        !Number.isSafeInteger(t.baseAmountMinor) ||
+        t.baseAmountMinor <= 0
+      ) {
+        throw new Error(`交易 ${id} 的基准币金额无效`);
+      }
+      baseAmountMinor = t.baseAmountMinor;
+    }
+    let toAmountMinor: number | null = null;
+    if (t.toAmountMinor !== undefined && t.toAmountMinor !== null) {
+      if (
+        typeof t.toAmountMinor !== 'number' ||
+        !Number.isSafeInteger(t.toAmountMinor) ||
+        t.toAmountMinor <= 0 ||
+        t.toAmountMinor > MAX_AMOUNT_CENTS
+      ) {
+        throw new Error(`交易 ${id} 的转入金额无效`);
+      }
+      toAmountMinor = t.toAmountMinor;
     }
 
     const toAccountId =
@@ -418,13 +522,30 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
       }
     }
 
+    if (type === 'transfer' || (type === 'repayment' && toAccountId !== null)) {
+      const targetCurrency = accountCurrencyById.get(toAccountId!) ?? 'CNY';
+      if (currency === targetCurrency) {
+        if (toAmountMinor !== null && toAmountMinor !== amountCents) {
+          throw new Error(`同币种交易 ${id} 的对端金额必须与源金额一致`);
+        }
+      } else if (toAmountMinor === null) {
+        throw new Error(`跨币种交易 ${id} 缺少对端金额`);
+      }
+    } else if (toAmountMinor !== null) {
+      throw new Error(`交易 ${id} 不能携带对端金额`);
+    }
+
     const item: ExportedTransaction = {
       id,
       occurredOn,
       type: type as TransactionType,
       typeLabel: TRANSACTION_TYPE_LABELS[type as TransactionType],
       amountCents,
-      amountYuan: formatCentsPlain(amountCents, false),
+      amountYuan: formatCentsPlain(amountCents, false, currency),
+      currency,
+      exchangeRate,
+      baseAmountMinor,
+      toAmountMinor,
       categoryId,
       categoryName: typeof t.categoryName === 'string' ? t.categoryName : null,
       parentCategoryName: typeof t.parentCategoryName === 'string' ? t.parentCategoryName : null,
@@ -456,6 +577,9 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
       if (!orig || orig.type !== 'expense') {
         throw new Error(`退款交易 ${tx.id} 指向的原支出记录不存在`);
       }
+      if (orig.currency !== tx.currency) {
+        throw new Error(`退款交易 ${tx.id} 的入账币种必须与原支出一致`);
+      }
     }
   }
 
@@ -483,14 +607,11 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
 
   // 5. 解析外观与可备份应用配置
   let themePreference: ThemePreference = 'system';
-  let appSettings: Record<string, string> = {};
-  if (obj.settings && typeof obj.settings === 'object' && !Array.isArray(obj.settings)) {
-    const rawSettings = obj.settings as Record<string, unknown>;
+  if (rawSettings) {
     const pref = rawSettings.themePreference;
     if (typeof pref === 'string' && VALID_THEME_PREFS.has(pref)) {
       themePreference = pref as ThemePreference;
     }
-    appSettings = filterExportableAppSettings(rawSettings.appSettings);
   }
   // 旧版备份可能携带已移除的全局图标风格字段（iconStylePreference），按未知字段宽容忽略
   const normalizedSettings = { themePreference, appSettings };
@@ -522,13 +643,21 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
     warnings.push('该备份为旧版格式，未包含校验指纹，已按结构规则校验通过');
   }
 
-  const netWorth = computeNetWorthSummary(accounts);
+  const effectiveRates = buildEffectiveRates(
+    baseCurrency,
+    parseApiRateCache(appSettings[FX_RATES_SETTING_KEY] ?? null, baseCurrency),
+    parseManualRateCache(appSettings[FX_MANUAL_RATES_SETTING_KEY] ?? null, baseCurrency)
+  );
+  const netWorth = computeNetWorthSummary(accounts, {
+    baseCurrency,
+    rates: effectiveRates,
+  });
 
   const normalizedPayload: LedgerExportPayload = {
     schemaVersion: EXPORT_SCHEMA_VERSION,
     app: 'ZeroTally',
     kind: 'full-backup',
-    currency: 'CNY',
+    currency: baseCurrency,
     exportedAt: fallbackNow,
     integrity: {
       algorithm: CHECKSUM_ALGORITHM,
@@ -543,11 +672,11 @@ export function validateLedgerImportJson(rawText: string): ValidatedLedgerImport
     settings: normalizedSettings,
     summary: {
       netWorthCents: netWorth.netWorthCents,
-      netWorthYuan: formatCentsPlain(netWorth.netWorthCents, false),
+      netWorthYuan: formatCentsPlain(netWorth.netWorthCents, false, baseCurrency),
       totalAssetsCents: netWorth.totalAssetsCents,
-      totalAssetsYuan: formatCentsPlain(netWorth.totalAssetsCents, false),
+      totalAssetsYuan: formatCentsPlain(netWorth.totalAssetsCents, false, baseCurrency),
       totalLiabilitiesCents: netWorth.totalLiabilitiesCents,
-      totalLiabilitiesYuan: formatCentsPlain(netWorth.totalLiabilitiesCents, false),
+      totalLiabilitiesYuan: formatCentsPlain(netWorth.totalLiabilitiesCents, false, baseCurrency),
       accountCount: accounts.length,
       categoryCount: categories.length,
       quickTemplateCount: quickTemplates.length,

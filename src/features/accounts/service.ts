@@ -1,6 +1,8 @@
 import type { SqlExecutor } from '../../db/types';
 import { traceWriteOperation } from '../../shared/diagnostics/logger';
 import { createId } from '../../shared/id/id';
+import { getBaseCurrency, getCurrencySettings } from '../currency/service';
+import { getAppSetting } from '../settings/repository';
 import {
   findAccountById,
   findAllAccounts,
@@ -49,8 +51,14 @@ export async function getAccountById(db: SqlExecutor, id: string): Promise<Accou
 }
 
 export async function getAssetOverview(db: SqlExecutor): Promise<AssetOverview> {
-  const allAccounts = await findAllAccounts(db, true);
-  const summary = computeNetWorthSummary(allAccounts);
+  const [allAccounts, currencySettings] = await Promise.all([
+    findAllAccounts(db, true),
+    getCurrencySettings(db),
+  ]);
+  const summary = computeNetWorthSummary(allAccounts, {
+    baseCurrency: currencySettings.baseCurrency,
+    rates: currencySettings.effectiveRates,
+  });
 
   const assetAccounts: Account[] = [];
   const liabilityAccounts: Account[] = [];
@@ -84,6 +92,7 @@ export function accountLogSnapshot(account: Account): Record<string, unknown> {
     name: account.name,
     templateType: account.templateType,
     category: account.category,
+    currency: account.currency ?? 'CNY',
     kind: account.kind,
     icon: account.icon,
     color: account.color,
@@ -137,7 +146,8 @@ export async function createAccount(
       ...(created ? { after: accountLogSnapshot(created) } : {}),
     }),
     run: async (step) => {
-      const input = normalizeCreateAccountInput(rawInput);
+      const baseCurrency = await getBaseCurrency(db);
+      const input = normalizeCreateAccountInput(rawInput, baseCurrency);
       const templateType = input.templateType ?? templateForCategory(input.category);
       step('规整输入', { templateType, category: input.category });
       const now = new Date().toISOString();
@@ -149,6 +159,7 @@ export async function createAccount(
         kind: kindForCategory(input.category),
         templateType,
         category: input.category,
+        currency: input.currency ?? baseCurrency,
         balanceCents: input.initialBalanceCents,
         includeInNetWorth: input.includeInNetWorth ?? true,
         includeInTotalAssets: input.includeInTotalAssets ?? true,
@@ -184,6 +195,72 @@ export async function createAccount(
   });
 }
 
+export interface AccountCurrencyLockInfo {
+  locked: boolean;
+  /** 锁定原因；未锁定时为空字符串 */
+  reason: string;
+}
+
+function recurringPlansReferenceAccount(raw: string | null, accountId: string): boolean {
+  if (!raw) {
+    return false;
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return false;
+    }
+    return parsed.some(
+      (plan) =>
+        Boolean(plan) &&
+        typeof plan === 'object' &&
+        (plan as { accountId?: unknown }).accountId === accountId
+    );
+  } catch {
+    // 损坏的周期配置不影响账户编辑与锁定判定
+    return false;
+  }
+}
+
+async function readAccountCurrencyLockInfo(
+  executor: SqlExecutor,
+  accountId: string,
+  balanceCents: number
+): Promise<AccountCurrencyLockInfo> {
+  const usageRow = await executor.getFirst<{ count: number }>(
+    `SELECT COUNT(*) AS count FROM transactions
+     WHERE account_id = ? OR to_account_id = ?`,
+    [accountId, accountId]
+  );
+  if (balanceCents !== 0 || (usageRow?.count ?? 0) > 0) {
+    return { locked: true, reason: '已有余额或流水，不可更改' };
+  }
+  const templateRow = await executor.getFirst<{ count: number }>(
+    'SELECT COUNT(*) AS count FROM quick_templates WHERE account_id = ?',
+    [accountId]
+  );
+  if ((templateRow?.count ?? 0) > 0) {
+    return { locked: true, reason: '已有快捷模板，不可更改' };
+  }
+  const recurringRaw = await getAppSetting(executor, 'recurring_plans_v1');
+  if (recurringPlansReferenceAccount(recurringRaw, accountId)) {
+    return { locked: true, reason: '已被周期计划引用，不可更改' };
+  }
+  return { locked: false, reason: '' };
+}
+
+/** 查询账户能否修改结算货币及锁定原因，供编辑表单展示与更新校验复用 */
+export async function getAccountCurrencyLockInfo(
+  db: SqlExecutor,
+  accountId: string
+): Promise<AccountCurrencyLockInfo> {
+  const account = await findAccountById(db, accountId);
+  if (!account) {
+    return { locked: true, reason: '账户不存在' };
+  }
+  return readAccountCurrencyLockInfo(db, accountId, account.balanceCents);
+}
+
 export async function updateAccount(
   db: SqlExecutor,
   id: string,
@@ -209,6 +286,13 @@ export async function updateAccount(
         step('读取账户快照', { accountId: id });
         // 模板类型与子类型创建后锁定：编辑一律沿用原值
         const input = normalizeUpdateAccountInput(existing, rawInput);
+        const nextCurrency = input.currency ?? existing.currency ?? 'CNY';
+        if (nextCurrency !== (existing.currency ?? 'CNY')) {
+          const lockInfo = await readAccountCurrencyLockInfo(tx, id, existing.balanceCents);
+          if (lockInfo.locked) {
+            throw new Error('账户已有余额、流水、快捷模板或周期计划，结算货币不可更改；请新建账户');
+          }
+        }
 
         // 关闭「交易可选」时须保证仍剩至少一个未归档且可选的账户，否则记一笔账户条为空
         if (existing.isSelectable && !input.isSelectable && !existing.isArchived) {
@@ -220,6 +304,7 @@ export async function updateAccount(
         const now = new Date().toISOString();
         await updateAccountRow(tx, id, {
           ...input,
+          currency: nextCurrency,
           // 模板专属可空字段显式归一（undefined → null），保证整列覆盖写入
           ...normalizeAccountExtraInfo(existing.templateType, input),
           kind: existing.kind,

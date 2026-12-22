@@ -31,6 +31,7 @@ const THEME_OPTIONS: readonly { value: ThemePreference; label: string }[] = [
 type SettingsRoutePath =
   | '/search'
   | '/categories'
+  | '/currency-settings'
   | '/statement-import'
   | '/reconciliation'
   | '/recurring'
@@ -144,6 +145,13 @@ export function SettingsPanel({
   ];
 
   const financePlanning: readonly SettingsEntry[] = [
+    {
+      key: 'currency-settings',
+      label: '货币与汇率',
+      icon: 'cash-outline',
+      path: '/currency-settings',
+      valueText: summaries.currency,
+    },
     {
       key: 'budgets',
       label: '预算管理',

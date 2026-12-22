@@ -10,9 +10,9 @@ import { Animated, BackHandler, Easing } from 'react-native';
 import {
   DOCK_BLOOM_REDUCED_MOTION_DURATION,
   DOCK_BLOOM_SPRING,
-  dockProgressFromTranslationY,
-  dockSpringVelocityFromSwipe,
-  resolveDockSnap,
+  dockExpandOnlySpringVelocity,
+  dockExpandProgressFromAnyVerticalDrag,
+  resolveDockExpandOnlySnap,
 } from './record-account-expand-rules';
 
 export interface UseRecordAccountGridExpansionOptions {
@@ -119,7 +119,7 @@ export function useRecordAccountGridExpansion({
       if (!draggingRef.current) {
         return;
       }
-      const next = dockProgressFromTranslationY(
+      const next = dockExpandProgressFromAnyVerticalDrag(
         dragStartRef.current,
         translationY,
         dragDistance
@@ -136,10 +136,10 @@ export function useRecordAccountGridExpansion({
         return;
       }
       draggingRef.current = false;
-      const decision = resolveDockSnap(progressRef.current, velocityY);
+      const decision = resolveDockExpandOnlySnap(progressRef.current, velocityY);
       animateTo(
         decision.open ? 1 : 0,
-        dockSpringVelocityFromSwipe(velocityY, dragDistance)
+        decision.open ? dockExpandOnlySpringVelocity(velocityY, dragDistance) : 0
       );
     },
     [animateTo, dragDistance]

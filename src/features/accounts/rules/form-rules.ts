@@ -1,3 +1,4 @@
+import type { CurrencyCode } from '../../../shared/currency/currency';
 import { truncateExcessDecimalsInput } from '../../../shared/money/money';
 import { MAX_CARD_NUMBER_LENGTH } from './account-rules';
 
@@ -36,10 +37,10 @@ export function formatCardNumberInput(raw: string): string {
 /**
  * 支持负号的初始余额两位小数即时截断（资产账户支持负初始余额，不四舍五入）。
  */
-export function truncateSignedDecimalsInput(raw: string): string {
+export function truncateSignedDecimalsInput(raw: string, currency: CurrencyCode = 'CNY'): string {
   const trimmed = raw.trim();
   if (trimmed.startsWith('-')) {
-    return `-${truncateExcessDecimalsInput(trimmed.slice(1))}`;
+    return `-${truncateExcessDecimalsInput(trimmed.slice(1), currency)}`;
   }
-  return truncateExcessDecimalsInput(raw);
+  return truncateExcessDecimalsInput(raw, currency);
 }

@@ -1,18 +1,120 @@
 import type { SqlExecutor } from '../../../db/types';
+import {
+  convertMinorUnits,
+  isValidExchangeRate,
+  rateToBaseFromRatesPerBase,
+  type CurrencyCode,
+} from '../../../shared/currency/currency';
 import { getTodayIsoDate, shiftIsoDate } from '../../../shared/date/date';
 import { createId } from '../../../shared/id/id';
+import { MAX_AMOUNT_CENTS } from '../../../shared/money/money';
 import { findAccountById } from '../../accounts/repository';
 import { depositMaturityDate } from '../../accounts/rules/interest-rules';
 import type { Account } from '../../accounts/types';
 import { findCategories, findCategoryById } from '../../categories/repository';
-import { checkAccountTransactionRestriction, REPAYMENT_FEE_NOTE } from '../rules';
+import { getCurrencySettings } from '../../currency/service';
+import {
+  checkAccountTransactionRestriction,
+  convertTransactionAmountToBase,
+  REPAYMENT_FEE_NOTE,
+  resolveTransactionCurrency,
+} from '../rules';
 import type { BalanceDelta, CreateTransactionInput, Transaction } from '../types';
+
+export interface TransactionCurrencyContext {
+  baseCurrency: CurrencyCode;
+  effectiveRates: Record<string, number>;
+}
+
+/** 读取当前基准货币与有效汇率表（交易写入时统一解析汇率快照） */
+export async function loadTransactionCurrencyContext(
+  db: SqlExecutor
+): Promise<TransactionCurrencyContext> {
+  const settings = await getCurrencySettings(db);
+  return { baseCurrency: settings.baseCurrency, effectiveRates: settings.effectiveRates };
+}
+
+/** 解析交易时汇率：1 原币 = X 基准币；原币即基准币恒为 1，缺省取当前有效汇率，可手动指定 */
+export function resolveExchangeRateToBase(
+  ctx: TransactionCurrencyContext,
+  currency: CurrencyCode,
+  explicitRate?: number
+): number {
+  if (currency === ctx.baseCurrency) {
+    return 1;
+  }
+  if (explicitRate !== undefined) {
+    if (!isValidExchangeRate(explicitRate)) {
+      throw new Error('汇率无效，请输入大于 0 的有效汇率');
+    }
+    return explicitRate;
+  }
+  const rate = rateToBaseFromRatesPerBase(ctx.effectiveRates, ctx.baseCurrency, currency);
+  if (rate === null) {
+    throw new Error(`缺少 ${currency} 汇率，请先刷新汇率或手动填写`);
+  }
+  return rate;
+}
+
+/**
+ * 解析转账/还款对端金额：
+ * - 同币种必须与源金额一致；
+ * - 跨币种显式提供时校验范围，否则按 1 源币 = sourceRateToBase / targetRateToBase 对端币种自动换算。
+ */
+export function resolveCounterAmountMinor(params: {
+  ctx: TransactionCurrencyContext;
+  sourceCurrency: CurrencyCode;
+  targetCurrency: CurrencyCode;
+  sourceAmountMinor: number;
+  sourceRateToBase: number;
+  explicit?: number;
+}): number {
+  const { ctx, sourceCurrency, targetCurrency, sourceAmountMinor, sourceRateToBase, explicit } =
+    params;
+  if (sourceCurrency === targetCurrency) {
+    if (explicit !== undefined && explicit !== sourceAmountMinor) {
+      throw new Error('同币种转账/还款金额必须一致');
+    }
+    return sourceAmountMinor;
+  }
+  if (explicit !== undefined) {
+    if (
+      !Number.isSafeInteger(explicit) ||
+      explicit <= 0 ||
+      explicit > MAX_AMOUNT_CENTS
+    ) {
+      throw new Error('对端金额无效');
+    }
+    return explicit;
+  }
+  const targetRate = rateToBaseFromRatesPerBase(
+    ctx.effectiveRates,
+    ctx.baseCurrency,
+    targetCurrency
+  );
+  if (targetRate === null) {
+    throw new Error(`缺少 ${targetCurrency} 汇率，请先刷新汇率或手动填写`);
+  }
+  const converted = convertMinorUnits(
+    sourceAmountMinor,
+    sourceCurrency,
+    targetCurrency,
+    sourceRateToBase / targetRate
+  );
+  if (converted <= 0) {
+    throw new Error('金额过小，无法换算为对端币种金额');
+  }
+  if (converted > MAX_AMOUNT_CENTS) {
+    throw new Error('换算后的对端金额超出上限');
+  }
+  return converted;
+}
 
 export async function verifyTransactionReferences(
   tx: SqlExecutor,
   input: CreateTransactionInput,
   existing?: Transaction
-): Promise<void> {
+): Promise<{ sourceAccount: Account; targetAccount: Account | null }> {
   const sourceAccount = await findAccountById(tx, input.accountId);
   if (!sourceAccount) {
     throw new Error('所选账户不存在');
@@ -65,7 +167,7 @@ export async function verifyTransactionReferences(
     if (targetRestriction) {
       throw new Error(targetRestriction);
     }
-    return;
+    return { sourceAccount, targetAccount };
   }
 
   const category = await findCategoryById(tx, input.categoryId!);
@@ -79,6 +181,7 @@ export async function verifyTransactionReferences(
   if (category.isArchived && !keepingOldCategory) {
     throw new Error(`分类「${category.name}」已停用，请改选其他分类`);
   }
+  return { sourceAccount, targetAccount: null };
 }
 
 /** 诊断快照：账目写操作前后状态（含备注，保证只改备注也能追溯；文本由诊断引擎遮罩敏感内容） */
@@ -87,6 +190,10 @@ export function transactionLogSnapshot(record: Transaction): Record<string, unkn
     id: record.id,
     type: record.type,
     amountCents: record.amountCents,
+    currency: resolveTransactionCurrency(record),
+    exchangeRate: record.exchangeRate ?? 1,
+    baseAmountMinor: record.baseAmountMinor ?? record.amountCents,
+    toAmountMinor: record.toAmountMinor ?? null,
     categoryId: record.categoryId,
     accountId: record.accountId,
     toAccountId: record.toAccountId,
@@ -139,20 +246,33 @@ export function assertFeeSourceAllowed(source: Account): void {
 export async function buildFeeRecord(
   tx: SqlExecutor,
   repayment: Transaction,
-  sourceAccountId: string,
+  sourceAccount: Account,
   feeCents: number,
-  now: string
+  now: string,
+  ctx: TransactionCurrencyContext
 ): Promise<Transaction> {
   const categoryId = await resolveFeeCategoryId(tx);
   if (!categoryId) {
     throw new Error('缺少可用的支出分类，无法记录手续费');
   }
+  const currency = resolveTransactionCurrency(sourceAccount);
+  const exchangeRate = resolveExchangeRateToBase(ctx, currency);
+  const baseAmountMinor = convertTransactionAmountToBase(
+    feeCents,
+    currency,
+    ctx.baseCurrency,
+    exchangeRate
+  );
   return {
     id: createId('tx'),
     type: 'expense',
     amountCents: feeCents,
+    currency,
+    exchangeRate,
+    baseAmountMinor,
+    toAmountMinor: null,
     categoryId,
-    accountId: sourceAccountId,
+    accountId: sourceAccount.id,
     toAccountId: null,
     refundOfId: null,
     feeOfId: repayment.id,

@@ -3,11 +3,13 @@ import { createNodeTestDatabase } from '../../db/node-test-client';
 import { initializeSchema } from '../../db/schema';
 import { DEFAULT_WALLET_ACCOUNT_ID, seedDefaultData } from '../../db/seed';
 import type { SqlExecutor } from '../../db/types';
+import { upsertRecurringPlan } from '../recurring/service';
 import { createTransaction } from '../transactions/service';
 import {
   adjustAccountBalance,
   archiveAccount,
   createAccount,
+  getAccountCurrencyLockInfo,
   getAssetOverview,
   listAccounts,
   reorderAccounts,
@@ -30,6 +32,54 @@ describe('accounts 服务层（真实 SQLite）', () => {
 
   afterEach(() => {
     close();
+  });
+
+  it('被周期计划引用的空账户也不允许修改结算货币', async () => {
+    const account = await createAccount(db, {
+      name: '周期扣款卡',
+      category: 'bank',
+      initialBalanceCents: 0,
+      icon: 'card-outline',
+      color: '#0284C7',
+    });
+    expect(await getAccountCurrencyLockInfo(db, account.id)).toEqual({
+      locked: false,
+      reason: '',
+    });
+    await upsertRecurringPlan(db, {
+      name: '视频会员',
+      kind: 'fixed_expense',
+      frequency: 'monthly',
+      dayOfCycle: 10,
+      amountCents: 2500,
+      accountId: account.id,
+      categoryId: 'cat_exp_housing',
+      autoPost: false,
+      enabled: true,
+      lastPostedPeriod: null,
+      lastPostedDate: null,
+      note: '',
+    });
+    expect(await getAccountCurrencyLockInfo(db, account.id)).toEqual({
+      locked: true,
+      reason: '已被周期计划引用，不可更改',
+    });
+    await expect(
+      updateAccount(db, account.id, {
+        name: account.name,
+        currency: 'USD',
+        includeInNetWorth: true,
+        includeInTotalAssets: true,
+        isSelectable: true,
+        icon: account.icon,
+        color: account.color,
+        note: '',
+        cardNumber: '',
+        bankName: '',
+        bankBranch: '',
+        openedOn: '',
+      })
+    ).rejects.toThrow('周期计划');
   });
 
   it('类型唯一决定性质，支持银行卡信息、三独立开关与资产总览计算', async () => {

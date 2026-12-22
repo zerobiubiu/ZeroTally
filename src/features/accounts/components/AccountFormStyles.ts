@@ -38,11 +38,71 @@ export const accountFormStyles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
   },
+  templateRow: {
+    marginHorizontal: 16,
+    flexDirection: 'row',
+    gap: 8,
+  },
   templatePill: {
-    height: 36,
+    minHeight: 40,
     paddingHorizontal: 14,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  templatePillFlex: {
+    flex: 1,
+  },
+  categorySummaryRow: {
+    minHeight: 60,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+  },
+  categorySummaryText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  categorySummaryTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  categorySummaryHint: {
+    fontSize: 12,
+    marginTop: 2,
+  },
+  lockBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+  },
+  lockBadgeText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  currencyValue: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 6,
+  },
+  currencyCode: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  currencyName: {
+    flexShrink: 1,
+    fontSize: 12,
+  },
+  currencyLockHint: {
+    paddingHorizontal: 16,
+    paddingBottom: 10,
+    fontSize: 12,
   },
   fieldHint: {
     fontSize: 12,
@@ -229,7 +289,7 @@ export const accountFormStyles = StyleSheet.create({
   },
   checkChip: {
     flex: 1,
-    height: 38,
+    minHeight: 44,
     paddingHorizontal: 6,
     flexDirection: 'row',
     alignItems: 'center',

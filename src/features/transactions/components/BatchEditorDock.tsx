@@ -1,6 +1,11 @@
 import React, { type ComponentRef, type RefObject } from 'react';
 import { Pressable, Text, TextInput, View } from 'react-native';
-import { CURRENCY_SYMBOL, formatCentsToYuan } from '../../../shared/money/money';
+import {
+  getCurrencyDecimals,
+  getCurrencyMeta,
+  type CurrencyCode,
+} from '../../../shared/currency/currency';
+import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { Button } from '../../../shared/ui/Button';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
@@ -26,6 +31,10 @@ interface BatchEditorDockProps {
   activeCategory: Category | undefined;
   activeCategoryLabel: string;
   activeAccountName: string;
+  /** 当前行账户结算货币 */
+  activeCurrency: CurrencyCode;
+  /** 基准货币（合计折算展示） */
+  baseCurrency: CurrencyCode;
   noteFocused: boolean;
   noteInputRef: RefObject<ComponentRef<typeof TextInput> | null>;
   onSubmitBatch: () => void;
@@ -52,9 +61,11 @@ export function BatchEditorDock({
   activeRow,
   activeIndex,
   activeCategory,
-  activeCategoryLabel,
-  activeAccountName,
-  noteFocused,
+   activeCategoryLabel,
+   activeAccountName,
+   activeCurrency,
+   baseCurrency,
+   noteFocused,
   noteInputRef,
   onSubmitBatch,
   onOpenCategoryPicker,
@@ -71,7 +82,9 @@ export function BatchEditorDock({
 
   const activeExpr = activeRow?.amountExpr ?? '';
   const pendingOp = hasPendingOperation(activeExpr);
-  const previewCents = pendingOp ? evaluateAmountExpression(activeExpr) : null;
+  const previewCents = pendingOp ? evaluateAmountExpression(activeExpr, activeCurrency) : null;
+  const activeCurrencyMeta = getCurrencyMeta(activeCurrency);
+  const activePlaceholder = getCurrencyDecimals(activeCurrency) === 0 ? '0' : '0.00';
   const activeTypeColor =
     activeRow?.type === 'income' ? theme.colors.income : theme.colors.expense;
 
@@ -135,8 +148,8 @@ export function BatchEditorDock({
               { color: theme.colors.textSecondary, fontSize: theme.fontSize.xs },
             ]}
           >
-            {stats.validCount} 笔 · 支 {formatCentsToYuan(stats.expenseCents)} · 收{' '}
-            {formatCentsToYuan(stats.incomeCents)}
+            {stats.validCount} 笔 · 支 {formatCentsToYuan(stats.expenseCents, baseCurrency)} · 收{' '}
+            {formatCentsToYuan(stats.incomeCents, baseCurrency)}
           </Text>
         </View>
         <Button
@@ -255,7 +268,7 @@ export function BatchEditorDock({
                 marginRight: 2,
               }}
             >
-              {CURRENCY_SYMBOL}
+              {activeCurrencyMeta.symbol}
             </Text>
             <Text
               numberOfLines={1}
@@ -270,7 +283,7 @@ export function BatchEditorDock({
                 },
               ]}
             >
-              {activeExpr || '0.00'}
+              {activeExpr || activePlaceholder}
             </Text>
           </View>
           {pendingOp && previewCents !== null ? (
@@ -284,7 +297,7 @@ export function BatchEditorDock({
                 },
               ]}
             >
-              = {formatCentsToYuan(previewCents)}
+              = {formatCentsToYuan(previewCents, activeCurrency)}
             </Text>
           ) : activeRow ? (
             <Text

@@ -1,3 +1,4 @@
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import type { AppTheme } from '../../../theme/tokens';
@@ -6,7 +7,7 @@ import {
   formatAdjustmentKindLabel,
   formatCompactYuan,
   formatLocalTimeOrBackdate,
-  ledgerAmountCents,
+  ledgerNativeAmountCents,
 } from '../rules';
 import type { TransactionListItem } from '../types';
 
@@ -26,16 +27,19 @@ export interface TransactionRowPresentation {
   accessibilityLabel: string;
 }
 
-/** 账单显示统计金额，信用账期按实际扣款和到账核对。 */
+/** 按交易原币显示金额（冲减模式下原单显示净额，信用账期按实际扣款和到账核对）。 */
 export function formatLedgerAmount(item: TransactionListItem, showOriginalAmount = false): string {
+  const currency = normalizeCurrencyCode(item.accountCurrency ?? item.currency);
   if (item.offsetRefunds && !showOriginalAmount) {
-    if (item.type === 'refund') return formatCentsToYuan(item.amountCents);
+    if (item.type === 'refund') return formatCentsToYuan(item.amountCents, currency);
     if (item.type === 'expense') {
-      const expense = ledgerAmountCents(item);
-      return expense < 0 ? `多退 ${formatCentsToYuan(-expense)}` : formatCentsToYuan(-expense);
+      const expense = ledgerNativeAmountCents(item);
+      return expense < 0
+        ? `多退 ${formatCentsToYuan(-expense, currency)}`
+        : formatCentsToYuan(-expense, currency);
     }
   }
-  return formatTransactionAmount(item.type, item.amountCents, item.adjustmentDeltaCents);
+  return formatTransactionAmount(item.type, item.amountCents, item.adjustmentDeltaCents, currency);
 }
 
 export function buildTransactionRowPresentation(
@@ -51,6 +55,8 @@ export function buildTransactionRowPresentation(
   const isRefund = item.type === 'refund';
   const isRepayment = item.type === 'repayment';
   const isAdjustment = item.type === 'adjustment';
+  const currency = normalizeCurrencyCode(item.accountCurrency ?? item.currency);
+  const toCurrency = normalizeCurrencyCode(item.toAccountCurrency ?? currency);
   const hasRefund = item.type === 'expense' && item.refundedCents > 0;
   const isFullyRefunded = hasRefund && item.refundedCents >= item.amountCents;
   const isOverRefunded = hasRefund && item.refundedCents > item.amountCents;
@@ -74,9 +80,15 @@ export function buildTransactionRowPresentation(
   let leftSlot = '';
   let leftSlotTone: 'time' | 'partial' | 'muted' | 'accent' = 'time';
   if (hasRefund) {
-    const refunded = maskSensitiveAmount(formatCompactYuan(item.refundedCents), amountsHidden);
+    const refunded = maskSensitiveAmount(
+      formatCompactYuan(item.refundedCents, currency),
+      amountsHidden
+    );
     if (offset) {
-      const original = maskSensitiveAmount(formatCompactYuan(item.amountCents), amountsHidden);
+      const original = maskSensitiveAmount(
+        formatCompactYuan(item.amountCents, currency),
+        amountsHidden
+      );
       leftSlot = item.refundedCents === item.amountCents
         ? `已全额退款 · 原额${original}`
         : `原额${original} · 已退${refunded}`;
@@ -84,7 +96,7 @@ export function buildTransactionRowPresentation(
     } else if (isFullyRefunded) {
       if (isOverRefunded) {
         leftSlot = `已退${refunded} · 多退${maskSensitiveAmount(
-          formatCompactYuan(item.refundedCents - item.amountCents),
+          formatCompactYuan(item.refundedCents - item.amountCents, currency),
           amountsHidden,
         )}`;
         leftSlotTone = 'accent';
@@ -93,7 +105,10 @@ export function buildTransactionRowPresentation(
         leftSlotTone = 'muted';
       }
     } else {
-      const net = maskSensitiveAmount(formatCompactYuan(item.amountCents - item.refundedCents), amountsHidden);
+      const net = maskSensitiveAmount(
+        formatCompactYuan(item.amountCents - item.refundedCents, currency),
+        amountsHidden
+      );
       leftSlot = `已退${refunded} · 实付${net}`;
       leftSlotTone = 'partial';
     }
@@ -134,9 +149,15 @@ export function buildTransactionRowPresentation(
     iconName = 'cash-outline';
     if (perspectiveAccountId) {
       const isOutgoingFromAsset = item.toAccountId === perspectiveAccountId;
+      const displayCurrency = isOutgoingFromAsset ? toCurrency : currency;
+      const displayCents = isOutgoingFromAsset
+        ? (item.toAmountMinor ?? item.amountCents)
+        : item.amountCents;
       amountText = formatTransactionAmount(
         isOutgoingFromAsset ? 'expense' : 'income',
-        item.amountCents,
+        displayCents,
+        undefined,
+        displayCurrency
       );
       amountColor = theme.colors.text;
     }
@@ -158,7 +179,12 @@ export function buildTransactionRowPresentation(
     iconName = 'swap-horizontal-outline';
     if (perspectiveAccountId) {
       const isOutgoing = item.accountId === perspectiveAccountId;
-      amountText = formatTransactionAmount(isOutgoing ? 'expense' : 'income', item.amountCents);
+      amountText = formatTransactionAmount(
+        isOutgoing ? 'expense' : 'income',
+        isOutgoing ? item.amountCents : (item.toAmountMinor ?? item.amountCents),
+        undefined,
+        isOutgoing ? currency : toCurrency
+      );
     }
   }
 

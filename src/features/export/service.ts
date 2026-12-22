@@ -184,6 +184,7 @@ export async function importFullLedgerBackup(
             kind: acc.kind,
             templateType: acc.templateType,
             category: acc.category,
+            currency: acc.currency,
             balanceCents: acc.balanceCents,
             includeInNetWorth: acc.includeInNetWorth,
             includeInTotalAssets: acc.includeInTotalAssets,
@@ -265,15 +266,20 @@ export async function importFullLedgerBackup(
         for (const txRow of [...payload.transactions].sort((a, b) => rank(a) - rank(b))) {
           await tx.run(
             `INSERT INTO transactions (
-               id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
+               id, type, amount_cents, currency, exchange_rate, base_amount_minor, to_amount_minor,
+               category_id, account_id, to_account_id, refund_of_id,
                fee_of_id, cycle_statement_date, counterparty,
                adjustment_kind, adjustment_delta_cents, balance_before_cents, balance_after_cents,
                occurred_on, note, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             [
               txRow.id,
               txRow.type,
               txRow.amountCents,
+              txRow.currency ?? 'CNY',
+              txRow.exchangeRate ?? 1,
+              txRow.baseAmountMinor ?? txRow.amountCents,
+              txRow.toAmountMinor ?? null,
               txRow.categoryId,
               txRow.accountId,
               txRow.toAccountId,

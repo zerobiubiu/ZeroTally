@@ -5,7 +5,7 @@ import {
   shiftMonthKey,
 } from '../../shared/date/date';
 import { toCategoryLineIcon } from '../../shared/ui/brand-icons';
-import { ledgerAmountCents, ledgerKind } from '../transactions/rules';
+import { ledgerAmountCents, ledgerKind, ledgerNativeAmountCents } from '../transactions/rules';
 import type { MonthlySummary, TransactionListItem } from '../transactions/types';
 import type {
   AccountBreakdownItem,
@@ -65,7 +65,8 @@ interface MutableCategoryEntry {
 export function buildCategoryBreakdown(
   items: readonly TransactionListItem[],
   kind: AnalyticsKind,
-  accountId?: string
+  accountId?: string,
+  amountMode: 'base' | 'native' = 'base'
 ): CategoryBreakdownItem[] {
   const map = new Map<string, MutableCategoryEntry>();
 
@@ -76,7 +77,12 @@ export function buildCategoryBreakdown(
 
     const isChild = item.categoryParentId !== null;
     const key = (isChild ? item.categoryParentId : item.categoryId) ?? 'uncategorized';
-    const delta = ledgerAmountCents(item);
+    const delta =
+      amountMode === 'native'
+        ? kind === 'expense'
+          ? ledgerNativeAmountCents(item)
+          : item.amountCents
+        : ledgerAmountCents(item);
     let entry = map.get(key);
     if (!entry) {
       entry = {

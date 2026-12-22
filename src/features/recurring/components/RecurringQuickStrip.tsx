@@ -7,6 +7,10 @@ import { useRouter } from 'expo-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useDatabase } from '../../../db/database-context';
+import { listAccounts } from '../../accounts/service';
+import type { Account } from '../../accounts/types';
+import { useCurrency } from '../../currency';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { getTodayIsoDate } from '../../../shared/date/date';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { maskSensitiveAmount } from '../../security/rules';
@@ -18,30 +22,45 @@ import { isPlanDueForDate } from '../rules';
 import { listRecurringPlans } from '../service';
 import type { RecurringPlan } from '../types';
 import { useRecurringPosting } from '../use-recurring-posting';
+import { RecurringManualAccountPickerSheet } from './RecurringManualAccountPickerSheet';
 import { RecurringPostingWarningDialog } from './RecurringPostingWarningDialog';
 
 export function RecurringQuickStrip(): React.JSX.Element | null {
   const { theme } = useTheme();
+  const { baseCurrency } = useCurrency();
   const { amountsHidden } = useSecurity();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
   const todayIso = getTodayIsoDate();
 
   const [plans, setPlans] = useState<RecurringPlan[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
   const posting = useRecurringPosting({ db, todayIso, onChanged: notifyChange });
 
   useEffect(() => {
     let active = true;
     void (async () => {
-      const list = await listRecurringPlans(db);
+      const [list, accs] = await Promise.all([
+        listRecurringPlans(db),
+        listAccounts(db, { includeArchived: true }),
+      ]);
       if (active) {
         setPlans(list);
+        setAccounts(accs);
       }
     })();
     return () => {
       active = false;
     };
   }, [db, revision]);
+
+  const accountCurrencyById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const acc of accounts) {
+      map.set(acc.id, normalizeCurrencyCode(acc.currency));
+    }
+    return map;
+  }, [accounts]);
 
   const duePlans = useMemo(
     () =>
@@ -116,8 +135,21 @@ export function RecurringQuickStrip(): React.JSX.Element | null {
                     {plan.kind === 'mortgage'
                       ? `房贷月供 · 剩 ${plan.mortgage?.remainingMonths ?? 0} 期`
                       : `固定支出 · 每月 ${plan.dayOfCycle} 日`}
+                    {plan.deductMode === 'manual'
+                      ? ' · 手动选户'
+                      : plan.deductMode === 'ordered' && (plan.deductAccountIds?.length ?? 0) > 1
+                        ? ' · 按序扣款'
+                        : ''}
                     {' · '}
-                    {maskSensitiveAmount(formatCentsToYuan(amountCents), amountsHidden)}
+                    {maskSensitiveAmount(
+                      formatCentsToYuan(
+                        amountCents,
+                        normalizeCurrencyCode(
+                          accountCurrencyById.get(plan.accountId) ?? baseCurrency
+                        )
+                      ),
+                      amountsHidden
+                    )}
                   </Text>
                 </View>
                 <Pressable
@@ -183,6 +215,13 @@ export function RecurringQuickStrip(): React.JSX.Element | null {
           </Pressable>
         </View>
       ) : null}
+
+      <RecurringManualAccountPickerSheet
+        plan={posting.pickingAccountPlan}
+        accounts={accounts}
+        onSelect={posting.confirmAccountPick}
+        onCancel={posting.cancelAccountPick}
+      />
 
       <RecurringPostingWarningDialog
         pending={posting.pending}

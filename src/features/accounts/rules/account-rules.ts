@@ -1,6 +1,14 @@
 /**
  * 账户模板类型、分类锁定、账户信息扩展字段与三开关层级的权威规则。
  */
+import {
+  convertMinorUnits,
+  DEFAULT_BASE_CURRENCY,
+  isCurrencyCode,
+  normalizeCurrencyCode,
+  rateToBaseFromRatesPerBase,
+  type CurrencyCode,
+} from '../../../shared/currency/currency';
 import { isValidIsoDate } from '../../../shared/date/date';
 import { formatCentsToYuan, MAX_AMOUNT_CENTS } from '../../../shared/money/money';
 import {
@@ -345,6 +353,7 @@ export function formatAccountCardCopyText(
     Partial<
       Pick<
         Account,
+        | 'currency'
         | 'statementDayRule'
         | 'interestRateBp'
         | 'interestStartDate'
@@ -380,7 +389,12 @@ export function formatAccountCardCopyText(
     lines.push(`${label}：每月 ${account.repaymentDay} 日`);
   }
   if (account.creditLimitCents !== null) {
-    lines.push(`额度：${formatCentsToYuan(account.creditLimitCents)}`);
+    lines.push(
+      `额度：${formatCentsToYuan(
+        account.creditLimitCents,
+        normalizeCurrencyCode(account.currency)
+      )}`
+    );
   }
   if (account.interestRateBp !== undefined && account.interestRateBp !== null) {
     lines.push(`年利率：${(account.interestRateBp / 100).toFixed(2)}%`);
@@ -414,9 +428,16 @@ export function enforceSwitchHierarchy(flags: {
   return { includeInTotalAssets: true, includeInNetWorth: flags.includeInNetWorth };
 }
 
-export function normalizeCreateAccountInput(input: CreateAccountInput): CreateAccountInput {
+export function normalizeCreateAccountInput(
+  input: CreateAccountInput,
+  defaultCurrency: CurrencyCode = DEFAULT_BASE_CURRENCY
+): CreateAccountInput {
   const name = validateAccountName(input.name);
   const initialBalanceCents = validateAccountBalanceCents(input.initialBalanceCents);
+  const currency = input.currency ?? defaultCurrency;
+  if (!isCurrencyCode(currency)) {
+    throw new Error('不支持的账户结算货币');
+  }
   const note = (input.note ?? '').trim();
   if (note.length > MAX_ACCOUNT_NOTE_LENGTH) {
     throw new Error(`账户备注不能超过 ${MAX_ACCOUNT_NOTE_LENGTH} 个字符`);
@@ -432,6 +453,7 @@ export function normalizeCreateAccountInput(input: CreateAccountInput): CreateAc
     ...input,
     name,
     templateType,
+    currency,
     initialBalanceCents,
     ...switches,
     isSelectable: input.isSelectable ?? true,
@@ -443,10 +465,15 @@ export function normalizeCreateAccountInput(input: CreateAccountInput): CreateAc
 
 /** 编辑规整：模板类型与子类型创建后锁定（沿用原值），其余字段可改 */
 export function normalizeUpdateAccountInput(
-  existing: Pick<Account, 'templateType' | 'category'> & Partial<Pick<Account, 'statementDayRule'>>,
+  existing: Pick<Account, 'templateType' | 'category'> &
+    Partial<Pick<Account, 'statementDayRule' | 'currency'>>,
   input: UpdateAccountInput
 ): UpdateAccountInput {
   const name = validateAccountName(input.name);
+  const currency = input.currency ?? existing.currency ?? DEFAULT_BASE_CURRENCY;
+  if (!isCurrencyCode(currency)) {
+    throw new Error('不支持的账户结算货币');
+  }
   const note = input.note.trim();
   if (note.length > MAX_ACCOUNT_NOTE_LENGTH) {
     throw new Error(`账户备注不能超过 ${MAX_ACCOUNT_NOTE_LENGTH} 个字符`);
@@ -458,6 +485,7 @@ export function normalizeUpdateAccountInput(
   return {
     ...input,
     name,
+    currency,
     ...switches,
     note,
     ...normalizeAccountCardInfo(input),
@@ -474,7 +502,11 @@ export function normalizeUpdateAccountInput(
  * - 总负债 = 未归档且计入统计（总资产或净资产开关）的账户中 balanceCents < 0 的绝对值之和。
  * - 净资产 = 未归档且 includeInNetWorth 的账户 balanceCents 之和（正余额自然计入净资产）。
  */
-export function computeNetWorthSummary(accounts: readonly Account[]): NetWorthSummary {
+export function computeNetWorthSummary(
+  accounts: readonly Account[],
+  conversion?: { baseCurrency: CurrencyCode; rates: Readonly<Record<string, number>> }
+): NetWorthSummary {
+  const baseCurrency = conversion?.baseCurrency ?? DEFAULT_BASE_CURRENCY;
   let totalAssetsCents = 0;
   let totalLiabilitiesCents = 0;
   let netWorthCents = 0;
@@ -485,15 +517,24 @@ export function computeNetWorthSummary(accounts: readonly Account[]): NetWorthSu
     if (account.isArchived) {
       continue;
     }
+    const currency = normalizeCurrencyCode(account.currency);
+    let balance = account.balanceCents;
+    if (currency !== baseCurrency) {
+      const rate =
+        (conversion
+          ? rateToBaseFromRatesPerBase(conversion.rates, baseCurrency, currency)
+          : null) ?? 1;
+      balance = convertMinorUnits(account.balanceCents, currency, baseCurrency, rate);
+    }
     const counted = account.includeInTotalAssets || account.includeInNetWorth;
-    if (account.includeInTotalAssets && account.balanceCents >= 0) {
-      totalAssetsCents += account.balanceCents;
+    if (account.includeInTotalAssets && balance >= 0) {
+      totalAssetsCents += balance;
     }
     if (account.includeInNetWorth) {
-      netWorthCents += account.balanceCents;
+      netWorthCents += balance;
     }
-    if (counted && account.balanceCents < 0) {
-      totalLiabilitiesCents += Math.abs(account.balanceCents);
+    if (counted && balance < 0) {
+      totalLiabilitiesCents += Math.abs(balance);
     }
     if (counted) {
       includedCount += 1;
@@ -514,29 +555,32 @@ export function computeNetWorthSummary(accounts: readonly Account[]): NetWorthSu
 /**
  * 将账户净余额转为清晰的中文展示语义（避免负债账户负号造成理解负担）。
  */
-export function describeAccountBalance(account: Pick<Account, 'kind' | 'balanceCents'>): {
+export function describeAccountBalance(
+  account: Pick<Account, 'kind' | 'balanceCents'> & { currency?: CurrencyCode }
+): {
   caption: string;
   amountText: string;
   isDebt: boolean;
 } {
+  const currency = normalizeCurrencyCode(account.currency);
   if (account.kind === 'liability') {
     if (account.balanceCents < 0) {
       return {
         caption: '待还欠款',
-        amountText: formatCentsToYuan(Math.abs(account.balanceCents)),
+        amountText: formatCentsToYuan(Math.abs(account.balanceCents), currency),
         isDebt: true,
       };
     }
     if (account.balanceCents > 0) {
       return {
         caption: '溢缴款',
-        amountText: formatCentsToYuan(account.balanceCents),
+        amountText: formatCentsToYuan(account.balanceCents, currency),
         isDebt: false,
       };
     }
     return {
       caption: '暂无欠款',
-      amountText: formatCentsToYuan(0),
+      amountText: formatCentsToYuan(0, currency),
       isDebt: false,
     };
   }
@@ -544,13 +588,13 @@ export function describeAccountBalance(account: Pick<Account, 'kind' | 'balanceC
   if (account.balanceCents < 0) {
     return {
       caption: '已透支',
-      amountText: formatCentsToYuan(account.balanceCents),
+      amountText: formatCentsToYuan(account.balanceCents, currency),
       isDebt: true,
     };
   }
   return {
     caption: '当前余额',
-    amountText: formatCentsToYuan(account.balanceCents),
+    amountText: formatCentsToYuan(account.balanceCents, currency),
     isDebt: false,
   };
 }

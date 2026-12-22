@@ -3,12 +3,9 @@
  */
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
+import { getCurrencyMeta, type CurrencyCode } from '../../../shared/currency/currency';
 import { hapticLight } from '../../../shared/haptics/haptics';
-import {
-  CURRENCY_SYMBOL,
-  formatCentsPlain,
-  formatCentsToYuan,
-} from '../../../shared/money/money';
+import { formatCentsPlain, formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
 import { useTheme } from '../../../theme/theme-context';
@@ -16,6 +13,7 @@ import { settleBalanceStyles as styles } from './SettleBalanceStyles';
 
 export interface SettleBalancePreviewProps {
   isLiability: boolean;
+  currency: CurrencyCode;
   accountBalanceCents: number;
   amountExpr: string;
   currentPlaceholder: string;
@@ -37,6 +35,7 @@ export interface SettleBalancePreviewProps {
 
 export function SettleBalancePreview({
   isLiability,
+  currency,
   accountBalanceCents,
   amountExpr,
   currentPlaceholder,
@@ -56,6 +55,7 @@ export function SettleBalancePreview({
   onOpenCategoryPicker,
 }: SettleBalancePreviewProps): React.JSX.Element {
   const { theme } = useTheme();
+  const currencyMeta = getCurrencyMeta(currency);
 
   return (
     <View style={{ paddingHorizontal: theme.spacing.lg, paddingVertical: theme.spacing.md }}>
@@ -67,7 +67,7 @@ export function SettleBalancePreview({
             fontWeight: theme.fontWeight.semibold,
           }}
         >
-          {isLiability ? '实际待还欠款（元）' : '实际余额（元）'}
+          {isLiability ? `实际待还欠款（${currencyMeta.code}）` : `实际余额（${currencyMeta.code}）`}
         </Text>
         {deltaCents !== null && deltaCents !== 0 ? (
           <Text
@@ -81,8 +81,8 @@ export function SettleBalancePreview({
             ]}
           >
             {deltaCents > 0
-              ? `${effectiveGenerateRecord ? '收入' : '调增'} +${formatCentsToYuan(deltaCents)}`
-              : `${effectiveGenerateRecord ? '支出' : '调减'} -${formatCentsToYuan(Math.abs(deltaCents))}`}
+              ? `${effectiveGenerateRecord ? '收入' : '调增'} +${formatCentsToYuan(deltaCents, currency)}`
+              : `${effectiveGenerateRecord ? '支出' : '调减'} -${formatCentsToYuan(Math.abs(deltaCents), currency)}`}
           </Text>
         ) : null}
       </View>
@@ -107,7 +107,7 @@ export function SettleBalancePreview({
             marginRight: theme.spacing.xs,
           }}
         >
-          {CURRENCY_SYMBOL}
+          {currencyMeta.symbol}
         </Text>
         <View style={styles.amountValueWrap}>
           <Text
@@ -139,7 +139,7 @@ export function SettleBalancePreview({
                 },
               ]}
             >
-              = {formatCentsToYuan(evaluatedInputCents)}
+              = {formatCentsToYuan(evaluatedInputCents, currency)}
             </Text>
           ) : null}
         </View>
@@ -278,7 +278,7 @@ export function SettleBalancePreview({
               marginTop: 6,
             }}
           >
-            备注：平账({formatCentsPlain(accountBalanceCents)} ~ {formatCentsPlain(parsedTargetCents)})
+            备注：平账({formatCentsPlain(accountBalanceCents, true, currency)} ~ {formatCentsPlain(parsedTargetCents, true, currency)})
           </Text>
         </View>
       ) : null}

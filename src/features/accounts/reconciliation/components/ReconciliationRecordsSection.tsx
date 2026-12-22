@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../../shared/money/money';
 import { Button } from '../../../../shared/ui/Button';
 import { SectionHeader } from '../../../../shared/ui/SectionHeader';
@@ -32,8 +33,8 @@ function formatLocalDateTime(iso: string): string {
   )}:${pad2(date.getMinutes())}`;
 }
 
-function signedCentsText(cents: number): string {
-  return `${cents >= 0 ? '+' : '-'}${formatCentsToYuan(Math.abs(cents))}`;
+function signedCentsText(cents: number, currency: CurrencyCode): string {
+  return `${cents >= 0 ? '+' : '-'}${formatCentsToYuan(Math.abs(cents), currency)}`;
 }
 
 function accountDeltaCents(tx: TransactionListItem, accountId: string): number {
@@ -63,6 +64,7 @@ export function ReconciliationRecordsSection({
   onOpenAccountDetail,
 }: ReconciliationRecordsSectionProps): React.JSX.Element {
   const { theme } = useTheme();
+  const currency = normalizeCurrencyCode(account.currency);
   const { latest, changedSinceLastCheck: changed, history } = data;
 
   return (
@@ -89,7 +91,7 @@ export function ReconciliationRecordsSection({
                     },
                   ]}
                 >
-                  {maskSensitiveAmount(formatCentsToYuan(latest.bookBalanceCents), amountsHidden)}
+                  {maskSensitiveAmount(formatCentsToYuan(latest.bookBalanceCents, currency), amountsHidden)}
                 </Text>
               </View>
               <View style={styles.flex}>
@@ -106,7 +108,7 @@ export function ReconciliationRecordsSection({
                   ]}
                 >
                   {maskSensitiveAmount(
-                    formatCentsToYuan(latest.actualBalanceCents),
+                    formatCentsToYuan(latest.actualBalanceCents, currency),
                     amountsHidden
                   )}
                 </Text>
@@ -126,7 +128,7 @@ export function ReconciliationRecordsSection({
                 >
                   {latest.deltaCents === 0
                     ? '一致'
-                    : maskSensitiveAmount(signedCentsText(latest.deltaCents), amountsHidden)}
+                    : maskSensitiveAmount(signedCentsText(latest.deltaCents, currency), amountsHidden)}
                 </Text>
               </View>
             </View>
@@ -219,7 +221,7 @@ export function ReconciliationRecordsSection({
                       },
                     ]}
                   >
-                    {maskSensitiveAmount(signedCentsText(delta), amountsHidden)}
+                    {maskSensitiveAmount(signedCentsText(delta, currency), amountsHidden)}
                   </Text>
                 </View>
                 {idx < changed.length - 1 ? (
@@ -261,12 +263,12 @@ export function ReconciliationRecordsSection({
                   >
                     账面{' '}
                     {maskSensitiveAmount(
-                      formatCentsToYuan(record.bookBalanceCents),
+                      formatCentsToYuan(record.bookBalanceCents, currency),
                       amountsHidden
                     )}{' '}
                     → 实际{' '}
                     {maskSensitiveAmount(
-                      formatCentsToYuan(record.actualBalanceCents),
+                      formatCentsToYuan(record.actualBalanceCents, currency),
                       amountsHidden
                     )}
                     {record.note ? ` · ${record.note}` : ''}
@@ -284,7 +286,7 @@ export function ReconciliationRecordsSection({
                 >
                   {record.deltaCents === 0
                     ? '一致'
-                    : maskSensitiveAmount(signedCentsText(record.deltaCents), amountsHidden)}
+                    : maskSensitiveAmount(signedCentsText(record.deltaCents, currency), amountsHidden)}
                 </Text>
               </View>
               {idx < Math.min(history.length, 30) - 1 ? (

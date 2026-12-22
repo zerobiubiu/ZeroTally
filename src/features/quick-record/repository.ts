@@ -1,5 +1,12 @@
 import type { SqlExecutor } from '../../db/types';
-import type { QuickRecordButtonItem, QuickRecordType, QuickTemplate } from './types';
+import { normalizeCurrencyCode } from '../../shared/currency/currency';
+import type { RecommendationWindow, StarterQuickTemplateContext } from './recommendation-rules';
+import type {
+  QuickRecommendationCandidate,
+  QuickRecordButtonItem,
+  QuickRecordType,
+  QuickTemplate,
+} from './types';
 
 interface QuickTemplateRow {
   id: string;
@@ -19,6 +26,7 @@ interface QuickTemplateJoinRow extends QuickTemplateRow {
   category_icon: string;
   category_color: string;
   account_name: string;
+  account_currency: string;
 }
 
 interface RecommendedQuickRow {
@@ -30,7 +38,24 @@ interface RecommendedQuickRow {
   category_color: string;
   account_id: string;
   account_name: string;
+  account_currency: string;
   usage_count: number;
+  recent_count: number;
+  mid_count: number;
+  last_occurred_on: string;
+}
+
+interface StarterCategoryRow {
+  id: string;
+  name: string;
+  icon: string;
+  color: string;
+}
+
+interface StarterAccountRow {
+  id: string;
+  name: string;
+  currency: string;
 }
 
 interface MaxSortRow {
@@ -79,7 +104,8 @@ export async function findActiveQuickTemplateButtons(
        c.name AS category_name,
        c.icon AS category_icon,
        c.color AS category_color,
-       a.name AS account_name
+       a.name AS account_name,
+       a.currency AS account_currency
      FROM quick_templates q
      INNER JOIN categories c ON c.id = q.category_id AND c.is_archived = 0
      INNER JOIN accounts a ON a.id = q.account_id AND a.is_archived = 0 AND a.is_selectable = 1
@@ -99,22 +125,21 @@ export async function findActiveQuickTemplateButtons(
     categoryColor: row.category_color,
     accountId: row.account_id,
     accountName: row.account_name,
+    currency: normalizeCurrencyCode(row.account_currency),
     note: row.note,
   }));
 }
 
 /**
- * 从近 30 天活跃收支流水按「类型 + 分类 + 金额 + 账户」频次聚合常用推荐候选（只读 transactions 表）。
- * 是否已被自定义模板覆盖由 recommendation-rules 纯规则在服务层判定，本查询不做屏蔽。
+ * 聚合推荐窗口内活跃收支流水，按「类型 + 分类 + 金额 + 账户」四元组输出频次与分档次数（只读 transactions 表）。
+ * - 窗口起止均含边界，截止今天，排除未来日期流水、手续费与平账记录；
+ * - recent_count 统计近 7 天（含今天），mid_count 统计 8–14 天前，其余为窗口早期；
+ * - 是否常用、加权排名、模板覆盖剔除与去重均由 recommendation-rules 纯规则统一判定。
  */
-/** 同一模式近期至少出现 2 次才算「常用」 */
-const MIN_RECOMMENDED_USAGE = 2;
-
-export async function findRecommendedQuickButtons(
+export async function findRecommendedQuickCandidates(
   db: SqlExecutor,
-  sinceIsoDate: string,
-  limit = 8
-): Promise<QuickRecordButtonItem[]> {
+  window: RecommendationWindow
+): Promise<QuickRecommendationCandidate[]> {
   const rows = await db.getAll<RecommendedQuickRow>(
     `SELECT
        t.type,
@@ -125,37 +150,96 @@ export async function findRecommendedQuickButtons(
        c.color AS category_color,
        t.account_id,
        a.name AS account_name,
-       COUNT(*) AS usage_count
+       a.currency AS account_currency,
+       COUNT(*) AS usage_count,
+       SUM(CASE WHEN t.occurred_on >= ? THEN 1 ELSE 0 END) AS recent_count,
+       SUM(CASE WHEN t.occurred_on >= ? AND t.occurred_on < ? THEN 1 ELSE 0 END) AS mid_count,
+       MAX(t.occurred_on) AS last_occurred_on
      FROM transactions t
      INNER JOIN categories c ON c.id = t.category_id AND c.is_archived = 0
      INNER JOIN accounts a ON a.id = t.account_id AND a.is_archived = 0 AND a.is_selectable = 1
      WHERE t.type IN ('expense', 'income')
        AND t.occurred_on >= ?
+       AND t.occurred_on <= ?
        AND t.fee_of_id IS NULL
        AND t.note NOT LIKE '平账(%'
        AND a.template_type NOT IN ('debt', 'lent')
        AND (t.type = 'income' OR a.template_type != 'investment')
-     GROUP BY t.type, t.category_id, t.amount_cents, t.account_id
-     HAVING COUNT(*) >= ?
-     ORDER BY usage_count DESC, MAX(t.created_at) DESC
-     LIMIT ?`,
-    [sinceIsoDate, MIN_RECOMMENDED_USAGE, limit]
+     GROUP BY t.type, t.category_id, t.amount_cents, t.account_id`,
+    [
+      window.recentStartIso,
+      window.midStartIso,
+      window.recentStartIso,
+      window.sinceIso,
+      window.untilIso,
+    ]
   );
 
   return rows.map((row) => ({
-    id: `rec_${row.type}_${row.category_id}_${row.amount_cents}_${row.account_id}`,
-    source: 'recommended',
-    name: row.category_name,
-    type: row.type,
-    amountCents: row.amount_cents,
-    categoryId: row.category_id,
-    categoryName: row.category_name,
-    categoryIcon: row.category_icon,
-    categoryColor: row.category_color,
-    accountId: row.account_id,
-    accountName: row.account_name,
-    note: '',
+    item: {
+      id: `rec_${row.type}_${row.category_id}_${row.amount_cents}_${row.account_id}`,
+      source: 'recommended',
+      name: row.category_name,
+      type: row.type,
+      amountCents: row.amount_cents,
+      categoryId: row.category_id,
+      categoryName: row.category_name,
+      categoryIcon: row.category_icon,
+      categoryColor: row.category_color,
+      accountId: row.account_id,
+      accountName: row.account_name,
+      currency: normalizeCurrencyCode(row.account_currency),
+      note: '',
+    },
+    usageCount: row.usage_count,
+    recentCount: row.recent_count,
+    midCount: row.mid_count,
+    lastOccurredOn: row.last_occurred_on,
   }));
+}
+
+/**
+ * 读取冷启动推荐模板所需的可用支出分类与首个可选支出账户：
+ * - 分类限定未停用的支出预设分类；
+ * - 账户按手动排序取首个可选非归档账户，排除欠款/借出与投资理财（与支出推荐限制一致）。
+ */
+export async function findStarterQuickTemplateContext(
+  db: SqlExecutor,
+  categoryIds: readonly string[]
+): Promise<StarterQuickTemplateContext> {
+  const categoriesQuery =
+    categoryIds.length === 0
+      ? Promise.resolve<StarterCategoryRow[]>([])
+      : db.getAll<StarterCategoryRow>(
+          `SELECT id, name, icon, color
+           FROM categories
+           WHERE is_archived = 0
+             AND type = 'expense'
+             AND id IN (${categoryIds.map(() => '?').join(', ')})`,
+          [...categoryIds]
+        );
+  const [categories, expenseAccount] = await Promise.all([
+    categoriesQuery,
+    db.getFirst<StarterAccountRow>(
+      `SELECT id, name, currency
+       FROM accounts
+       WHERE is_archived = 0
+         AND is_selectable = 1
+         AND template_type NOT IN ('debt', 'lent', 'investment')
+       ORDER BY sort_order ASC, created_at ASC, id ASC
+       LIMIT 1`
+    ),
+  ]);
+  return {
+    categories,
+    expenseAccount: expenseAccount
+      ? {
+          id: expenseAccount.id,
+          name: expenseAccount.name,
+          currency: normalizeCurrencyCode(expenseAccount.currency),
+        }
+      : null,
+  };
 }
 
 export async function getNextQuickTemplateSortOrder(db: SqlExecutor): Promise<number> {

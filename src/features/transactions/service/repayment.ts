@@ -2,6 +2,7 @@ import type { SqlExecutor } from '../../../db/types';
 import { traceWriteOperation } from '../../../shared/diagnostics/logger';
 import { createId } from '../../../shared/id/id';
 import { applyAccountBalanceDelta, findAccountById } from '../../accounts/repository';
+import type { Account } from '../../accounts/types';
 import {
   deleteTransactionRow,
   findRefundRowsByOriginalId,
@@ -13,10 +14,12 @@ import {
 import {
   checkAccountTransactionRestriction,
   computeBalanceDeltas,
+  convertTransactionAmountToBase,
   invertBalanceDeltas,
   mergeBalanceDeltas,
   normalizeRepaymentInput,
   normalizeUpdateRepaymentInput,
+  resolveTransactionCurrency,
 } from '../rules';
 import type {
   BalanceDelta,
@@ -29,6 +32,9 @@ import {
   readBalanceSnapshots,
   assertFeeSourceAllowed,
   buildFeeRecord,
+  loadTransactionCurrencyContext,
+  resolveExchangeRateToBase,
+  resolveCounterAmountMinor,
 } from './shared';
 
 /**
@@ -59,6 +65,8 @@ export async function createRepaymentTransaction(
     run: async (step) =>
       db.withTransaction(async (tx) => {
         const input = normalizeRepaymentInput(rawInput);
+        const currencyContext = await loadTransactionCurrencyContext(tx);
+        let repaymentSourceAccount: Account | null = null;
         const liabilityAccount = await findAccountById(tx, input.liabilityAccountId);
         if (!liabilityAccount) {
           throw new Error('所选负债账户不存在');
@@ -109,16 +117,43 @@ export async function createRepaymentTransaction(
           if ((input.feeCents ?? 0) > 0) {
             assertFeeSourceAllowed(sourceAccount);
           }
+          repaymentSourceAccount = sourceAccount;
           step('校验付款账户', {
             accountId: input.sourceAccountId,
             balanceCents: sourceAccount.balanceCents,
           });
         }
 
+        const liabilityCurrency = resolveTransactionCurrency(liabilityAccount);
+        const exchangeRate = resolveExchangeRateToBase(
+          currencyContext,
+          liabilityCurrency,
+          input.exchangeRate
+        );
+        const baseAmountMinor = convertTransactionAmountToBase(
+          input.amountCents,
+          liabilityCurrency,
+          currencyContext.baseCurrency,
+          exchangeRate
+        );
+        const toAmountMinor = repaymentSourceAccount
+          ? resolveCounterAmountMinor({
+              ctx: currencyContext,
+              sourceCurrency: liabilityCurrency,
+              targetCurrency: resolveTransactionCurrency(repaymentSourceAccount),
+              sourceAmountMinor: input.amountCents,
+              sourceRateToBase: exchangeRate,
+              explicit: input.toAmountMinor,
+            })
+          : null;
         const record: Transaction = {
           id: createId('tx'),
           type: 'repayment',
           amountCents: input.amountCents,
+          currency: liabilityCurrency,
+          exchangeRate,
+          baseAmountMinor,
+          toAmountMinor,
           categoryId: null,
           accountId: input.liabilityAccountId,
           toAccountId: input.sourceAccountId,
@@ -142,8 +177,15 @@ export async function createRepaymentTransaction(
 
         const deltas = computeBalanceDeltas(record);
         const feeCents = input.feeCents ?? 0;
-        if (feeCents > 0 && input.sourceAccountId) {
-          const feeRecord = await buildFeeRecord(tx, record, input.sourceAccountId, feeCents, now);
+        if (feeCents > 0 && input.sourceAccountId && repaymentSourceAccount) {
+          const feeRecord = await buildFeeRecord(
+            tx,
+            record,
+            repaymentSourceAccount,
+            feeCents,
+            now,
+            currencyContext
+          );
           await insertTransactionRow(tx, feeRecord);
           createdFee = feeRecord;
           deltas.push(...computeBalanceDeltas(feeRecord));
@@ -211,6 +253,8 @@ export async function updateRepaymentTransaction(
         step('读取还款快照', { transactionId: repaymentId, amountCents: existing.amountCents });
 
         const input = normalizeUpdateRepaymentInput(existing.accountId, rawInput);
+        const currencyContext = await loadTransactionCurrencyContext(tx);
+        let updateSourceAccount: Account | null = null;
 
         if (input.sourceAccountId) {
           const sourceAccount = await findAccountById(tx, input.sourceAccountId);
@@ -241,12 +285,43 @@ export async function updateRepaymentTransaction(
           if ((input.feeCents ?? 0) > 0) {
             assertFeeSourceAllowed(sourceAccount);
           }
+          updateSourceAccount = sourceAccount;
           step('校验付款账户', { accountId: input.sourceAccountId });
         }
 
+        const liabilityCurrency = resolveTransactionCurrency(existing);
+        const preservedRate =
+          typeof existing.exchangeRate === 'number' && existing.exchangeRate > 0
+            ? existing.exchangeRate
+            : undefined;
+        const exchangeRate = resolveExchangeRateToBase(
+          currencyContext,
+          liabilityCurrency,
+          input.exchangeRate ?? preservedRate
+        );
+        const baseAmountMinor = convertTransactionAmountToBase(
+          input.amountCents,
+          liabilityCurrency,
+          currencyContext.baseCurrency,
+          exchangeRate
+        );
+        const toAmountMinor = updateSourceAccount
+          ? resolveCounterAmountMinor({
+              ctx: currencyContext,
+              sourceCurrency: liabilityCurrency,
+              targetCurrency: resolveTransactionCurrency(updateSourceAccount),
+              sourceAmountMinor: input.amountCents,
+              sourceRateToBase: exchangeRate,
+              explicit: input.toAmountMinor,
+            })
+          : null;
         const updated: Transaction = {
           ...existing,
           amountCents: input.amountCents,
+          currency: liabilityCurrency,
+          exchangeRate,
+          baseAmountMinor,
+          toAmountMinor,
           toAccountId: input.sourceAccountId,
           cycleStatementDate:
             rawInput.cycleStatementDate === undefined
@@ -281,11 +356,23 @@ export async function updateRepaymentTransaction(
           }
           step('清除手续费流水', { transactionId: feeRow.id, refundCount: refunds.length });
         }
-        if (feeCents > 0 && input.sourceAccountId) {
+        if (feeCents > 0 && input.sourceAccountId && updateSourceAccount) {
+          const feeCurrency = resolveTransactionCurrency(updateSourceAccount);
+          const feeExchangeRate = resolveExchangeRateToBase(currencyContext, feeCurrency);
+          const feeBaseAmountMinor = convertTransactionAmountToBase(
+            feeCents,
+            feeCurrency,
+            currencyContext.baseCurrency,
+            feeExchangeRate
+          );
           if (keptFee) {
             feeAfter = {
               ...keptFee,
               amountCents: feeCents,
+              currency: feeCurrency,
+              exchangeRate: feeExchangeRate,
+              baseAmountMinor: feeBaseAmountMinor,
+              toAmountMinor: null,
               accountId: input.sourceAccountId,
               occurredOn: input.occurredOn,
               updatedAt: now,
@@ -293,7 +380,14 @@ export async function updateRepaymentTransaction(
             await updateTransactionRow(tx, feeAfter);
             rawDeltas.push(...invertBalanceDeltas(computeBalanceDeltas(keptFee)));
           } else {
-            feeAfter = await buildFeeRecord(tx, updated, input.sourceAccountId, feeCents, now);
+            feeAfter = await buildFeeRecord(
+              tx,
+              updated,
+              updateSourceAccount,
+              feeCents,
+              now,
+              currencyContext
+            );
             await insertTransactionRow(tx, feeAfter);
           }
           rawDeltas.push(...computeBalanceDeltas(feeAfter));

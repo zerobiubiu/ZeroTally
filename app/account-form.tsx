@@ -10,6 +10,7 @@ import React, { useCallback } from 'react';
 import { KeyboardAvoidingView, ScrollView } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import { AccountCurrencyPickerSheet } from '../src/features/accounts/components/AccountCurrencyPickerSheet';
 import { AccountDeleteFlow } from '../src/features/accounts/components/AccountDeleteFlow';
 import { AccountFormBankInfoCard } from '../src/features/accounts/components/AccountFormBankInfoCard';
 import { AccountFormCoreSection } from '../src/features/accounts/components/AccountFormCoreSection';
@@ -125,6 +126,10 @@ export default function AccountFormScreen(): React.JSX.Element {
             onAmountFocusChange={form.setAmountFocused}
             editBalanceInfo={form.editBalanceInfo}
             amountsHidden={amountsHidden}
+            currency={form.currency}
+            currencyLocked={form.currencyLocked}
+            currencyLockReason={form.currencyLockReason}
+            onOpenCurrencyPicker={() => form.setCurrencyPickerOpen(true)}
             note={form.note}
             onChangeNote={form.setNote}
           />
@@ -146,6 +151,7 @@ export default function AccountFormScreen(): React.JSX.Element {
 
           <AccountFormTemplateCards
             templateType={form.templateType}
+            currency={form.currency}
             isCreditTemplate={form.isCreditTemplate}
             isDebtOrLent={form.isDebtOrLent}
             isInvestmentTemplate={form.isInvestmentTemplate}
@@ -218,6 +224,16 @@ export default function AccountFormScreen(): React.JSX.Element {
         selectedIcon={form.icon}
         onSelect={form.handleSelectIcon}
         onClose={() => form.setIconPickerOpen(false)}
+      />
+
+      <AccountCurrencyPickerSheet
+        visible={form.currencyPickerOpen}
+        selectedCurrency={form.currency}
+        onSelect={(nextCurrency) => {
+          form.handleSelectCurrency(nextCurrency);
+          form.setCurrencyPickerOpen(false);
+        }}
+        onClose={() => form.setCurrencyPickerOpen(false)}
       />
 
       <DatePickerSheet

@@ -5,6 +5,7 @@
 import { useCallback, useRef, useState } from 'react';
 import type { SqlExecutor } from '../../db/types';
 import { hapticSuccess, hapticWarning } from '../../shared/haptics/haptics';
+import { normalizeCurrencyCode } from '../../shared/currency/currency';
 import { maskSensitiveAmount } from '../security/rules';
 import { useSecurity } from '../security/security-context';
 import { formatCentsToYuan } from '../../shared/money/money';
@@ -27,11 +28,14 @@ export function useRecurringPosting(params: {
   todayIso: string;
   onChanged: () => void;
 }): {
-  pending: { plan: RecurringPlan; warnings: RecurringPostingWarning[] } | null;
+  pending: { plan: RecurringPlan; warnings: RecurringPostingWarning[]; accountId?: string } | null;
+  pickingAccountPlan: RecurringPlan | null;
   postingPlanId: string | null;
   toast: RecurringPostingToast | null;
   setToast: (toast: RecurringPostingToast | null) => void;
-  requestPost: (plan: RecurringPlan) => Promise<void>;
+  requestPost: (plan: RecurringPlan, accountId?: string) => Promise<void>;
+  confirmAccountPick: (accountId: string) => Promise<void>;
+  cancelAccountPick: () => void;
   confirmPending: () => Promise<void>;
   cancelPending: () => void;
   undo: (planId: string) => Promise<void>;
@@ -41,14 +45,16 @@ export function useRecurringPosting(params: {
   const [pending, setPending] = useState<{
     plan: RecurringPlan;
     warnings: RecurringPostingWarning[];
+    accountId?: string;
   } | null>(null);
+  const [pickingAccountPlan, setPickingAccountPlan] = useState<RecurringPlan | null>(null);
   const [postingPlanId, setPostingPlanId] = useState<string | null>(null);
   const [toast, setToast] = useState<RecurringPostingToast | null>(null);
   // 警告查询与入账之间没有渲染屏障，用同步 ref 锁防止连点造成同月两笔
   const busyRef = useRef(false);
 
   const post = useCallback(
-    async (plan: RecurringPlan) => {
+    async (plan: RecurringPlan, overrideAccountId?: string) => {
       if (busyRef.current) {
         return;
       }
@@ -57,12 +63,23 @@ export function useRecurringPosting(params: {
       try {
         const result =
           plan.kind === 'mortgage'
-            ? await postMortgageInstallment(db, plan.id, todayIso)
-            : await postFixedExpensePlan(db, plan.id, todayIso);
+            ? await postMortgageInstallment(db, plan.id, todayIso, 'manual', overrideAccountId)
+            : await postFixedExpensePlan(
+                db,
+                plan.id,
+                todayIso,
+                undefined,
+                'manual',
+                overrideAccountId
+              );
         onChanged();
         hapticSuccess();
+        const txCurrency = normalizeCurrencyCode(result.transaction.currency);
+        const switchHint = result.switchedAccount
+          ? `（${result.switchedAccount.fromName}不足，已从 ${result.switchedAccount.toName} 扣款）`
+          : '';
         setToast({
-          text: `已记账：${plan.name} ${maskSensitiveAmount(formatCentsToYuan(result.transaction.amountCents), amountsHidden)}`,
+          text: `已记账：${plan.name} ${maskSensitiveAmount(formatCentsToYuan(result.transaction.amountCents, txCurrency), amountsHidden)}${switchHint}`,
           undoPlanId: plan.id,
         });
       } catch (err) {
@@ -77,7 +94,7 @@ export function useRecurringPosting(params: {
   );
 
   const requestPost = useCallback(
-    async (plan: RecurringPlan) => {
+    async (plan: RecurringPlan, accountId?: string) => {
       if (
         busyRef.current ||
         postingPlanId ||
@@ -85,26 +102,46 @@ export function useRecurringPosting(params: {
       ) {
         return;
       }
-      busyRef.current = true;
-      const warnings = await getRecurringPostingWarnings(db, plan, todayIso).finally(() => {
-        busyRef.current = false;
-      });
-      if (warnings.length > 0) {
-        setPending({ plan, warnings });
+      if (plan.deductMode === 'manual' && !accountId) {
+        setPickingAccountPlan(plan);
         return;
       }
-      await post(plan);
+      busyRef.current = true;
+      const warnings = await getRecurringPostingWarnings(db, plan, todayIso, accountId).finally(
+        () => {
+          busyRef.current = false;
+        }
+      );
+      if (warnings.length > 0) {
+        setPending({ plan, warnings, accountId });
+        return;
+      }
+      await post(plan, accountId);
     },
     [db, post, postingPlanId, todayIso]
   );
+
+  const confirmAccountPick = useCallback(
+    async (accountId: string) => {
+      const target = pickingAccountPlan;
+      setPickingAccountPlan(null);
+      if (!target) {
+        return;
+      }
+      await requestPost(target, accountId);
+    },
+    [pickingAccountPlan, requestPost]
+  );
+
+  const cancelAccountPick = useCallback(() => setPickingAccountPlan(null), []);
 
   const confirmPending = useCallback(async () => {
     if (!pending) {
       return;
     }
-    const plan = pending.plan;
+    const { plan, accountId } = pending;
     setPending(null);
-    await post(plan);
+    await post(plan, accountId);
   }, [pending, post]);
 
   const cancelPending = useCallback(() => setPending(null), []);
@@ -130,10 +167,13 @@ export function useRecurringPosting(params: {
 
   return {
     pending,
+    pickingAccountPlan,
     postingPlanId,
     toast,
     setToast,
     requestPost,
+    confirmAccountPick,
+    cancelAccountPick,
     confirmPending,
     cancelPending,
     undo,

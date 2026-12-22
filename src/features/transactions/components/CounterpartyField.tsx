@@ -27,7 +27,7 @@ export function CounterpartyField({
 }: CounterpartyFieldProps): React.JSX.Element {
   const { theme } = useTheme();
   return (
-    <View style={{ paddingHorizontal: theme.spacing.lg, paddingBottom: theme.spacing.sm }}>
+    <View>
       <View
         style={[
           styles.row,

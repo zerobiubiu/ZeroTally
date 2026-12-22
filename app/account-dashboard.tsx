@@ -24,6 +24,7 @@ import {
 } from '../src/features/analytics/service';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
+import { normalizeCurrencyCode } from '../src/shared/currency/currency';
 import { hapticSelection } from '../src/shared/haptics/haptics';
 import { contentContainerLayoutStyle } from '../src/shared/layout/content-width-rules';
 import { useContentWidth } from '../src/shared/layout/use-content-width';
@@ -135,7 +136,9 @@ export default function AccountDashboardScreen(): React.JSX.Element {
   const categoryMeta = getAccountCategoryMeta(account.category);
   const balanceInfo = describeAccountBalance(account);
   const isFullColorBrand = isFullColorBrandIconName(account.icon);
-  const maskAmount = (cents: number) => maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
+  const accountCurrency = normalizeCurrencyCode(account.currency);
+  const maskAmount = (cents: number) =>
+    maskSensitiveAmount(formatCentsToYuan(cents, accountCurrency), amountsHidden);
 
   const flowLabels =
     account.templateType === 'lent'
@@ -498,12 +501,14 @@ export default function AccountDashboardScreen(): React.JSX.Element {
 
         {showExpenseCategoriesSection ? (
           <AccountDashboardCategorySection
+            currency={accountCurrency}
             expenseCategories={report.expenseCategories}
             amountsHidden={amountsHidden}
           />
         ) : null}
 
         <AccountDashboardMonthlyTable
+          currency={accountCurrency}
           points={monthlyTablePoints}
           flowLabels={flowLabels}
           amountsHidden={amountsHidden}

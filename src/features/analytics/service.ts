@@ -7,6 +7,7 @@ import {
   shiftMonthKey,
 } from '../../shared/date/date';
 import type { Account } from '../accounts/types';
+import { getCurrencySettings } from '../currency/service';
 import {
   findAllTransactions,
   findAllTransactionsForExport,
@@ -223,15 +224,21 @@ export async function getAssetTrendReport(
   range: AssetTrendRange,
   todayIso: string = getTodayIsoDate()
 ): Promise<AssetTrendReport> {
-  const [accounts, transactions] = await Promise.all([
+  const [accounts, transactions, currencySettings] = await Promise.all([
     findAllAccounts(db, true),
     findAllTransactionsForExport(db),
+    getCurrencySettings(db),
   ]);
+  const conversion = {
+    baseCurrency: currencySettings.baseCurrency,
+    rates: currencySettings.effectiveRates,
+  };
   const series = computeAssetTrendSeries({
     accounts,
     transactions,
     currentMonthKey: todayIso.slice(0, 7),
     range,
+    conversion,
   });
   return {
     ...series,
@@ -239,6 +246,7 @@ export async function getAssetTrendReport(
       points: series.points,
       accounts,
       transactions,
+      conversion,
     }),
   };
 }

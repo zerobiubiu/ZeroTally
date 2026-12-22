@@ -4,6 +4,7 @@ import {
   centsToAmountExpression,
   evaluateAmountExpression,
   hasPendingOperation,
+  sanitizeAmountExpressionForCurrency,
   type AmountKey,
 } from './amount-expression';
 
@@ -40,5 +41,14 @@ describe('记账金额键盘表达式', () => {
     expect(hasPendingOperation('12+3')).toBe(true);
     expect(centsToAmountExpression(1550)).toBe('15.5');
     expect(centsToAmountExpression(0)).toBe('');
+  });
+
+  it('切换币种时逐个操作数截断小数位，保留可求值表达式', () => {
+    expect(sanitizeAmountExpressionForCurrency('1.25+3', 'JPY')).toBe('1+3');
+    expect(evaluateAmountExpression('1.25+3', 'JPY')).toBeNull();
+    expect(evaluateAmountExpression(sanitizeAmountExpressionForCurrency('1.25+3', 'JPY'), 'JPY')).toBe(4);
+    expect(sanitizeAmountExpressionForCurrency('1.25+3.789', 'CNY')).toBe('1.25+3.78');
+    expect(sanitizeAmountExpressionForCurrency('.5+.75', 'CNY')).toBe('0.5+0.75');
+    expect(sanitizeAmountExpressionForCurrency('12.34-', 'JPY')).toBe('12-');
   });
 });

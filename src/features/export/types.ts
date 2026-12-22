@@ -1,3 +1,4 @@
+import type { CurrencyCode } from '../../shared/currency/currency';
 import type { ThemePreference } from '../../theme/theme-context';
 import type {
   AccountCategory,
@@ -19,6 +20,8 @@ export interface ExportedAccount {
   /** 账户模板类型（v6 起导出；旧备份缺失按 category 推导） */
   templateType: AccountTemplateType;
   templateLabel: string;
+  /** 账户结算货币（v9 起导出；旧备份缺失按 CNY） */
+  currency: CurrencyCode;
   balanceCents: number;
   balanceYuan: string;
   includeInNetWorth: boolean;
@@ -94,6 +97,14 @@ export interface ExportedTransaction {
   typeLabel: string;
   amountCents: number;
   amountYuan: string;
+  /** 交易原币（v9 起导出；旧备份缺失按来源账户币种或 CNY） */
+  currency: CurrencyCode;
+  /** 交易时汇率快照：1 原币 = X 基准币（v9 起导出；旧备份按 1） */
+  exchangeRate: number;
+  /** 折算基准币金额（最小单位，v9 起导出；旧备份按 amountCents） */
+  baseAmountMinor: number;
+  /** 跨币种转账/还款对端账户币种金额（最小单位，v9 起导出；同币种为 null） */
+  toAmountMinor: number | null;
   categoryId: string | null;
   categoryName: string | null;
   /** 所选分类为二级时的一级分类名称 */
@@ -129,7 +140,7 @@ export interface LedgerExportPayload {
   schemaVersion: number;
   app: 'ZeroTally';
   kind: 'full-backup';
-  currency: 'CNY';
+  currency: CurrencyCode;
   exportedAt: string;
   integrity: {
     algorithm: 'fnv1a-64-v1';

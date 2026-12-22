@@ -1,3 +1,4 @@
+import type { CurrencyCode } from '../../../shared/currency/currency';
 import { isValidIsoDate, shiftMonthKey } from '../../../shared/date/date';
 import {
   buildMortgageSchedule,
@@ -187,8 +188,14 @@ export function buildCashflowForecast(params: {
   plans: readonly RecurringPlan[];
   todayIso: string;
   horizonMonths?: number;
+  /** 每项计划的金额所属币种（按关联账户）；缺省 CNY */
+  currencyOf?: (plan: RecurringPlan) => CurrencyCode;
+  /** 折算到基准币用于汇总展示；缺省原值累加 */
+  convertToBase?: (cents: number, currency: CurrencyCode) => number;
 }): CashflowReport {
   const { plans, todayIso } = params;
+  const currencyOf = params.currencyOf ?? (() => 'CNY' as CurrencyCode);
+  const convertToBase = params.convertToBase ?? ((cents: number) => cents);
   const horizon =
     params.horizonMonths !== undefined && Number.isInteger(params.horizonMonths)
       ? Math.max(1, Math.min(24, params.horizonMonths))
@@ -205,14 +212,17 @@ export function buildCashflowForecast(params: {
   const months: CashflowMonthForecast[] = monthKeys.map((monthKey) => {
     const items: ForecastOccurrence[] = [];
     for (const plan of plans) {
-      items.push(
-        ...buildPlanOccurrencesInMonth({
-          plan,
-          monthKey,
-          todayIso,
-          excludePosted: true,
-        })
-      );
+      const planCurrency = currencyOf(plan);
+      const occurrences = buildPlanOccurrencesInMonth({
+        plan,
+        monthKey,
+        todayIso,
+        excludePosted: true,
+      }).map((item) => ({
+        ...item,
+        amountCents: convertToBase(item.amountCents, planCurrency),
+      }));
+      items.push(...occurrences);
     }
     items.sort((a, b) =>
       a.occurredOn === b.occurredOn
@@ -248,6 +258,7 @@ export function buildCashflowForecast(params: {
     }
     let occurrences = 0;
     let totalCents = 0;
+    const planCurrency = currencyOf(plan);
     for (const monthKey of yearMonths) {
       const items = buildPlanOccurrencesInMonth({
         plan,
@@ -258,7 +269,7 @@ export function buildCashflowForecast(params: {
       for (const item of items) {
         if (item.amountCents > 0) {
           occurrences += 1;
-          totalCents += item.amountCents;
+          totalCents += convertToBase(item.amountCents, planCurrency);
         }
       }
     }

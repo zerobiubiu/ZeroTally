@@ -294,6 +294,7 @@ export default function AccountDetailScreen(): React.JSX.Element {
           <AccountDetailTransactionsSection
             accountId={account.id}
             transactionCount={detail.transactions.length}
+            currency={account.currency}
             sections={detail.sections}
             balanceDays={detail.balanceDays}
             todayIso={detail.todayIso}

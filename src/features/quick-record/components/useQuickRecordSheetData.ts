@@ -12,6 +12,7 @@ import {
   hapticSuccess,
   hapticWarning,
 } from '../../../shared/haptics/haptics';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import {
   ACCOUNT_USAGE_WINDOW_DAYS,
@@ -290,13 +291,14 @@ export function useQuickRecordSheetData(mounted: boolean) {
         hapticSuccess();
         notifyChange();
         await reloadData();
-        const accName =
-          activeAccounts.find((a) => a.id === result.accountId)?.name ?? item.accountName;
+        const nextAccount = activeAccounts.find((a) => a.id === result.accountId);
+        const accName = nextAccount?.name ?? item.accountName;
         const sign = item.type === 'expense' ? '-' : '+';
+        const resultCurrency = normalizeCurrencyCode(nextAccount?.currency ?? item.currency);
         showToast({
           text:
             result.axis === 'amount'
-              ? `已调金额 · ${item.name} ${maskSensitiveAmount(`${sign}${formatCentsToYuan(result.amountCents)}`, amountsHidden)}`
+              ? `已调金额 · ${item.name} ${maskSensitiveAmount(`${sign}${formatCentsToYuan(result.amountCents, resultCurrency)}`, amountsHidden)}`
               : `已切账户 · ${item.name} · ${accName}`,
         });
       } catch (err) {

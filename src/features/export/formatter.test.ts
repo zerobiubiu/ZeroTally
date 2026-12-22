@@ -475,7 +475,7 @@ describe('export 完整 JSON 备份格式化与导入校验', () => {
       quickTemplates: SAMPLE_QUICK_TEMPLATES,
       exportedAt: '2026-11-26T13:00:00.000Z',
     });
-    expect(withAdjustment.schemaVersion).toBe(8);
+    expect(withAdjustment.schemaVersion).toBe(9);
     const validated = validateLedgerImportJson(serializeLedgerToJson(withAdjustment));
     expect(validated.checksumMatched).toBe(true);
     const adj = validated.payload.transactions.find((t) => t.id === 'tx_adj_1');

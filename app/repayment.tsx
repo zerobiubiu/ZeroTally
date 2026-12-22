@@ -1,15 +1,18 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 信用还款独立全屏模态页：上下双卡路由展示 + 键盘上方横向直选资产账户条（首位「无账户支出」）+ 4×4 自制计算键盘
+ * - 独立信用还款全屏模态页：
+ *   上方为精简目标账单卡（含还款后预览与跨币种汇率）+ 分段模式/两行切期条 + 「本次还款 / 手续费」内联双输入卡（默认「无手续费」，无二级弹窗，无重复付款账户行）；
+ * - 底部完全复用与「记一笔」一致的 RecordKeypad（左备注右当前聚焦金额 + 横滑付款账户条支持上滑 Dock Bloom 展开 + 右侧日期按钮 + 4×4 计算键盘）。
  */
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
-  Keyboard,
   KeyboardAvoidingView,
   Platform,
   Pressable,
+  ScrollView,
   StatusBar as RNStatusBar,
   StyleSheet,
   Text,
@@ -17,44 +20,21 @@ import {
 } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useDatabase } from '../src/db/database-context';
-import { orderAccountsForRecording } from '../src/features/accounts/rules/account-order-rules';
-import type { Account } from '../src/features/accounts/types';
+import { ExchangeRateSheet } from '../src/features/currency';
 import { useSecurity } from '../src/features/security/security-context';
-import {
-  applyAmountKey,
-  evaluateAmountExpression,
-  type AmountKey,
-} from '../src/features/transactions/amount-expression';
 import { DatePickerSheet } from '../src/features/transactions/components/DatePickerSheet';
 import { DeleteTransactionDialog } from '../src/features/transactions/components/DeleteTransactionDialog';
 import { RecordKeypad } from '../src/features/transactions/components/RecordKeypad';
-import {
-  DIRECT_REPAYMENT_OPTION_ID,
-  loadRepaymentBootstrap,
-} from '../src/features/transactions/components/repayment-bootstrap';
-import { RepaymentRouteStage } from '../src/features/transactions/components/RepaymentRouteStage';
-import { resolveRepaymentSubmission } from '../src/features/transactions/components/useRecordBootstrap';
-import {
-  createRepaymentTransaction,
-  deleteTransaction,
-  updateRepaymentTransaction,
-  type CreditCycle,
-} from '../src/features/transactions/service';
-import type { TransactionListItem } from '../src/features/transactions/types';
-import { getTodayIsoDate, isValidIsoDate } from '../src/shared/date/date';
-import {
-  hapticLight,
-  hapticMedium,
-  hapticSuccess,
-  hapticWarning,
-} from '../src/shared/haptics/haptics';
-import {
-  formatCentsPlain,
-  MAX_AMOUNT_CENTS,
-  parseYuanToCents,
-} from '../src/shared/money/money';
+import { DIRECT_REPAYMENT_OPTION_ID } from '../src/features/transactions/components/repayment-bootstrap';
+import { RepaymentBillCard } from '../src/features/transactions/components/RepaymentBillCard';
+import { RepaymentInputsCard } from '../src/features/transactions/components/RepaymentInputsCard';
+import { useRepaymentForm } from '../src/features/transactions/components/useRepaymentForm';
+import { hapticLight } from '../src/shared/haptics/haptics';
+import { contentContainerLayoutStyle } from '../src/shared/layout/content-width-rules';
+import { useContentWidth } from '../src/shared/layout/use-content-width';
 import { AppIcon } from '../src/shared/ui/AppIcon';
+import { Button } from '../src/shared/ui/Button';
+import { EmptyState } from '../src/shared/ui/EmptyState';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { useSheetDismissGesture } from '../src/shared/ui/use-sheet-dismiss-gesture';
 import { useTheme } from '../src/theme/theme-context';
@@ -66,9 +46,22 @@ function firstParam(value: string | string[] | undefined): string | undefined {
 export default function RepaymentScreen(): React.JSX.Element {
   const { theme } = useTheme();
   const insets = useSafeAreaInsets();
+  const contentLayout = useContentWidth();
   const router = useRouter();
-  const { db, revision, notifyChange } = useDatabase();
   const { amountsHidden } = useSecurity();
+
+  const params = useLocalSearchParams<{
+    id?: string | string[];
+    liabilityAccountId?: string | string[];
+    statementDate?: string | string[];
+  }>();
+
+  const form = useRepaymentForm({
+    editId: firstParam(params.id),
+    paramLiabilityId: firstParam(params.liabilityAccountId),
+    paramStatementDate: firstParam(params.statementDate),
+    onComplete: () => router.back(),
+  });
 
   const [keypadExpanded, setKeypadExpanded] = useState(false);
   const keypadCloseRef = useRef<(() => void) | null>(null);
@@ -80,245 +73,7 @@ export default function RepaymentScreen(): React.JSX.Element {
       ? Math.max(insets.top, RNStatusBar.currentHeight ?? 0)
       : insets.top;
 
-  const params = useLocalSearchParams<{
-    id?: string | string[];
-    liabilityAccountId?: string | string[];
-    statementDate?: string | string[];
-  }>();
-  const editId = firstParam(params.id);
-  const paramLiabilityId = firstParam(params.liabilityAccountId);
-  const paramStatementDate = firstParam(params.statementDate);
-  const isEditing = Boolean(editId);
-
-  const [liabilityAccount, setLiabilityAccount] = useState<Account | null>(null);
-  const [assetAccounts, setAssetAccounts] = useState<Account[]>([]);
-  const [editingItem, setEditingItem] = useState<TransactionListItem | null>(null);
-  const [defaultAmountCents, setDefaultAmountCents] = useState(0);
-  const [amountExpr, setAmountExpr] = useState('');
-  const [selectedSourceId, setSelectedSourceId] = useState<string>(DIRECT_REPAYMENT_OPTION_ID);
-  const [occurredOn, setOccurredOn] = useState(() => getTodayIsoDate());
-  const [note, setNote] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [dateSheetOpen, setDateSheetOpen] = useState(false);
-  const [feeInput, setFeeInput] = useState('');
-  const [repayMode, setRepayMode] = useState<'full' | 'cycle' | 'advance'>('full');
-  const [cycleOptions, setCycleOptions] = useState<CreditCycle[]>([]);
-  const [selectedCycleDate, setSelectedCycleDate] = useState<string | null>(null);
-  const [usageCounts, setUsageCounts] = useState<Record<string, number>>({});
-
-  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const initializedKeyRef = useRef<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    const initKey = `${editId ?? ''}|${paramLiabilityId ?? ''}|${paramStatementDate ?? ''}`;
-    const isFirstInit = initializedKeyRef.current !== initKey;
-
-    void loadRepaymentBootstrap(db, {
-      editId,
-      paramLiabilityId,
-      paramStatementDate,
-      isFirstInit,
-    }).then((res) => {
-      if (!active) return;
-      setLiabilityAccount(res.liabilityAccount);
-      setAssetAccounts(res.selectableAssets);
-      setEditingItem(res.editingItem);
-      setUsageCounts(res.usageCounts);
-      setCycleOptions(res.cycleOptions);
-
-      if (isFirstInit && res.initialFields) {
-        initializedKeyRef.current = initKey;
-        setFormError(null);
-        setAmountExpr('');
-        if (res.initialFields.repayMode) setRepayMode(res.initialFields.repayMode);
-        if (res.initialFields.selectedCycleDate !== undefined) {
-          setSelectedCycleDate(res.initialFields.selectedCycleDate);
-        }
-        setDefaultAmountCents(res.initialFields.defaultAmountCents);
-        setSelectedSourceId(res.initialFields.selectedSourceId);
-        setOccurredOn(res.initialFields.occurredOn);
-        setNote(res.initialFields.note);
-        setFeeInput(res.initialFields.feeInput);
-      }
-      setLoading(false);
-    });
-
-    return () => {
-      active = false;
-    };
-  }, [db, editId, paramLiabilityId, paramStatementDate, revision]);
-
-  const isDirectRepayment = selectedSourceId === DIRECT_REPAYMENT_OPTION_ID;
-  const selectedSourceAccount = useMemo(
-    () =>
-      isDirectRepayment ? null : (assetAccounts.find((acc) => acc.id === selectedSourceId) ?? null),
-    [assetAccounts, isDirectRepayment, selectedSourceId],
-  );
-  const orderedAssetAccounts = useMemo(
-    () => orderAccountsForRecording(assetAccounts, usageCounts),
-    [assetAccounts, usageCounts],
-  );
-
-  const hasBillingCycles =
-    liabilityAccount?.templateType === 'credit' &&
-    liabilityAccount.statementDay !== null &&
-    cycleOptions.length > 0;
-  const totalDebtCents =
-    liabilityAccount && liabilityAccount.balanceCents < 0
-      ? Math.abs(liabilityAccount.balanceCents)
-      : 0;
-  const selectedCycle = cycleOptions.find((o) => o.statementDate === selectedCycleDate) ?? null;
-
-  const handleSelectRepayMode = (mode: 'full' | 'cycle' | 'advance') => {
-    hapticLight();
-    setRepayMode(mode);
-    setAmountExpr('');
-    setFormError(null);
-    if (mode === 'full') {
-      setDefaultAmountCents(totalDebtCents);
-    } else if (mode === 'cycle') {
-      setDefaultAmountCents(selectedCycle?.remainingCents ?? 0);
-    } else {
-      const unissued = cycleOptions.find((o) => !o.issued);
-      setDefaultAmountCents(unissued?.remainingCents ?? 0);
-    }
-  };
-
-  const handleShiftSelectedCycle = (deltaMonths: number) => {
-    if (!selectedCycleDate || cycleOptions.length === 0) return;
-    const index = cycleOptions.findIndex((o) => o.statementDate === selectedCycleDate);
-    const next = cycleOptions[index + deltaMonths];
-    if (next) {
-      hapticLight();
-      setSelectedCycleDate(next.statementDate);
-      setAmountExpr('');
-      if (repayMode === 'cycle') {
-        setDefaultAmountCents(next.remainingCents);
-      }
-    }
-  };
-
-  const evaluatedTypedCents = useMemo(() => evaluateAmountExpression(amountExpr), [amountExpr]);
-  const effectivePreviewCents =
-    amountExpr.trim().length > 0
-      ? evaluatedTypedCents !== null && evaluatedTypedCents > 0
-        ? evaluatedTypedCents
-        : 0
-      : defaultAmountCents;
-
-  const amountPlaceholder =
-    defaultAmountCents > 0 ? formatCentsPlain(defaultAmountCents, false) : '0.00';
-  const emptyAmountHint =
-    defaultAmountCents > 0
-      ? isEditing
-        ? '留空保持原金额'
-        : repayMode === 'cycle'
-          ? '留空还清该期'
-          : repayMode === 'advance'
-            ? '留空还清本期'
-            : '留空默认全额还清'
-      : null;
-
-  const handlePressKey = (key: AmountKey) => {
-    setFormError(null);
-    setAmountExpr((prev) => applyAmountKey(prev, key));
-  };
-
-  const handleSave = async () => {
-    if (saving) return;
-    Keyboard.dismiss();
-    setFormError(null);
-
-    const finalSourceId = isDirectRepayment ? null : (selectedSourceAccount?.id ?? null);
-    const resolved = resolveRepaymentSubmission({
-      amountExpr,
-      evaluatedAmount: evaluateAmountExpression(amountExpr),
-      defaultAmountCents,
-      maxAmountCents: MAX_AMOUNT_CENTS,
-      isEditing,
-      hasLiabilityAccount: Boolean(liabilityAccount),
-      hasEditingItem: Boolean(editingItem),
-      totalDebtCents,
-      feeInput,
-      parsedFeeCents: feeInput.trim() ? parseYuanToCents(feeInput.trim()) : 0,
-      isDirectRepayment,
-      occurredOnValid: isValidIsoDate(occurredOn),
-      finalSourceId,
-    });
-    if (!resolved.ok) {
-      hapticWarning();
-      setFormError(resolved.error);
-      return;
-    }
-    const { amountCents, feeCents } = resolved;
-
-    const repaidCycleDate =
-      !hasBillingCycles || repayMode === 'full'
-        ? null
-        : repayMode === 'cycle'
-          ? selectedCycleDate
-          : (cycleOptions.find((o) => !o.issued)?.statementDate ?? null);
-
-    setSaving(true);
-    try {
-      if (isEditing && editId) {
-        await updateRepaymentTransaction(db, editId, {
-          sourceAccountId: finalSourceId,
-          amountCents,
-          occurredOn,
-          note,
-          feeCents,
-        });
-      } else if (liabilityAccount) {
-        await createRepaymentTransaction(db, {
-          liabilityAccountId: liabilityAccount.id,
-          sourceAccountId: finalSourceId,
-          amountCents,
-          occurredOn,
-          note,
-          feeCents,
-          cycleStatementDate: repaidCycleDate,
-        });
-      }
-      hapticSuccess();
-      notifyChange();
-      router.back();
-    } catch (err) {
-      hapticWarning();
-      setFormError(err instanceof Error ? err.message : '还款保存失败');
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!editId || deleting) return;
-    setDeleting(true);
-    setDeleteError(null);
-    try {
-      await deleteTransaction(db, editId);
-      hapticMedium();
-      setDeleteDialogOpen(false);
-      notifyChange();
-      router.back();
-    } catch (err) {
-      hapticWarning();
-      setDeleteError(err instanceof Error ? err.message : '删除失败');
-    } finally {
-      setDeleting(false);
-    }
-  };
-
-  const liabilityName = liabilityAccount?.name ?? editingItem?.accountName ?? '信用账户';
-  const keypadDisabled =
-    loading ||
-    (!liabilityAccount && !editingItem) ||
-    (!isDirectRepayment && !selectedSourceAccount);
+  const isEditingFee = form.activeInput === 'fee' && !form.isDirectRepayment && Boolean(form.selectedSourceAccount);
 
   return (
     <View style={styles.dismissContainer}>
@@ -335,7 +90,10 @@ export default function RepaymentScreen(): React.JSX.Element {
       <Animated.View
         style={[
           styles.sheetPage,
-          { backgroundColor: theme.colors.surface, transform: [{ translateY: sheetTranslateY }] },
+          {
+            backgroundColor: theme.colors.surfaceGrouped,
+            transform: [{ translateY: sheetTranslateY }],
+          },
         ]}
       >
         <SafeScreen
@@ -347,8 +105,9 @@ export default function RepaymentScreen(): React.JSX.Element {
             behavior="padding"
             keyboardVerticalOffset={topInset}
           >
-            <GestureDetector gesture={sheetDismissPan}>
-              <View style={styles.upperInteractiveArea}>
+            <View style={styles.upperInteractiveArea}>
+              {/* 顶栏（唯一承载整页下滑关闭手势，避免与滚动和账户展开争抢） */}
+              <GestureDetector gesture={sheetDismissPan}>
                 <View
                   style={{
                     backgroundColor: theme.colors.surfaceRaised,
@@ -390,20 +149,14 @@ export default function RepaymentScreen(): React.JSX.Element {
                         fontWeight: theme.fontWeight.semibold,
                       }}
                     >
-                      {isEditing ? '编辑还款' : '信用还款'}
+                      {form.isEditing ? '编辑还款' : '信用还款'}
                     </Text>
 
-                    {isEditing ? (
+                    {form.isEditing ? (
                       <Pressable
                         accessibilityRole="button"
                         accessibilityLabel="删除还款记录"
-                        onPress={() => {
-                          if (!editId || !editingItem) return;
-                          Keyboard.dismiss();
-                          hapticLight();
-                          setDeleteError(null);
-                          setDeleteDialogOpen(true);
-                        }}
+                        onPress={form.handleOpenDelete}
                         hitSlop={8}
                         style={({ pressed }) => [
                           styles.topIconBtn,
@@ -417,107 +170,181 @@ export default function RepaymentScreen(): React.JSX.Element {
                     )}
                   </View>
                 </View>
+              </GestureDetector>
 
-                <RepaymentRouteStage
-                  liabilityAccount={liabilityAccount}
-                  liabilityName={liabilityName}
-                  selectedSourceAccount={selectedSourceAccount}
-                  isDirectRepayment={isDirectRepayment}
-                  isEditing={isEditing}
-                  hasBillingCycles={hasBillingCycles}
-                  repayMode={repayMode}
-                  selectedCycle={selectedCycle}
-                  feeInput={feeInput}
-                  effectivePreviewCents={effectivePreviewCents}
-                  amountsHidden={amountsHidden}
-                  onSelectRepayMode={handleSelectRepayMode}
-                  onShiftSelectedCycle={handleShiftSelectedCycle}
-                  onChangeFeeInput={(val) => {
-                    setFeeInput(val);
-                    if (formError) setFormError(null);
-                  }}
+              <ScrollView
+                style={[styles.flex, { backgroundColor: theme.colors.surfaceGrouped }]}
+                contentContainerStyle={[
+                  contentContainerLayoutStyle(contentLayout),
+                  styles.scrollContent,
+                ]}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                {form.loading ? (
+                  <View style={styles.stateCenter}>
+                    <ActivityIndicator size="small" color={theme.colors.action} />
+                  </View>
+                ) : !form.hasTarget ? (
+                  <View style={styles.stateCenter}>
+                    <EmptyState
+                      icon="card-outline"
+                      title="未找到目标信用账户"
+                      description="请返回账户详情重新发起还款"
+                    />
+                    <Button
+                      label="返回"
+                      variant="secondary"
+                      onPress={() => router.back()}
+                      style={styles.emptyBackBtn}
+                    />
+                  </View>
+                ) : (
+                  <>
+                    <RepaymentBillCard
+                      liabilityAccount={form.liabilityAccount}
+                      liabilityName={form.liabilityName}
+                      liabilityCurrency={form.liabilityCurrency}
+                      sourceCurrency={form.sourceCurrency}
+                      liabilityCurrentBal={form.liabilityCurrentBal}
+                      liabilityProjectedBal={form.liabilityProjectedBal}
+                      willFullyClearDebt={form.willFullyClearDebt}
+                      effectivePreviewCents={form.effectivePreviewCents}
+                      isCrossCurrency={form.isCrossCurrency}
+                      hasSourceAccount={Boolean(form.selectedSourceAccount)}
+                      rateHint={form.rateHint}
+                      resolvedCrossRate={form.resolvedCrossRate}
+                      sourceDeductionCents={form.effectiveSourceDeductionCents}
+                      isEditing={form.isEditing}
+                      hasBillingCycles={form.hasBillingCycles}
+                      repayMode={form.repayMode}
+                      selectedCycle={form.selectedCycle}
+                      canGoPrevCycle={form.canGoPrevCycle}
+                      canGoNextCycle={form.canGoNextCycle}
+                      amountsHidden={amountsHidden}
+                      onSelectRepayMode={form.handleSelectRepayMode}
+                      onShiftSelectedCycle={form.handleShiftSelectedCycle}
+                      onPressRate={() => {
+                        hapticLight();
+                        form.setRateSheetOpen(true);
+                      }}
+                    />
+
+                    <RepaymentInputsCard
+                      isDirectRepayment={form.isDirectRepayment}
+                      hasSourceAccount={Boolean(form.selectedSourceAccount)}
+                      activeInput={isEditingFee ? 'fee' : 'amount'}
+                      liabilityCurrency={form.liabilityCurrency}
+                      sourceCurrency={form.sourceCurrency}
+                      amountExpr={form.amountExpr}
+                      amountPlaceholder={form.amountPlaceholder}
+                      emptyAmountHint={form.emptyAmountHint}
+                      pendingOp={form.pendingOp}
+                      evaluatedTypedCents={form.evaluatedTypedCents}
+                      feeInput={form.feeInput}
+                      feePendingOp={form.feePendingOp}
+                      evaluatedFeeCents={form.evaluatedFeeCents}
+                      onFocusInput={form.handleFocusInput}
+                      onClearAmount={form.handleClearAmount}
+                      onClearFee={form.handleClearFee}
+                    />
+                  </>
+                )}
+              </ScrollView>
+
+              {keypadExpanded ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="收起账户选择"
+                  onPress={() => keypadCloseRef.current?.()}
+                  style={[StyleSheet.absoluteFill, styles.stageOverlay]}
                 />
-                {keypadExpanded ? (
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="收起账户选择"
-                    onPress={() => keypadCloseRef.current?.()}
-                    style={[StyleSheet.absoluteFill, styles.stageOverlay]}
-                  />
-                ) : null}
-              </View>
-            </GestureDetector>
+              ) : null}
+            </View>
 
-            <RecordKeypad
-              txType="repayment"
-              amountExpr={amountExpr}
-              amountPlaceholder={amountPlaceholder}
-              emptyAmountHint={emptyAmountHint}
-              note={note}
-              onChangeNote={setNote}
-              onPressKey={handlePressKey}
-              onLongPressBackspace={() => {
-                setAmountExpr('');
-                setFormError(null);
-              }}
-              onClearAmount={() => {
-                setAmountExpr('');
-                setFormError(null);
-              }}
-              onSave={() => void handleSave()}
-              isEditing={isEditing}
-              saving={saving}
-              disabled={keypadDisabled}
-              accounts={orderedAssetAccounts}
-              leadingAccountOption={{
-                id: DIRECT_REPAYMENT_OPTION_ID,
-                label: '无账户支出',
-                caption: '仅减欠款',
-              }}
-              selectedAccountId={selectedSourceId}
-              onSelectAccount={(pickedId) => {
-                setSelectedSourceId(pickedId);
-                if (pickedId === DIRECT_REPAYMENT_OPTION_ID) {
-                  setFeeInput('');
+            {/* 与「记一笔」完全一致的键盘区：当前输入绑定至「本次还款」或「手续费」 */}
+            {!form.loading && form.hasTarget ? (
+              <RecordKeypad
+                txType="repayment"
+                amountExpr={isEditingFee ? form.feeInput : form.amountExpr}
+                amountPlaceholder={isEditingFee ? form.feePlaceholder : form.amountPlaceholder}
+                currency={isEditingFee ? form.sourceCurrency : form.liabilityCurrency}
+                rateHint={isEditingFee ? null : form.rateHint}
+                onPressRate={
+                  isEditingFee || !form.rateHint ? undefined : () => form.setRateSheetOpen(true)
                 }
-                setFormError(null);
-              }}
-              occurredOn={occurredOn}
-              onPressDate={() => {
-                hapticLight();
-                setDateSheetOpen(true);
-              }}
-              selectedCategoryLabel={isDirectRepayment ? '直接还款' : '付款账户还款'}
-              formError={formError}
-              notePlaceholder="账单还款、提前结清等..."
-              noteAccessibilityLabel="还款备注"
-              forceClearSecondary
-              saveAccessibilityLabel={isEditing ? '保存还款修改' : '保存还款'}
-              onExpansionVisibilityChange={setKeypadExpanded}
-              externalCloseRef={keypadCloseRef}
-            />
+                emptyAmountHint={isEditingFee ? '留空无手续费' : form.emptyAmountHint}
+                note={form.note}
+                onChangeNote={form.setNote}
+                onPressKey={isEditingFee ? form.handlePressFeeKey : form.handlePressKey}
+                onLongPressBackspace={isEditingFee ? form.handleClearFee : form.handleClearAmount}
+                onClearAmount={isEditingFee ? form.handleClearFee : form.handleClearAmount}
+                onSave={() => void form.handleSave()}
+                isEditing={form.isEditing}
+                saving={form.saving}
+                disabled={form.keypadDisabled}
+                accounts={form.orderedAssetAccounts}
+                leadingAccountOption={{
+                  id: DIRECT_REPAYMENT_OPTION_ID,
+                  label: '无账户支出',
+                  caption: '仅减欠款',
+                }}
+                selectedAccountId={form.selectedSourceId}
+                onSelectAccount={form.handleSelectSourceAccount}
+                occurredOn={form.occurredOn}
+                onPressDate={() => {
+                  hapticLight();
+                  form.setDateSheetOpen(true);
+                }}
+                selectedCategoryLabel={
+                  isEditingFee
+                    ? '正在输入手续费'
+                    : form.isDirectRepayment
+                      ? '直接还款'
+                      : '付款账户还款'
+                }
+                formError={form.formError}
+                notePlaceholder="账单还款、提前结清等..."
+                noteAccessibilityLabel="还款备注"
+                forceClearSecondary
+                saveAccessibilityLabel={form.isEditing ? '保存还款修改' : '保存还款'}
+                onExpansionVisibilityChange={setKeypadExpanded}
+                externalCloseRef={keypadCloseRef}
+              />
+            ) : null}
           </KeyboardAvoidingView>
         </SafeScreen>
       </Animated.View>
 
       <DatePickerSheet
-        visible={dateSheetOpen}
-        selectedDate={occurredOn}
-        onSelect={(iso) => setOccurredOn(iso)}
-        onClose={() => setDateSheetOpen(false)}
+        visible={form.dateSheetOpen}
+        selectedDate={form.occurredOn}
+        onSelect={(iso) => form.setOccurredOn(iso)}
+        onClose={() => form.setDateSheetOpen(false)}
       />
 
       <DeleteTransactionDialog
-        item={deleteDialogOpen ? editingItem : null}
-        loading={deleting}
-        error={deleteError}
+        item={form.deleteDialogOpen ? form.editingItem : null}
+        loading={form.deleting}
+        error={form.deleteError}
         onCancel={() => {
-          if (!deleting) {
-            setDeleteDialogOpen(false);
-            setDeleteError(null);
+          if (!form.deleting) {
+            form.setDeleteDialogOpen(false);
+            form.setDeleteError(null);
           }
         }}
-        onConfirm={() => void handleConfirmDelete()}
+        onConfirm={() => void form.handleConfirmDelete()}
+      />
+
+      <ExchangeRateSheet
+        visible={form.rateSheetOpen}
+        fromCurrency={form.liabilityCurrency}
+        toCurrency={form.sourceCurrency}
+        initialRate={form.resolvedCrossRate ?? 1}
+        title="修改还款汇率"
+        description={`1 ${form.liabilityCurrency} 兑换 ${form.sourceCurrency}，保存后按该汇率换算付款账户扣款金额`}
+        onClose={() => form.setRateSheetOpen(false)}
+        onSave={form.handleSaveExchangeRate}
       />
     </View>
   );
@@ -532,15 +359,30 @@ const styles = StyleSheet.create({
   dragIndicatorRow: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: 6,
-    paddingBottom: 2,
+    paddingTop: 5,
+    paddingBottom: 1,
   },
   dragIndicatorBar: { width: 34, height: 4 },
   topBar: {
-    height: 48,
+    height: 44,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   topIconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  scrollContent: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 10,
+    gap: 8,
+  },
+  stateCenter: {
+    paddingVertical: 48,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 16,
+  },
+  emptyBackBtn: {
+    minWidth: 120,
+  },
 });

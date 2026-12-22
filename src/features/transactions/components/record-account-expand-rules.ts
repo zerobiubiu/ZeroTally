@@ -338,7 +338,41 @@ export function computeDockSelectedScrollX(input: {
   return clampRange(center - input.viewportWidth / 2, 0, maxScroll);
 }
 
-/** 纵向手势位移 → 进度：向上拖动 translationY<0 时进度增加 */
+/**
+ * 双向手势展开位移 → 进度：
+ * - 收起态上滑(负 Y)或下滑(正 Y)均增加展开进度；
+ * - 展开后不再通过下滑收起，仅通过选户 / 关闭按钮 / 点击外部 / 返回键收起
+ */
+export function dockExpandProgressFromAnyVerticalDrag(
+  startProgress: number,
+  translationY: number,
+  dragDistance: number
+): number {
+  const distance = Math.max(1, dragDistance);
+  return clamp01(startProgress + Math.abs(translationY) / distance);
+}
+
+/** 双向展开松手速度 → 弹簧初始进度速度（始终正向推动） */
+export function dockExpandOnlySpringVelocity(
+  velocityY: number,
+  dragDistance: number
+): number {
+  const distance = Math.max(1, dragDistance);
+  return clampRange(Math.abs(velocityY) / distance, 0, DOCK_BLOOM_MAX_SPRING_VELOCITY);
+}
+
+/** 双向展开松手吸附：任意方向快速甩滑(|vy|>420)或进度超过 0.32 均展开 */
+export function resolveDockExpandOnlySnap(
+  progress: number,
+  velocityY: number
+): DockBloomSnapDecision {
+  if (Math.abs(velocityY) > DOCK_BLOOM_VELOCITY_THRESHOLD) {
+    return { open: true };
+  }
+  return { open: progress > DOCK_BLOOM_OPEN_THRESHOLD };
+}
+
+/** 纵向手势位移 → 进度：向上拖动 translationY<0 时进度增加（保留兼容单测） */
 export function dockProgressFromTranslationY(
   startProgress: number,
   translationY: number,

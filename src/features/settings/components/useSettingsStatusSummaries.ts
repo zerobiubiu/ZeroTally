@@ -4,6 +4,7 @@ import { getTodayIsoDate } from '../../../shared/date/date';
 import { getReconciliationStatusSummary } from '../../accounts/reconciliation';
 import { getBudgetConfig } from '../../budgets';
 import { getCloudBackupStatusSummary, type CloudBackupStatusSummary } from '../../cloud-backup';
+import { getBaseCurrency } from '../../currency';
 import { isBackupEncryptionEnabled } from '../../export';
 import { getPendingRecurringCount } from '../../recurring';
 import { getReimbursementStatusSummary } from '../../reimbursement';
@@ -13,6 +14,7 @@ import { getLatestStatementBatch } from '../../statement-import';
 export interface SettingsStatusSummaries {
   statementImport?: string;
   reconciliation?: string;
+  currency?: string;
   budgets?: string;
   recurring?: string;
   reimbursement?: string;
@@ -73,7 +75,8 @@ export function useSettingsStatusSummaries(
       safe(getCloudBackupStatusSummary(db), null),
       safe(isBackupEncryptionEnabled(db), false),
       safe(getDailyReminderConfig(db), null),
-    ]).then(([batch, recon, budget, recurringCount, reimbursement, cloud, encrypted, reminder]) => {
+      safe(getBaseCurrency(db), null),
+    ]).then(([batch, recon, budget, recurringCount, reimbursement, cloud, encrypted, reminder, baseCurrency]) => {
       if (!active) return;
       setSummaries({
         statementImport: batch
@@ -85,6 +88,7 @@ export function useSettingsStatusSummaries(
             : recon.daysSince === 0
               ? '今日已对账'
               : `${recon.daysSince} 天前对账`,
+        currency: baseCurrency ? `基准 ${baseCurrency}` : undefined,
         budgets: budget ? (budget.enabled ? '已开启' : '未开启') : undefined,
         recurring: recurringCount > 0 ? `${recurringCount} 笔待入账` : '无待入账',
         reimbursement: reimbursement.enabled

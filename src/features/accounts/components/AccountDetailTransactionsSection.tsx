@@ -1,5 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { formatDaySectionTitle } from '../../../shared/date/date';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { EmptyState } from '../../../shared/ui/EmptyState';
@@ -14,6 +15,7 @@ import { accountDetailStyles as styles } from './AccountDetailStyles';
 interface AccountDetailTransactionsSectionProps {
   accountId: string;
   transactionCount: number;
+  currency?: CurrencyCode;
   sections: readonly DailyTransactionSection[];
   balanceDays: ReadonlySet<string>;
   todayIso: string;
@@ -32,6 +34,7 @@ interface AccountDetailTransactionsSectionProps {
 export function AccountDetailTransactionsSection({
   accountId,
   transactionCount,
+  currency,
   sections,
   balanceDays,
   todayIso,
@@ -44,8 +47,9 @@ export function AccountDetailTransactionsSection({
   showRowNote = true,
 }: AccountDetailTransactionsSectionProps): React.JSX.Element {
   const { theme } = useTheme();
+  const displayCurrency = normalizeCurrencyCode(currency);
   const maskAmount = (cents: number) =>
-    maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
+    maskSensitiveAmount(formatCentsToYuan(cents, displayCurrency), amountsHidden);
 
   if (transactionCount === 0) {
     return (
@@ -63,10 +67,10 @@ export function AccountDetailTransactionsSection({
         const dayBalanceCents = section.incomeCents - section.expenseCents;
         const rawDayBalanceText =
           dayBalanceCents > 0
-            ? `+${formatCentsToYuan(dayBalanceCents)}`
+            ? `+${formatCentsToYuan(dayBalanceCents, displayCurrency)}`
             : dayBalanceCents < 0
-              ? `-${formatCentsToYuan(-dayBalanceCents)}`
-              : formatCentsToYuan(0);
+              ? `-${formatCentsToYuan(-dayBalanceCents, displayCurrency)}`
+              : formatCentsToYuan(0, displayCurrency);
         const displayDayBalance = maskSensitiveAmount(rawDayBalanceText, amountsHidden);
         const displayDayExpense = maskAmount(section.expenseCents);
         const displayDayIncome = maskAmount(section.incomeCents);

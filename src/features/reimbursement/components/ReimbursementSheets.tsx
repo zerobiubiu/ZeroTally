@@ -1,5 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { hapticLight } from '../../../shared/haptics/haptics';
 import { formatCentsToYuan, truncateExcessDecimalsInput } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
@@ -93,7 +94,13 @@ export function ReimbursementPickerSheet({
                   },
                 ]}
               >
-                {maskSensitiveAmount(formatCentsToYuan(tx.amountCents), amountsHidden)}
+                {maskSensitiveAmount(
+                  formatCentsToYuan(
+                    tx.amountCents,
+                    normalizeCurrencyCode(tx.accountCurrency ?? tx.currency)
+                  ),
+                  amountsHidden
+                )}
               </Text>
               <View
                 style={[
@@ -122,6 +129,7 @@ export function ReimbursementPickerSheet({
 export function ReimbursementSettleSheet({
   sheetRef,
   target,
+  currency,
   accounts,
   amountText,
   mode,
@@ -138,6 +146,7 @@ export function ReimbursementSettleSheet({
 }: {
   sheetRef: React.RefObject<BottomSheetHandle | null>;
   target: ReimbursementItemView | null;
+  currency: CurrencyCode;
   accounts: readonly Account[];
   amountText: string;
   mode: ReimbursementSettlementMode;
@@ -194,11 +203,13 @@ export function ReimbursementSettleSheet({
             <View style={{ gap: 14, paddingBottom: 8 }}>
               <View>
                 <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginBottom: 6 }}>
-                  实报到账金额（元）
+                  实报到账金额（{currency}）
                 </Text>
                 <TextInput
                   value={amountText}
-                  onChangeText={(txt) => onChangeAmountText(truncateExcessDecimalsInput(txt))}
+                  onChangeText={(txt) =>
+                    onChangeAmountText(truncateExcessDecimalsInput(txt, currency))
+                  }
                   keyboardType="decimal-pad"
                   placeholder="0.00"
                   placeholderTextColor={theme.colors.placeholder}

@@ -4,19 +4,17 @@
  */
 import React from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { getCurrencyMeta, type CurrencyCode } from '../../../shared/currency/currency';
 import { formatRelativeDateLabel } from '../../../shared/date/date';
 import { hapticLight } from '../../../shared/haptics/haptics';
-import {
-  CURRENCY_SYMBOL,
-  formatCentsToYuan,
-  truncateExcessDecimalsInput,
-} from '../../../shared/money/money';
+import { formatCentsToYuan, truncateExcessDecimalsInput } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
 import type { TransactionListItem } from '../types';
 
 export interface RefundSheetFormProps {
   isEdit: boolean;
+  currency: CurrencyCode;
   originalExpense: TransactionListItem | null;
   originalTitle: string;
   defaultAmountCents: number;
@@ -39,6 +37,7 @@ export interface RefundSheetFormProps {
 
 export function RefundSheetForm({
   isEdit,
+  currency,
   originalExpense,
   originalTitle,
   defaultAmountCents,
@@ -59,6 +58,7 @@ export function RefundSheetForm({
   onChangeNote,
 }: RefundSheetFormProps): React.JSX.Element {
   const { theme } = useTheme();
+  const currencyMeta = getCurrencyMeta(currency);
   const hasTypedAmount = amountInput.trim().length > 0;
   const isCustomDate = occurredOn !== todayIso && occurredOn !== yesterdayIso;
 
@@ -96,9 +96,9 @@ export function RefundSheetForm({
               },
             ]}
           >
-            原支出 {formatCentsToYuan(originalExpense.amountCents)}
+            原支出 {formatCentsToYuan(originalExpense.amountCents, currency)}
             {originalExpense.refundedCents > 0
-              ? ` · 已退 ${formatCentsToYuan(originalExpense.refundedCents)}`
+              ? ` · 已退 ${formatCentsToYuan(originalExpense.refundedCents, currency)}`
               : ''}
           </Text>
         </View>
@@ -178,19 +178,19 @@ export function RefundSheetForm({
               marginRight: theme.spacing.xs,
             }}
           >
-            {CURRENCY_SYMBOL}
+            {currencyMeta.symbol}
           </Text>
           <TextInput
             accessibilityLabel="退款金额"
             accessibilityHint={
               defaultAmountCents > 0
                 ? isEdit
-                  ? `不输入则保持原退款金额 ${formatCentsToYuan(defaultAmountCents)}`
-                  : `不输入则默认全额退 ${formatCentsToYuan(defaultAmountCents)}`
+                  ? `不输入则保持原退款金额 ${formatCentsToYuan(defaultAmountCents, currency)}`
+                  : `不输入则默认全额退 ${formatCentsToYuan(defaultAmountCents, currency)}`
                 : '请输入大于 0 的正数退款金额'
             }
             value={amountInput}
-            onChangeText={(text) => onChangeAmountInput(truncateExcessDecimalsInput(text))}
+            onChangeText={(text) => onChangeAmountInput(truncateExcessDecimalsInput(text, currency))}
             onBlur={onFinishAmountEditing}
             onSubmitEditing={onFinishAmountEditing}
             returnKeyType="done"

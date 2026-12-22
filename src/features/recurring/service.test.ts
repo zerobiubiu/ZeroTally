@@ -9,6 +9,7 @@ import {
   executeMortgagePrepayment,
   getRecurringPostingWarnings,
   listRecurringPlans,
+  postFixedExpensePlan,
   postMortgageInstallment,
   postSalaryPlan,
   processAutoDueRecurringPlans,
@@ -287,5 +288,207 @@ describe('recurring 周期账单、弹性月薪与房贷服务（真实 SQLite�
         note: '',
       })
     ).rejects.toThrow('仅支持转账');
+  });
+
+  it('顺序扣款：余额不足整笔切换备选账户、撤回精准回滚备选卡，全部不足不入账', async () => {
+    const primary = await createAccount(db, {
+      name: '招行主卡',
+      templateType: 'funds',
+      category: 'bank',
+      initialBalanceCents: 5_000,
+      icon: 'card-outline',
+      color: '#0D9488',
+    });
+    const backup = await createAccount(db, {
+      name: '微信零钱',
+      templateType: 'funds',
+      category: 'digital',
+      initialBalanceCents: 40_000,
+      icon: 'chatbubbles-outline',
+      color: '#059669',
+    });
+    const credit = await createAccount(db, {
+      name: '浦发信用卡',
+      templateType: 'credit',
+      category: 'credit',
+      initialBalanceCents: -80_000,
+      creditLimitCents: 100_000,
+      icon: 'card-outline',
+      color: '#0284C7',
+    });
+    const usd = await createAccount(db, {
+      name: '美元卡',
+      templateType: 'funds',
+      category: 'bank',
+      currency: 'USD',
+      initialBalanceCents: 100_000,
+      icon: 'card-outline',
+      color: '#494E62',
+    });
+
+    // 跨币种混入顺位被服务边界拒绝
+    await expect(
+      upsertRecurringPlan(db, {
+        name: '跨币种订阅',
+        kind: 'fixed_expense',
+        frequency: 'monthly',
+        dayOfCycle: 10,
+        amountCents: 10_000,
+        accountId: primary.id,
+        deductMode: 'ordered',
+        deductAccountIds: [primary.id, usd.id],
+        categoryId: 'cat_exp_housing',
+        autoPost: false,
+        enabled: true,
+        lastPostedPeriod: null,
+        lastPostedDate: null,
+        note: '',
+      })
+    ).rejects.toThrow('币种一致');
+
+    // 1. 手动入账：主卡 50 < 200，自动整笔切至微信零钱 400 -> 200
+    const plan = await upsertRecurringPlan(db, {
+      name: '物业费',
+      kind: 'fixed_expense',
+      frequency: 'monthly',
+      dayOfCycle: 10,
+      amountCents: 20_000,
+      accountId: primary.id,
+      deductMode: 'ordered',
+      deductAccountIds: [primary.id, backup.id, credit.id],
+      categoryId: 'cat_exp_housing',
+      autoPost: false,
+      enabled: true,
+      lastPostedPeriod: null,
+      lastPostedDate: null,
+      note: '',
+    });
+
+    const manual = await postFixedExpensePlan(db, plan.id, '2026-12-10');
+    expect(manual.transaction.accountId).toBe(backup.id);
+    expect(manual.switchedAccount).toEqual({ fromName: '招行主卡', toName: '微信零钱' });
+    expect(manual.transaction.note).toContain('改扣微信零钱');
+    expect((await getAccountById(db, primary.id))!.balanceCents).toBe(5_000);
+    expect((await getAccountById(db, backup.id))!.balanceCents).toBe(20_000);
+
+    // 同月警告查询覆盖备选账户
+    const warnings = await getRecurringPostingWarnings(db, { ...manual.plan, lastPostedPeriod: null }, '2026-12-10');
+    expect(warnings.some((w) => w.code === 'same_month_expense')).toBe(true);
+
+    // 撤回精准回滚备选卡微信零钱余额
+    await undoLastRecurringPosting(db, plan.id);
+    expect((await getAccountById(db, backup.id))!.balanceCents).toBe(40_000);
+
+    // 2. 自动入账：全部不足时跳过且不标记 lastPostedPeriod
+    const tightPlan = await upsertRecurringPlan(db, {
+      name: '高额年费',
+      kind: 'fixed_expense',
+      frequency: 'monthly',
+      dayOfCycle: 5,
+      amountCents: 50_000,
+      accountId: primary.id,
+      deductMode: 'ordered',
+      deductAccountIds: [primary.id, backup.id, credit.id], // 可用分别为 50/400/200 元
+      categoryId: 'cat_exp_housing',
+      autoPost: true,
+      enabled: true,
+      lastPostedPeriod: null,
+      lastPostedDate: null,
+      note: '',
+    });
+    const skipped = await processAutoDueRecurringPlans(db, '2026-12-10');
+    expect(skipped.postedCount).toBe(0);
+    const afterSkip = (await listRecurringPlans(db)).find((p) => p.id === tightPlan.id)!;
+    expect(afterSkip.lastPostedPeriod).toBeNull();
+
+    // 手动入账同样明确报错拒绝
+    await expect(postFixedExpensePlan(db, tightPlan.id, '2026-12-10')).rejects.toThrow(
+      '所有扣款账户余额不足'
+    );
+
+    // 3. 信用账户未设额度时可作为兜底自动扣款成功
+    const unlimitedCredit = await createAccount(db, {
+      name: '兜底白金卡',
+      templateType: 'credit',
+      category: 'credit',
+      initialBalanceCents: -10_000,
+      creditLimitCents: null,
+      icon: 'card-outline',
+      color: '#7C3AED',
+    });
+    await upsertRecurringPlan(db, {
+      ...tightPlan,
+      deductAccountIds: [primary.id, unlimitedCredit.id],
+    });
+    const runOk = await processAutoDueRecurringPlans(db, '2026-12-11');
+    expect(runOk.postedCount).toBe(1);
+    expect((await getAccountById(db, unlimitedCredit.id))!.balanceCents).toBe(-60_000);
+  });
+
+  it('每次手动选户模式：不绑账户并强制关闭自动入账，按所选账户入账/警告/撤回', async () => {
+    const picked = await createAccount(db, {
+      name: '工行储蓄卡',
+      templateType: 'funds',
+      category: 'bank',
+      initialBalanceCents: 50_000,
+      icon: 'card-outline',
+      color: '#0D9488',
+    });
+
+    const plan = await upsertRecurringPlan(db, {
+      name: '水电燃气费',
+      kind: 'fixed_expense',
+      frequency: 'monthly',
+      dayOfCycle: 5,
+      amountCents: 12_000,
+      accountId: picked.id, // 即便传入也应在 manual 下清空
+      deductMode: 'manual',
+      autoPost: true, // 即便传入 true 也应强制关闭
+      categoryId: 'cat_exp_housing',
+      enabled: true,
+      lastPostedPeriod: null,
+      lastPostedDate: null,
+      note: '',
+    });
+
+    expect(plan.accountId).toBe('');
+    expect(plan.deductMode).toBe('manual');
+    expect(plan.deductAccountIds).toBeUndefined();
+    expect(plan.autoPost).toBe(false);
+
+    // 自动入账必须跳过 manual 计划
+    const autoRes = await processAutoDueRecurringPlans(db, '2026-12-10');
+    expect(autoRes.postedCount).toBe(0);
+
+    // 不传 overrideAccountId 时直接阻断
+    await expect(postFixedExpensePlan(db, plan.id, '2026-12-10')).rejects.toThrow(
+      '请选择本次扣款账户'
+    );
+
+    // 传入本次所选账户后精准扣款
+    const posted = await postFixedExpensePlan(
+      db,
+      plan.id,
+      '2026-12-10',
+      undefined,
+      'manual',
+      picked.id
+    );
+    expect(posted.transaction.accountId).toBe(picked.id);
+    expect(posted.switchedAccount).toBeUndefined();
+    expect((await getAccountById(db, picked.id))!.balanceCents).toBe(38_000);
+
+    // 同月警告查询按本次所选账户检测
+    const warnings = await getRecurringPostingWarnings(
+      db,
+      { ...posted.plan, lastPostedPeriod: null },
+      '2026-12-10',
+      picked.id
+    );
+    expect(warnings.some((w) => w.code === 'same_month_expense')).toBe(true);
+
+    // 撤回精准回滚所选账户余额
+    await undoLastRecurringPosting(db, plan.id);
+    expect((await getAccountById(db, picked.id))!.balanceCents).toBe(50_000);
   });
 });

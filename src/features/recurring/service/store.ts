@@ -1,9 +1,13 @@
 import type { SqlExecutor } from '../../../db/types';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { getMonthDateRange, getTodayIsoDate } from '../../../shared/date/date';
 import { traceWriteOperation, type TraceStep } from '../../../shared/diagnostics/logger';
+import { findAccountById } from '../../accounts/repository';
+import type { Account } from '../../accounts/types';
 import { getAppSetting, setAppSetting } from '../../settings/repository';
 import { createTransaction } from '../../transactions/service';
 import type { CreateTransactionInput, Transaction } from '../../transactions/types';
+import { getEffectiveDeductAccountIds } from '../deduct-order-rules';
 import {
   evaluateRecurringPostingWarnings,
   getPeriodKeyForDate,
@@ -53,16 +57,27 @@ export async function saveRecurringPlans(
 export async function getRecurringPostingWarnings(
   db: SqlExecutor,
   plan: RecurringPlan,
-  todayIso: string = getTodayIsoDate()
+  todayIso: string = getTodayIsoDate(),
+  targetAccountId?: string
 ): Promise<RecurringPostingWarning[]> {
   if (plan.kind !== 'fixed_expense' && plan.kind !== 'mortgage') {
     return evaluateRecurringPostingWarnings({ plan, todayIso, sameMonthExpenseCount: 0 });
   }
 
   const { start, end } = getMonthDateRange(todayIso.slice(0, 7));
-  const params: (string | number)[] = [plan.accountId, start, end];
+  const candidateIds =
+    plan.deductMode === 'manual'
+      ? targetAccountId
+        ? [targetAccountId]
+        : []
+      : getEffectiveDeductAccountIds(plan);
+  if (candidateIds.length === 0) {
+    return evaluateRecurringPostingWarnings({ plan, todayIso, sameMonthExpenseCount: 0 });
+  }
+  const placeholders = candidateIds.map(() => '?').join(', ');
+  const params: (string | number)[] = [...candidateIds, start, end];
   let sql = `SELECT COUNT(*) AS count FROM transactions
-     WHERE type = 'expense' AND account_id = ? AND occurred_on >= ? AND occurred_on <= ?`;
+     WHERE type = 'expense' AND account_id IN (${placeholders}) AND occurred_on >= ? AND occurred_on <= ?`;
   if (plan.categoryId) {
     sql += ' AND category_id = ?';
     params.push(plan.categoryId);
@@ -87,12 +102,22 @@ export async function postPlanAtomically(
     input: Record<string, unknown>;
     missingMessage: string;
     captureUndo?: boolean;
-    build: (plan: RecurringPlan) => {
+    overrideAccountId?: string;
+    build: (
+      plan: RecurringPlan,
+      accountCurrency: CurrencyCode,
+      accountsById: ReadonlyMap<string, Account>
+    ) => {
       transaction: CreateTransactionInput;
       next: RecurringPlan;
+      switchedAccount?: { fromName: string; toName: string };
     };
   }
-): Promise<{ plan: RecurringPlan; transaction: Transaction }> {
+): Promise<{
+  plan: RecurringPlan;
+  transaction: Transaction;
+  switchedAccount?: { fromName: string; toName: string };
+}> {
   let before: RecurringPlan | null = null;
   let after: RecurringPlan | null = null;
   return traceWriteOperation({
@@ -108,7 +133,29 @@ export async function postPlanAtomically(
           throw new Error(options.missingMessage);
         }
         before = plan;
-        const { transaction: input, next } = options.build(plan);
+        const accountIds = Array.from(
+          new Set([
+            ...getEffectiveDeductAccountIds(plan),
+            ...(options.overrideAccountId ? [options.overrideAccountId] : []),
+          ])
+        );
+        const accountsById = new Map<string, Account>();
+        for (const id of accountIds) {
+          const acc = await findAccountById(tx, id);
+          if (acc) {
+            accountsById.set(acc.id, acc);
+          }
+        }
+        const primaryAccount =
+          (options.overrideAccountId ? accountsById.get(options.overrideAccountId) : null) ??
+          accountsById.get(plan.accountId) ??
+          null;
+        const accountCurrency = normalizeCurrencyCode(primaryAccount?.currency);
+        const {
+          transaction: input,
+          next,
+          switchedAccount,
+        } = options.build(plan, accountCurrency, accountsById);
         const transaction = await createTransaction(tx, input, { mergeInto: step });
         let saved = next;
         if (
@@ -135,7 +182,7 @@ export async function postPlanAtomically(
           plans.map((item) => (item.id === planId ? saved : item)),
           { mergeInto: step }
         );
-        return { plan: saved, transaction };
+        return { plan: saved, transaction, ...(switchedAccount ? { switchedAccount } : {}) };
       }),
   });
 }

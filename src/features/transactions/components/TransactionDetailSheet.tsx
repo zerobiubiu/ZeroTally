@@ -5,9 +5,11 @@
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { useDatabase } from '../../../db/database-context';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { hapticLight } from '../../../shared/haptics/haptics';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
 import { useTheme } from '../../../theme/theme-context';
+import { ExchangeRateSheet, useCurrency } from '../../currency';
 import {
   getReimbursementDetailForExpense,
   markExpenseForReimbursement,
@@ -19,6 +21,7 @@ import {
   getTransactionById,
   listRepaymentFeeRows,
   listTransactionRefunds,
+  updateTransactionExchangeRate,
 } from '../service';
 import type { TransactionListItem } from '../types';
 import { TransactionDetailFooter } from './TransactionDetailFooter';
@@ -55,7 +58,9 @@ export function TransactionDetailSheet({
   const { theme } = useTheme();
   const { amountsHidden } = useSecurity();
   const { db, revision, notifyChange } = useDatabase();
+  const { baseCurrency } = useCurrency();
   const sheetRef = useRef<BottomSheetHandle>(null);
+  const [rateEditorOpen, setRateEditorOpen] = useState(false);
 
   // 缓存最近一次非空条目，确保收起滑落动画期间界面内容保持完整不突兀消失
   const [cachedItem, setCachedItem] = useState<TransactionListItem | null>(item);
@@ -128,6 +133,16 @@ export function TransactionDetailSheet({
   const reimbursementEnabled = reimbState.ownerId === activeItem.id && reimbState.enabled;
   const reimbursementRecord = reimbState.ownerId === activeItem.id ? reimbState.record : null;
 
+  const handleSaveExchangeRate = async (rate: number) => {
+    if (!activeItem) {
+      return;
+    }
+    const updated = await updateTransactionExchangeRate(db, activeItem.id, rate);
+    notifyChange();
+    onSelectItem(updated);
+    setRateEditorOpen(false);
+  };
+
   const handleToggleReimbursement = () => {
     hapticLight();
     void (async () => {
@@ -148,6 +163,7 @@ export function TransactionDetailSheet({
   };
 
   return (
+    <>
     <BottomSheet
       ref={sheetRef}
       visible={item !== null}
@@ -184,6 +200,7 @@ export function TransactionDetailSheet({
         item={activeItem}
         repaymentFeeCents={repaymentFeeCents}
         amountsHidden={amountsHidden}
+        onPressRate={() => setRateEditorOpen(true)}
       />
 
       {/* 报销追踪入口、关联退款明细与原支出跳转 */}
@@ -198,5 +215,18 @@ export function TransactionDetailSheet({
         onSelectItem={onSelectItem}
       />
     </BottomSheet>
+    {activeItem ? (
+      <ExchangeRateSheet
+        visible={rateEditorOpen}
+        fromCurrency={normalizeCurrencyCode(activeItem.accountCurrency ?? activeItem.currency)}
+        toCurrency={baseCurrency}
+        initialRate={activeItem.exchangeRate ?? 1}
+        title="修改交易汇率"
+        description="仅重算该笔交易的基准币折算额，不改原币金额与账户余额"
+        onClose={() => setRateEditorOpen(false)}
+        onSave={handleSaveExchangeRate}
+      />
+    ) : null}
+    </>
   );
 }

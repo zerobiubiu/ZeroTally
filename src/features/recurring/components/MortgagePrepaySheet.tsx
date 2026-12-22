@@ -6,6 +6,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { CurrencyCode } from '../../../shared/currency/currency';
 import { getTodayIsoDate } from '../../../shared/date/date';
 import { hapticLight, hapticSuccess, hapticWarning } from '../../../shared/haptics/haptics';
 import {
@@ -22,6 +23,7 @@ import type { MortgagePrepaymentMode, RecurringPlan } from '../types';
 
 export interface MortgagePrepaySheetProps {
   plan: RecurringPlan | null;
+  currency?: CurrencyCode;
   onClose: () => void;
   onConfirm: (params: {
     planId: string;
@@ -34,10 +36,12 @@ export interface MortgagePrepaySheetProps {
 
 export function MortgagePrepaySheet({
   plan,
+  currency = 'CNY',
   onClose,
   onConfirm,
 }: MortgagePrepaySheetProps): React.JSX.Element {
   const { theme } = useTheme();
+  const fmt = (cents: number): string => formatCentsToYuan(cents, currency);
   const insets = useSafeAreaInsets();
   const sheetRef = useRef<BottomSheetHandle>(null);
 
@@ -65,9 +69,9 @@ export function MortgagePrepaySheet({
   }
 
   const prepayCents = useMemo(() => {
-    const parsed = parseYuanToCents(prepayText);
+    const parsed = parseYuanToCents(prepayText, currency);
     return parsed ?? 0;
-  }, [prepayText]);
+  }, [prepayText, currency]);
 
   const interestDays = useMemo(() => {
     const parsed = Number.parseInt(daysText, 10);
@@ -124,7 +128,7 @@ export function MortgagePrepaySheet({
       title={plan ? `${plan.name} · 提前还款试算` : '提前还款'}
       subtitle={
         plan?.mortgage
-          ? `当前剩本金 ${formatCentsToYuan(plan.mortgage.remainingPrincipalCents)} · 剩 ${plan.mortgage.remainingMonths} 期 · 年利率 ${(plan.mortgage.annualRateBps / 100).toFixed(2)}%`
+          ? `当前剩本金 ${fmt(plan.mortgage.remainingPrincipalCents)} · 剩 ${plan.mortgage.remainingMonths} 期 · 年利率 ${(plan.mortgage.annualRateBps / 100).toFixed(2)}%`
           : undefined
       }
       backdropLabel="关闭提前还款试算"
@@ -199,12 +203,14 @@ export function MortgagePrepaySheet({
 
       <View style={styles.twoCol}>
         <View style={styles.flex}>
-          <Text style={[styles.label, { color: theme.colors.textMuted }]}>提前还本金额（元）</Text>
+          <Text style={[styles.label, { color: theme.colors.textMuted }]}>
+            提前还本金额（{currency}）
+          </Text>
           <TextInput
             accessibilityLabel="提前还本金额"
             value={prepayText}
             onChangeText={(t) => {
-              setPrepayText(truncateExcessDecimalsInput(t));
+              setPrepayText(truncateExcessDecimalsInput(t, currency));
               setError(null);
             }}
             inputMode="decimal"
@@ -248,7 +254,7 @@ export function MortgagePrepaySheet({
               本次应结清利息（{sim.interestDays} 天）
             </Text>
             <Text style={[styles.tabular, { color: theme.colors.text, fontSize: 14, fontWeight: '600' }]}>
-              {formatCentsToYuan(sim.accruedInterestCents)}
+              {fmt(sim.accruedInterestCents)}
             </Text>
           </View>
           <View style={styles.metricRow}>
@@ -256,7 +262,7 @@ export function MortgagePrepaySheet({
               本次总支出（还本 + 结息）
             </Text>
             <Text style={[styles.tabular, { color: theme.colors.expense, fontSize: 16, fontWeight: '600' }]}>
-              {formatCentsToYuan(sim.totalCashOutCents)}
+              {fmt(sim.totalCashOutCents)}
             </Text>
           </View>
 
@@ -267,14 +273,14 @@ export function MortgagePrepaySheet({
               提前还款后首月（次月）月供
             </Text>
             <Text style={[styles.tabular, { color: theme.colors.action, fontSize: 16, fontWeight: theme.fontWeight.semibold }]}>
-              {sim.paidOff ? '¥0.00（已结清）' : formatCentsToYuan(sim.newFirstMonthPaymentCents)}
+              {sim.paidOff ? `${fmt(0)}（已结清）` : fmt(sim.newFirstMonthPaymentCents)}
             </Text>
           </View>
           {!sim.paidOff ? (
             <Text style={[styles.tabular, { color: theme.colors.textMuted, fontSize: 12 }]}>
-              原次月 {formatCentsToYuan(sim.previousNextPaymentCents)} → 新次月本金{' '}
-              {formatCentsToYuan(sim.newFirstMonthPrincipalCents)} + 利息{' '}
-              {formatCentsToYuan(sim.newFirstMonthInterestCents)}
+              原次月 {fmt(sim.previousNextPaymentCents)} → 新次月本金{' '}
+              {fmt(sim.newFirstMonthPrincipalCents)} + 利息{' '}
+              {fmt(sim.newFirstMonthInterestCents)}
             </Text>
           ) : null}
 
@@ -285,7 +291,7 @@ export function MortgagePrepaySheet({
               新剩余本金 / 剩余期数
             </Text>
             <Text style={[styles.tabular, { color: theme.colors.text, fontSize: 14, fontWeight: '600' }]}>
-              {formatCentsToYuan(sim.newRemainingPrincipalCents)} · {sim.newRemainingMonths} 期
+              {fmt(sim.newRemainingPrincipalCents)} · {sim.newRemainingMonths} 期
             </Text>
           </View>
           <View style={styles.metricRow}>
@@ -293,7 +299,7 @@ export function MortgagePrepaySheet({
               预计累计节省利息
             </Text>
             <Text style={[styles.tabular, { color: theme.colors.income, fontSize: 14, fontWeight: '600' }]}>
-              {formatCentsToYuan(sim.interestSavedCents)}
+              {fmt(sim.interestSavedCents)}
             </Text>
           </View>
         </View>

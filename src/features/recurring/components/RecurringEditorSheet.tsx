@@ -5,6 +5,10 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Keyboard, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  normalizeCurrencyCode,
+  truncateExcessCurrencyDecimals,
+} from '../../../shared/currency/currency';
 import { hapticLight, hapticSuccess, hapticWarning } from '../../../shared/haptics/haptics';
 import { centsToInputString, parseYuanToCents } from '../../../shared/money/money';
 import { BottomSheet, type BottomSheetHandle } from '../../../shared/ui/BottomSheet';
@@ -14,9 +18,12 @@ import { AccountListPickerView } from '../../accounts/components/AccountListPick
 import type { Account } from '../../accounts/types';
 import { CategoryPickerView } from '../../categories/components/CategoryPickerView';
 import type { Category } from '../../categories/types';
+import { useCurrency } from '../../currency';
 import { isAccountSelectableForTxType } from '../../transactions/rules';
+import { normalizeDeductAccountIds } from '../deduct-order-rules';
 import type {
   MortgageRepaymentMethod,
+  RecurringDeductMode,
   RecurringFrequency,
   RecurringPlan,
   RecurringPlanKind,
@@ -43,6 +50,7 @@ export function RecurringEditorSheet({
   onSave,
 }: RecurringEditorSheetProps): React.JSX.Element {
   const { theme } = useTheme();
+  const { baseCurrency } = useCurrency();
   const insets = useSafeAreaInsets();
   const sheetRef = useRef<BottomSheetHandle>(null);
 
@@ -78,6 +86,8 @@ export function RecurringEditorSheet({
   const [dayText, setDayText] = useState('1');
   const [amountText, setAmountText] = useState('');
   const [accountId, setAccountId] = useState('');
+  const [deductMode, setDeductMode] = useState<RecurringDeductMode>('single');
+  const [deductAccountIds, setDeductAccountIds] = useState<string[]>([]);
   const [categoryId, setCategoryId] = useState<string | null>(null);
   const [autoPost, setAutoPost] = useState(true);
   const [note, setNote] = useState('');
@@ -90,7 +100,7 @@ export function RecurringEditorSheet({
   const [dueDayText, setDueDayText] = useState('25');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [step, setStep] = useState<'main' | 'account' | 'category'>('main');
+  const [step, setStep] = useState<'main' | 'account' | 'deduct_add' | 'category'>('main');
 
   const nextSession = visible ? editingPlan?.id ?? '__new__' : '';
   if (visible && nextSession !== sessionKey) {
@@ -98,18 +108,41 @@ export function RecurringEditorSheet({
     setStep('main');
     setError(null);
     if (editingPlan) {
+      const editingCurrency = normalizeCurrencyCode(
+        accounts.find((a) => a.id === editingPlan.accountId)?.currency ?? baseCurrency
+      );
       setKind(editingPlan.kind);
       setName(editingPlan.name);
       setFrequency(editingPlan.frequency);
       setDayText(String(editingPlan.dayOfCycle));
-      setAmountText(editingPlan.amountCents > 0 ? centsToInputString(editingPlan.amountCents) : '');
+      setAmountText(
+        editingPlan.amountCents > 0
+          ? centsToInputString(editingPlan.amountCents, editingCurrency)
+          : ''
+      );
       setAccountId(editingPlan.accountId);
+      const nextMode: RecurringDeductMode =
+        editingPlan.kind === 'fixed_expense' || editingPlan.kind === 'mortgage'
+          ? editingPlan.deductMode === 'ordered'
+            ? 'ordered'
+            : editingPlan.deductMode === 'manual'
+              ? 'manual'
+              : 'single'
+          : 'single';
+      setDeductMode(nextMode);
+      setDeductAccountIds(
+        nextMode === 'manual'
+          ? []
+          : normalizeDeductAccountIds(editingPlan.deductAccountIds, editingPlan.accountId)
+      );
       setCategoryId(editingPlan.categoryId);
-      setAutoPost(editingPlan.autoPost);
+      setAutoPost(nextMode === 'manual' ? false : editingPlan.autoPost);
       setNote(editingPlan.note);
       if (editingPlan.mortgage) {
         setMortgageMethod(editingPlan.mortgage.method);
-        setPrincipalText(centsToInputString(editingPlan.mortgage.remainingPrincipalCents));
+        setPrincipalText(
+          centsToInputString(editingPlan.mortgage.remainingPrincipalCents, editingCurrency)
+        );
         setRatePercentText((editingPlan.mortgage.annualRateBps / 100).toString());
         setMonthsText(String(editingPlan.mortgage.remainingMonths));
       }
@@ -123,7 +156,10 @@ export function RecurringEditorSheet({
       setFrequency('monthly');
       setDayText('1');
       setAmountText('');
-      setAccountId(expenseAccounts[0]?.id ?? '');
+      const firstExpenseId = expenseAccounts[0]?.id ?? '';
+      setAccountId(firstExpenseId);
+      setDeductMode('single');
+      setDeductAccountIds(firstExpenseId ? [firstExpenseId] : []);
       setCategoryId(expenseCats[0]?.id ?? null);
       setAutoPost(true);
       setNote('');
@@ -145,25 +181,35 @@ export function RecurringEditorSheet({
     if (nextKind === 'salary') {
       setFrequency('monthly');
       setAutoPost(false);
+      setDeductMode('single');
       setCategoryId(
         incomeCats.find((c) => c.id === 'cat_inc_salary')?.id ?? incomeCats[0]?.id ?? null,
       );
-      setAccountId(incomeAccounts[0]?.id ?? '');
+      const nextId = incomeAccounts[0]?.id ?? '';
+      setAccountId(nextId);
+      setDeductAccountIds(nextId ? [nextId] : []);
     } else if (nextKind === 'mortgage') {
       setFrequency('monthly');
       setAutoPost(false);
       setCategoryId(
         expenseCats.find((c) => c.id === 'cat_exp_housing')?.id ?? expenseCats[0]?.id ?? null,
       );
-      setAccountId(expenseAccounts[0]?.id ?? '');
+      const nextId = expenseAccounts[0]?.id ?? '';
+      setAccountId(nextId);
+      setDeductAccountIds(nextId ? [nextId] : []);
     } else if (nextKind === 'credit_card') {
       setFrequency('monthly');
       setAutoPost(false);
+      setDeductMode('single');
       setCategoryId(null);
-      setAccountId(creditAccounts[0]?.id ?? '');
+      const nextId = creditAccounts[0]?.id ?? '';
+      setAccountId(nextId);
+      setDeductAccountIds(nextId ? [nextId] : []);
     } else {
       setCategoryId(expenseCats[0]?.id ?? null);
-      setAccountId(expenseAccounts[0]?.id ?? '');
+      const nextId = expenseAccounts[0]?.id ?? '';
+      setAccountId(nextId);
+      setDeductAccountIds(nextId ? [nextId] : []);
     }
   };
 
@@ -194,7 +240,15 @@ export function RecurringEditorSheet({
       setError('请输入计划名称');
       return;
     }
-    if (!accountId) {
+    const supportsOrdered = kind === 'fixed_expense' || kind === 'mortgage';
+    const isManualDeduct = supportsOrdered && deductMode === 'manual';
+    const effectiveOrderedIds = normalizeDeductAccountIds(deductAccountIds, accountId);
+    const submitAccountId = isManualDeduct
+      ? ''
+      : supportsOrdered && deductMode === 'ordered'
+        ? (effectiveOrderedIds[0] ?? '')
+        : accountId;
+    if (!isManualDeduct && !submitAccountId) {
       hapticWarning();
       setError(kind === 'credit_card' ? '请先创建信用账户' : '请选择关联账户');
       return;
@@ -204,25 +258,34 @@ export function RecurringEditorSheet({
     const maxDay = frequency === 'weekly' && kind === 'fixed_expense' ? 7 : 28;
     const safeDay = Number.isInteger(parsedDay) ? Math.max(1, Math.min(maxDay, parsedDay)) : 1;
 
+    const submitCurrency = isManualDeduct
+      ? baseCurrency
+      : normalizeCurrencyCode(
+          accounts.find((a) => a.id === submitAccountId)?.currency ?? baseCurrency
+        );
     let amountCents = 0;
     let mortgage: RecurringPlan['mortgage'];
     let creditCard: RecurringPlan['creditCard'];
 
     if (kind === 'fixed_expense' || kind === 'salary') {
-      const parsedAmount = parseYuanToCents(amountText);
+      const parsedAmount = parseYuanToCents(amountText, submitCurrency);
       if (parsedAmount === null || parsedAmount <= 0) {
         hapticWarning();
-        setError(kind === 'salary' ? '请输入有效的基准月薪（元）' : '请输入有效的周期金额（元）');
+        setError(
+          kind === 'salary'
+            ? `请输入有效的基准月薪（${submitCurrency}）`
+            : `请输入有效的周期金额（${submitCurrency}）`
+        );
         return;
       }
       amountCents = parsedAmount;
     } else if (kind === 'mortgage') {
-      const parsedPrincipal = parseYuanToCents(principalText);
+      const parsedPrincipal = parseYuanToCents(principalText, submitCurrency);
       const parsedRate = Number.parseFloat(ratePercentText);
       const parsedMonths = Number.parseInt(monthsText, 10);
       if (parsedPrincipal === null || parsedPrincipal <= 0) {
         hapticWarning();
-        setError('请输入有效的剩余贷款本金（元）');
+        setError(`请输入有效的剩余贷款本金（${submitCurrency}）`);
         return;
       }
       if (!Number.isFinite(parsedRate) || parsedRate < 0 || parsedRate > 30) {
@@ -274,9 +337,12 @@ export function RecurringEditorSheet({
         frequency: kind === 'fixed_expense' ? frequency : 'monthly',
         dayOfCycle: kind === 'credit_card' ? (creditCard?.dueDay ?? 25) : safeDay,
         amountCents,
-        accountId,
+        accountId: submitAccountId,
+        deductMode: supportsOrdered ? deductMode : undefined,
+        deductAccountIds:
+          supportsOrdered && deductMode === 'ordered' ? effectiveOrderedIds : undefined,
         categoryId: kind === 'credit_card' ? null : categoryId,
-        autoPost: kind === 'credit_card' ? false : autoPost,
+        autoPost: kind === 'credit_card' || isManualDeduct ? false : autoPost,
         enabled: editingPlan?.enabled ?? true,
         lastPostedPeriod: editingPlan?.lastPostedPeriod ?? null,
         lastPostedDate: editingPlan?.lastPostedDate ?? null,
@@ -298,6 +364,53 @@ export function RecurringEditorSheet({
     () => visibleAccounts.find((a) => a.id === accountId) ?? null,
     [accountId, visibleAccounts],
   );
+  const orderedAccounts = useMemo(() => {
+    const ids = normalizeDeductAccountIds(deductAccountIds, accountId);
+    const map = new Map(accounts.map((a) => [a.id, a]));
+    return ids.map((id) => map.get(id)).filter((a): a is Account => Boolean(a));
+  }, [accountId, accounts, deductAccountIds]);
+  const fallbackCandidates = useMemo(() => {
+    const usedIds = new Set(normalizeDeductAccountIds(deductAccountIds, accountId));
+    const targetCurrency = normalizeCurrencyCode(
+      (orderedAccounts[0] ?? selectedAccount)?.currency ?? baseCurrency
+    );
+    return expenseAccounts.filter(
+      (acc) => !usedIds.has(acc.id) && normalizeCurrencyCode(acc.currency) === targetCurrency
+    );
+  }, [accountId, baseCurrency, deductAccountIds, expenseAccounts, orderedAccounts, selectedAccount]);
+  const handleChangeDeductMode = (nextMode: RecurringDeductMode) => {
+    setDeductMode(nextMode);
+    if (nextMode === 'manual') {
+      setAutoPost(false);
+      return;
+    }
+    const fallbackId = accountId || expenseAccounts[0]?.id || '';
+    if (nextMode === 'ordered') {
+      const normalized = normalizeDeductAccountIds(deductAccountIds, fallbackId);
+      setDeductAccountIds(normalized);
+      if (normalized[0]) setAccountId(normalized[0]);
+    } else if (!accountId && fallbackId) {
+      setAccountId(fallbackId);
+      setDeductAccountIds([fallbackId]);
+    }
+  };
+  const handleMoveDeductAccount = (index: number, direction: -1 | 1) => {
+    const current = normalizeDeductAccountIds(deductAccountIds, accountId);
+    const target = index + direction;
+    if (target < 0 || target >= current.length) return;
+    const next = [...current];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved!);
+    setDeductAccountIds(next);
+    if (next[0]) setAccountId(next[0]);
+  };
+  const handleRemoveDeductAccount = (index: number) => {
+    const current = normalizeDeductAccountIds(deductAccountIds, accountId);
+    if (current.length <= 1) return;
+    const next = current.filter((_, idx) => idx !== index);
+    setDeductAccountIds(next);
+    if (next[0]) setAccountId(next[0]);
+  };
   const selectedCategory = useMemo(
     () => (categoryId ? (categories.find((c) => c.id === categoryId) ?? null) : null),
     [categories, categoryId],
@@ -368,6 +481,30 @@ export function RecurringEditorSheet({
           backLabel="返回"
           onSelect={(nextId) => {
             setAccountId(nextId);
+            setDeductAccountIds([nextId]);
+            const nextCurrency = normalizeCurrencyCode(
+              accounts.find((a) => a.id === nextId)?.currency
+            );
+            setAmountText((prev) => truncateExcessCurrencyDecimals(prev, nextCurrency));
+            setPrincipalText((prev) => truncateExcessCurrencyDecimals(prev, nextCurrency));
+            setStep('main');
+          }}
+          onBack={() => setStep('main')}
+        />
+      ) : step === 'deduct_add' ? (
+        <AccountListPickerView
+          accounts={fallbackCandidates}
+          selectedAccountId={null}
+          title="添加备选扣款账户"
+          emptyText="暂无可添加的同币种账户"
+          backLabel="返回"
+          onSelect={(nextId) => {
+            const next = normalizeDeductAccountIds(
+              [...normalizeDeductAccountIds(deductAccountIds, accountId), nextId],
+              accountId
+            );
+            setDeductAccountIds(next);
+            if (next[0]) setAccountId(next[0]);
             setStep('main');
           }}
           onBack={() => setStep('main')}
@@ -401,6 +538,10 @@ export function RecurringEditorSheet({
           dueDayText={dueDayText}
           accountLabel={accountLabel}
           selectedAccount={selectedAccount}
+          baseCurrency={baseCurrency}
+          deductMode={deductMode}
+          orderedAccounts={orderedAccounts}
+          canAddFallbackAccount={fallbackCandidates.length > 0}
           selectedCategory={selectedCategory}
           categories={categories}
           categoryId={categoryId}
@@ -418,7 +559,11 @@ export function RecurringEditorSheet({
           onChangeMonthsText={setMonthsText}
           onChangeStatementDayText={setStatementDayText}
           onChangeDueDayText={setDueDayText}
+          onChangeDeductMode={handleChangeDeductMode}
           onOpenAccountPicker={() => setStep('account')}
+          onOpenAddFallbackPicker={() => setStep('deduct_add')}
+          onMoveDeductAccount={handleMoveDeductAccount}
+          onRemoveDeductAccount={handleRemoveDeductAccount}
           onOpenCategoryPicker={() => setStep('category')}
           onChangeAutoPost={setAutoPost}
           onChangeNote={setNote}

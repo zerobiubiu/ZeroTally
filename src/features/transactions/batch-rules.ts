@@ -4,6 +4,7 @@
  * - 复制：完整副本插入被复制行下一行（含金额表达式与备注），localId 由外部工厂签发保证唯一；
  * - 合计与入账装配：金额一律按整数「分」求值（复用 amount-expression），空行跳过、非法行整批拒绝。
  */
+import type { CurrencyCode } from '../../shared/currency/currency';
 import { MAX_AMOUNT_CENTS } from '../../shared/money/money';
 import {
   centsToAmountExpression,
@@ -28,18 +29,30 @@ export interface BatchRowStats {
   incomeCents: number;
 }
 
+export interface BatchSummaryOptions {
+  /** 每行金额所属币种（按账户结算货币）；缺省 CNY */
+  rowCurrency?: (row: BatchDraftRow) => CurrencyCode;
+  /** 合计展示折算到基准币（默认原值累加） */
+  convertToBase?: (cents: number, currency: CurrencyCode) => number;
+}
+
 export interface BuildBatchInputsParams {
   rows: readonly BatchDraftRow[];
   occurredOn: string;
+  /** 每行金额所属币种（按账户结算货币）；缺省 CNY */
+  rowCurrency?: (row: BatchDraftRow) => CurrencyCode;
 }
 
 export type BuildBatchInputsResult =
   | { ok: true; inputs: CreateTransactionInput[] }
   | { ok: false; message: string };
 
-/** 行金额求值为「分」；空表达式或结果非正返回 null（合计与校验共用同一口径） */
-export function batchRowCents(row: BatchDraftRow): number | null {
-  const cents = evaluateAmountExpression(row.amountExpr);
+/** 行金额求值为「该账户币种最小单位」；空表达式或结果非正返回 null（合计与校验共用同一口径） */
+export function batchRowCents(
+  row: BatchDraftRow,
+  currency: CurrencyCode = 'CNY'
+): number | null {
+  const cents = evaluateAmountExpression(row.amountExpr, currency);
   return cents !== null && cents > 0 && cents <= MAX_AMOUNT_CENTS ? cents : null;
 }
 
@@ -48,21 +61,28 @@ export function isBatchRowEmpty(row: BatchDraftRow): boolean {
   return !row.amountExpr.trim() && !row.note.trim();
 }
 
-/** 实时合计：只统计金额有效（> 0 且不超单笔上限）的行 */
-export function summarizeBatchRows(rows: readonly BatchDraftRow[]): BatchRowStats {
+/** 实时合计（基准币最小单位）：只统计金额有效（> 0 且不超单笔上限）的行 */
+export function summarizeBatchRows(
+  rows: readonly BatchDraftRow[],
+  options?: BatchSummaryOptions
+): BatchRowStats {
+  const currencyOf = options?.rowCurrency ?? (() => 'CNY' as CurrencyCode);
+  const convertToBase = options?.convertToBase ?? ((cents: number) => cents);
   let validCount = 0;
   let expenseCents = 0;
   let incomeCents = 0;
   for (const row of rows) {
-    const cents = batchRowCents(row);
+    const currency = currencyOf(row);
+    const cents = batchRowCents(row, currency);
     if (cents === null) {
       continue;
     }
     validCount += 1;
+    const baseCents = convertToBase(cents, currency);
     if (row.type === 'expense') {
-      expenseCents += cents;
+      expenseCents += baseCents;
     } else {
-      incomeCents += cents;
+      incomeCents += baseCents;
     }
   }
   return { validCount, expenseCents, incomeCents };
@@ -112,14 +132,16 @@ export function insertRowAfter(
 export function buildBatchInputs({
   rows,
   occurredOn,
+  rowCurrency,
 }: BuildBatchInputsParams): BuildBatchInputsResult {
+  const currencyOf = rowCurrency ?? (() => 'CNY' as CurrencyCode);
   const inputs: CreateTransactionInput[] = [];
   for (let i = 0; i < rows.length; i += 1) {
     const row = rows[i]!;
     if (isBatchRowEmpty(row)) {
       continue;
     }
-    const cents = batchRowCents(row);
+    const cents = batchRowCents(row, currencyOf(row));
     if (cents === null) {
       return { ok: false, message: `第 ${i + 1} 行金额无效，请输入大于 0 且不超过上限的金额` };
     }
@@ -143,12 +165,17 @@ export function buildBatchInputs({
 }
 
 /** 「下一笔」落行前的行内规整：待计算表达式先求值写回；返回 null 表示金额无效应停留当前行 */
-export function settleRowAmountExpr(row: BatchDraftRow): string | null {
-  const cents = batchRowCents(row);
+export function settleRowAmountExpr(
+  row: BatchDraftRow,
+  currency: CurrencyCode = 'CNY'
+): string | null {
+  const cents = batchRowCents(row, currency);
   if (cents === null) {
     return null;
   }
-  return hasPendingOperation(row.amountExpr) ? centsToAmountExpression(cents) : row.amountExpr;
+  return hasPendingOperation(row.amountExpr)
+    ? centsToAmountExpression(cents, currency)
+    : row.amountExpr;
 }
 
 /** 分类展示标签：二级分类拼「一级 · 二级」，与记一笔抬头一致 */

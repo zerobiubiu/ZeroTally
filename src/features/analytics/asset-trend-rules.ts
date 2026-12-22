@@ -11,10 +11,22 @@
  *   旧版升级前未入流水的历史平账与初始余额视为存量锚点余额，不做臆测回溯。
  * - 当前月为「至今」实时值（等于锚点汇总），历史月为该月最后一笔流水回放后的月末值。
  */
+import {
+  convertMinorUnits,
+  normalizeCurrencyCode,
+  rateToBaseFromRatesPerBase,
+  type CurrencyCode,
+} from '../../shared/currency/currency';
 import { shiftMonthKey } from '../../shared/date/date';
 import type { Account } from '../accounts/types';
 import { computeBalanceDeltas } from '../transactions/rules';
 import type { BalanceDelta, Transaction } from '../transactions/types';
+
+/** 多币种账户余额/流水增量折算为账本基准币汇总的上下文 */
+export interface AssetTrendCurrencyConversion {
+  baseCurrency: CurrencyCode;
+  rates: Readonly<Record<string, number>>;
+}
 
 export type AssetTrendRange = '6m' | '12m' | 'all';
 
@@ -86,6 +98,7 @@ export interface AssetTrendReport extends AssetTrendSeries {
 interface TrendAccountAnchor {
   id: string;
   balanceCents: number;
+  currency: CurrencyCode;
   includeInNetWorth: boolean;
   includeInTotalAssets: boolean;
 }
@@ -97,20 +110,39 @@ export function filterTrendAccounts(accounts: readonly Account[]): TrendAccountA
     .map((acc) => ({
       id: acc.id,
       balanceCents: acc.balanceCents,
+      currency: normalizeCurrencyCode(acc.currency),
       includeInNetWorth: acc.includeInNetWorth,
       includeInTotalAssets: acc.includeInTotalAssets,
     }));
 }
 
+function convertTrendAmount(
+  nativeMinor: number,
+  currency: CurrencyCode,
+  conversion?: AssetTrendCurrencyConversion
+): number {
+  if (!conversion || currency === conversion.baseCurrency) {
+    return nativeMinor;
+  }
+  const rate =
+    rateToBaseFromRatesPerBase(conversion.rates, conversion.baseCurrency, currency) ?? 1;
+  return convertMinorUnits(nativeMinor, currency, conversion.baseCurrency, rate);
+}
+
 function summarizeBalances(
   anchors: readonly TrendAccountAnchor[],
-  balances: ReadonlyMap<string, number>
+  balances: ReadonlyMap<string, number>,
+  conversion?: AssetTrendCurrencyConversion
 ): AssetTrendTotals {
   let netWorthCents = 0;
   let totalAssetsCents = 0;
   let totalLiabilitiesCents = 0;
   for (const anchor of anchors) {
-    const balance = balances.get(anchor.id) ?? 0;
+    const balance = convertTrendAmount(
+      balances.get(anchor.id) ?? 0,
+      anchor.currency,
+      conversion
+    );
     if (anchor.includeInNetWorth) {
       netWorthCents += balance;
     }
@@ -147,11 +179,12 @@ export function computeAssetTrendSeries(params: {
   transactions: readonly AssetTrendTransaction[];
   currentMonthKey: string;
   range: AssetTrendRange;
+  conversion?: AssetTrendCurrencyConversion;
 }): AssetTrendSeries {
   const anchors = filterTrendAccounts(params.accounts);
   const anchorIds = new Set(anchors.map((a) => a.id));
   const balances = new Map<string, number>(anchors.map((a) => [a.id, a.balanceCents]));
-  const current = summarizeBalances(anchors, balances);
+  const current = summarizeBalances(anchors, balances, params.conversion);
 
   // 只回放参与账户相关的流水；无关账户流水不影响任何快照
   const relevant = params.transactions.filter(
@@ -218,7 +251,7 @@ export function computeAssetTrendSeries(params: {
   let cursorMonth = params.currentMonthKey;
   while (cursorMonth >= startMonthKey) {
     if (wanted.has(cursorMonth) && !snapshots.has(cursorMonth)) {
-      snapshots.set(cursorMonth, summarizeBalances(anchors, balances));
+      snapshots.set(cursorMonth, summarizeBalances(anchors, balances, params.conversion));
     }
     const bucket = monthlyNet.get(cursorMonth);
     if (bucket) {
@@ -256,11 +289,13 @@ export function computeAssetMonthAttributions(params: {
   accounts: readonly Account[];
   transactions: readonly AssetTrendTransaction[];
   monthKeys: readonly string[];
+  conversion?: AssetTrendCurrencyConversion;
 }): Record<string, AssetMonthAttribution> {
   const anchors = filterTrendAccounts(params.accounts);
   const netWorthAccountIds = new Set(
     anchors.filter((anchor) => anchor.includeInNetWorth).map((anchor) => anchor.id)
   );
+  const currencyById = new Map(anchors.map((anchor) => [anchor.id, anchor.currency]));
   const targetMonths = new Set(params.monthKeys);
   const out: Record<string, AssetMonthAttribution> = {};
   for (const monthKey of params.monthKeys) {
@@ -288,7 +323,11 @@ export function computeAssetMonthAttributions(params: {
     let contribution = 0;
     for (const delta of deltas) {
       if (netWorthAccountIds.has(delta.accountId)) {
-        contribution += delta.deltaCents;
+        contribution += convertTrendAmount(
+          delta.deltaCents,
+          currencyById.get(delta.accountId) ?? 'CNY',
+          params.conversion
+        );
       }
     }
     if (contribution === 0) continue;
@@ -326,12 +365,14 @@ export function buildAssetTrendInsights(params: {
   points: readonly AssetTrendPoint[];
   accounts: readonly Account[];
   transactions: readonly AssetTrendTransaction[];
+  conversion?: AssetTrendCurrencyConversion;
 }): AssetTrendInsights {
   const monthKeys = params.points.map((point) => point.monthKey);
   const attributions = computeAssetMonthAttributions({
     accounts: params.accounts,
     transactions: params.transactions,
     monthKeys,
+    conversion: params.conversion,
   });
   const months: Record<string, AssetTrendMonthInsights> = {};
   for (let i = 0; i < params.points.length; i += 1) {

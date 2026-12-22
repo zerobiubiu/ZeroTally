@@ -1,9 +1,13 @@
+import {
+  convertMinorUnits,
+  isValidExchangeRate,
+  normalizeCurrencyCode,
+  type CurrencyCode,
+} from '../../shared/currency/currency';
 import { isValidIsoDate } from '../../shared/date/date';
 import {
-  CURRENCY_SYMBOL,
   MAX_AMOUNT_CENTS,
-  formatCentsPlain,
-  formatCentsToYuan,
+  formatCompactCurrencyAmount,
 } from '../../shared/money/money';
 import { isTransferOnlyTemplate } from '../accounts/rules';
 import type { Account, AccountTemplateType } from '../accounts/types';
@@ -42,11 +46,27 @@ export function formatLocalTimeOrBackdate(occurredOn: string, createdAt: string)
   return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
 }
 
-/** 退款副文案的紧凑金额：整数元省略 .00，非整数保留两位小数。 */
-export function formatCompactYuan(cents: number): string {
-  return cents % 100 === 0
-    ? `${CURRENCY_SYMBOL}${formatCentsPlain(cents, true).replace(/\.00$/, '')}`
-    : formatCentsToYuan(cents);
+/** 退款副文案的紧凑金额：整数主单位省略小数，否则保留标准小数位。 */
+export function formatCompactYuan(
+  cents: number,
+  currency: CurrencyCode = 'CNY'
+): string {
+  return formatCompactCurrencyAmount(cents, currency);
+}
+
+/** 交易原币（缺省兼容 CNY） */
+export function resolveTransactionCurrency(tx: { currency?: CurrencyCode }): CurrencyCode {
+  return normalizeCurrencyCode(tx.currency);
+}
+
+/** 把交易原币金额折算为基准币最小单位（rateToBase：1 原币 = X 基准币） */
+export function convertTransactionAmountToBase(
+  amountMinor: number,
+  currency: CurrencyCode,
+  baseCurrency: CurrencyCode,
+  rateToBase: number
+): number {
+  return convertMinorUnits(amountMinor, currency, baseCurrency, rateToBase);
 }
 
 /** 调账子类型中文展示标签 */
@@ -232,10 +252,24 @@ export function normalizeRepaymentInput(input: CreateRepaymentInput): CreateRepa
     throw new Error('还款账期格式无效');
   }
 
+  if (input.exchangeRate !== undefined && !isValidExchangeRate(input.exchangeRate)) {
+    throw new Error('汇率无效，请输入大于 0 的有效汇率');
+  }
+  if (input.toAmountMinor !== undefined) {
+    if (
+      !Number.isSafeInteger(input.toAmountMinor) ||
+      input.toAmountMinor <= 0 ||
+      input.toAmountMinor > MAX_AMOUNT_CENTS
+    ) {
+      throw new Error('付款账户扣款金额无效');
+    }
+  }
   return {
     liabilityAccountId,
     sourceAccountId,
     amountCents: input.amountCents,
+    exchangeRate: input.exchangeRate,
+    toAmountMinor: input.toAmountMinor,
     occurredOn: input.occurredOn,
     note,
     feeCents: validateRepaymentFeeCents(input.feeCents, sourceAccountId),
@@ -251,6 +285,8 @@ export function normalizeUpdateRepaymentInput(
     liabilityAccountId,
     sourceAccountId: input.sourceAccountId,
     amountCents: input.amountCents,
+    exchangeRate: input.exchangeRate,
+    toAmountMinor: input.toAmountMinor,
     occurredOn: input.occurredOn,
     note: input.note,
     feeCents: input.feeCents,
@@ -280,9 +316,13 @@ export function normalizeRefundInput(input: UpdateRefundInput): UpdateRefundInpu
     throw new Error(`备注不能超过 ${MAX_TRANSACTION_NOTE_LENGTH} 个字符`);
   }
 
+  if (input.exchangeRate !== undefined && !isValidExchangeRate(input.exchangeRate)) {
+    throw new Error('汇率无效，请输入大于 0 的有效汇率');
+  }
   return {
     amountCents: input.amountCents,
     accountId: input.accountId,
+    exchangeRate: input.exchangeRate,
     occurredOn: input.occurredOn,
     note,
   };
@@ -309,6 +349,21 @@ export function normalizeTransactionInput(input: CreateTransactionInput): Create
   if (note.length > MAX_TRANSACTION_NOTE_LENGTH) {
     throw new Error(`备注不能超过 ${MAX_TRANSACTION_NOTE_LENGTH} 个字符`);
   }
+  if (input.exchangeRate !== undefined && !isValidExchangeRate(input.exchangeRate)) {
+    throw new Error('汇率无效，请输入大于 0 的有效汇率');
+  }
+  if (input.toAmountMinor !== undefined && input.type !== 'transfer') {
+    throw new Error('仅转账支持转入账户金额');
+  }
+  if (input.toAmountMinor !== undefined) {
+    if (
+      !Number.isSafeInteger(input.toAmountMinor) ||
+      input.toAmountMinor <= 0 ||
+      input.toAmountMinor > MAX_AMOUNT_CENTS
+    ) {
+      throw new Error('转入金额无效');
+    }
+  }
 
   if (input.type === 'transfer') {
     if (!input.toAccountId || !input.toAccountId.trim()) {
@@ -334,6 +389,7 @@ export function normalizeTransactionInput(input: CreateTransactionInput): Create
     ...input,
     categoryId: input.categoryId,
     toAccountId: null,
+    toAmountMinor: undefined,
     note,
     counterparty: '',
   };
@@ -351,6 +407,7 @@ export function normalizeTransactionInput(input: CreateTransactionInput): Create
 export function computeBalanceDeltas(
   tx: Pick<Transaction, 'type' | 'amountCents' | 'accountId' | 'toAccountId'> & {
     adjustmentDeltaCents?: number | null;
+    toAmountMinor?: number | null;
   }
 ): BalanceDelta[] {
   switch (tx.type) {
@@ -365,14 +422,17 @@ export function computeBalanceDeltas(
       }
       return [
         { accountId: tx.accountId, deltaCents: -tx.amountCents },
-        { accountId: tx.toAccountId, deltaCents: tx.amountCents },
+        { accountId: tx.toAccountId, deltaCents: tx.toAmountMinor ?? tx.amountCents },
       ];
     case 'repayment': {
       const deltas: BalanceDelta[] = [
         { accountId: tx.accountId, deltaCents: tx.amountCents },
       ];
       if (tx.toAccountId) {
-        deltas.push({ accountId: tx.toAccountId, deltaCents: -tx.amountCents });
+        deltas.push({
+          accountId: tx.toAccountId,
+          deltaCents: -(tx.toAmountMinor ?? tx.amountCents),
+        });
       }
       return deltas;
     }
@@ -424,8 +484,24 @@ export function ledgerKind(item: TransactionListItem): 'expense' | 'income' | nu
   return item.type === 'refund' && !item.offsetRefunds ? 'income' : null;
 }
 
-/** 对应 ledger_transactions 的收支金额。已退额跨日期、账户和分页，超退保留负支出。 */
+/**
+ * 对应 ledger_transactions 的基准币收支金额（最小单位）。已退额跨日期、账户和分页，超退保留负支出。
+ * 统计/预算/分析统一使用基准币口径；单账户原币视角请使用 ledgerNativeAmountCents。
+ */
 export function ledgerAmountCents(item: TransactionListItem): number {
+  const baseAmount = item.baseAmountMinor ?? item.amountCents;
+  if (item.type === 'expense') {
+    if (!item.offsetRefunds) {
+      return baseAmount;
+    }
+    const baseRefunded = item.refundedBaseMinor ?? item.refundedCents;
+    return baseAmount - baseRefunded;
+  }
+  return ledgerKind(item) === 'income' ? baseAmount : 0;
+}
+
+/** 对应账户币种的收支金额（单账户看板等原币口径使用） */
+export function ledgerNativeAmountCents(item: TransactionListItem): number {
   if (item.type === 'expense') {
     return item.offsetRefunds ? item.amountCents - item.refundedCents : item.amountCents;
   }
@@ -437,8 +513,8 @@ function addLedgerItem(
   item: TransactionListItem
 ): void {
   if (item.type === 'expense') totals.expenseCents += ledgerAmountCents(item);
-  else if (ledgerKind(item) === 'income') totals.incomeCents += item.amountCents;
-  if (item.type === 'refund') totals.refundCents += item.amountCents;
+  else if (ledgerKind(item) === 'income') totals.incomeCents += item.baseAmountMinor ?? item.amountCents;
+  if (item.type === 'refund') totals.refundCents += item.baseAmountMinor ?? item.amountCents;
 }
 
 /** 周期与单日共用收支规则；转账、还款、调账均不参与结余。 */
@@ -453,7 +529,7 @@ export function computeMonthlySummary(items: readonly TransactionListItem[]): Mo
   };
   for (const item of items) {
     addLedgerItem(summary, item);
-    if (item.type === 'transfer') summary.transferCents += item.amountCents;
+    if (item.type === 'transfer') summary.transferCents += item.baseAmountMinor ?? item.amountCents;
   }
   summary.balanceCents = summary.incomeCents - summary.expenseCents;
   return summary;
@@ -461,7 +537,8 @@ export function computeMonthlySummary(items: readonly TransactionListItem[]): Mo
 
 /** 按流水实际发生日分组；无收支贡献的退款仍可查看、修改或删除。 */
 export function groupTransactionsByDay(
-  items: readonly TransactionListItem[]
+  items: readonly TransactionListItem[],
+  amountMode: 'base' | 'native' = 'base'
 ): DailyTransactionSection[] {
   const sections: DailyTransactionSection[] = [];
   const sectionMap = new Map<string, DailyTransactionSection>();
@@ -481,7 +558,18 @@ export function groupTransactionsByDay(
     }
 
     section.items.push(item);
-    addLedgerItem(section, item);
+    if (amountMode === 'native') {
+      if (item.type === 'expense') {
+        section.expenseCents += ledgerNativeAmountCents(item);
+      } else if (ledgerKind(item) === 'income') {
+        section.incomeCents += item.amountCents;
+      }
+      if (item.type === 'refund') {
+        section.refundCents += item.amountCents;
+      }
+    } else {
+      addLedgerItem(section, item);
+    }
   }
 
   return sections;

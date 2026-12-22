@@ -1,4 +1,5 @@
 import type { SqlExecutor } from '../../db/types';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../shared/currency/currency';
 import type {
   Account,
   AccountCategory,
@@ -13,6 +14,7 @@ interface AccountRow {
   kind: AccountKind;
   category: AccountCategory;
   template_type: AccountTemplateType;
+  currency: string;
   balance_cents: number;
   include_in_net_worth: number;
   include_in_total_assets: number;
@@ -51,6 +53,7 @@ function mapAccountRow(row: AccountRow): Account {
     kind: row.kind,
     category: row.category,
     templateType: row.template_type,
+    currency: normalizeCurrencyCode(row.currency),
     balanceCents: row.balance_cents,
     includeInNetWorth: row.include_in_net_worth === 1,
     includeInTotalAssets: row.include_in_total_assets === 1,
@@ -103,19 +106,20 @@ export async function getNextAccountSortOrder(db: SqlExecutor): Promise<number> 
 export async function insertAccountRow(db: SqlExecutor, account: Account): Promise<void> {
   await db.run(
     `INSERT INTO accounts (
-      id, name, kind, category, template_type, balance_cents, include_in_net_worth,
+      id, name, kind, category, template_type, currency, balance_cents, include_in_net_worth,
       include_in_total_assets, is_selectable, icon, color, note,
       card_number, bank_name, bank_branch, opened_on,
       statement_day, statement_day_rule, repayment_day, credit_limit_cents, counterparty,
       interest_rate_bp, interest_start_date, deposit_term_months, deposit_start_date,
       reminder_days_before, is_archived, sort_order, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       account.id,
       account.name,
       account.kind,
       account.category,
       account.templateType,
+      account.currency ?? 'CNY',
       account.balanceCents,
       account.includeInNetWorth ? 1 : 0,
       account.includeInTotalAssets ? 1 : 0,
@@ -149,6 +153,7 @@ export async function insertAccountRow(db: SqlExecutor, account: Account): Promi
 export interface AccountEditableFields {
   name: string;
   kind: AccountKind;
+  currency: CurrencyCode;
   includeInNetWorth: boolean;
   includeInTotalAssets: boolean;
   isSelectable: boolean;
@@ -179,7 +184,7 @@ export async function updateAccountRow(
 ): Promise<number> {
   const res = await db.run(
     `UPDATE accounts
-     SET name = ?, kind = ?, include_in_net_worth = ?, include_in_total_assets = ?,
+     SET name = ?, kind = ?, currency = ?, include_in_net_worth = ?, include_in_total_assets = ?,
          is_selectable = ?, icon = ?, color = ?, note = ?,
          card_number = ?, bank_name = ?, bank_branch = ?, opened_on = ?,
          statement_day = ?, statement_day_rule = ?, repayment_day = ?, credit_limit_cents = ?, counterparty = ?,
@@ -189,6 +194,7 @@ export async function updateAccountRow(
     [
       fields.name,
       fields.kind,
+      fields.currency,
       fields.includeInNetWorth ? 1 : 0,
       fields.includeInTotalAssets ? 1 : 0,
       fields.isSelectable ? 1 : 0,

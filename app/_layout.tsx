@@ -5,6 +5,7 @@ import { ActivityIndicator, AppState, StyleSheet, Text, View } from 'react-nativ
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { initialWindowMetrics, SafeAreaProvider } from 'react-native-safe-area-context';
 import { DatabaseProvider, useDatabaseContext } from '../src/db/database-context';
+import { CurrencyProvider } from '../src/features/currency';
 import {
   getAutoBackupGeneration,
   hasAutoBackupPending,
@@ -446,6 +447,12 @@ function RootNavigator(): React.JSX.Element {
           }}
         />
         <Stack.Screen
+          name="currency-settings"
+          options={{
+            title: '货币与汇率',
+          }}
+        />
+        <Stack.Screen
           name="diagnostics"
           options={{
             title: '诊断日志',
@@ -471,9 +478,11 @@ export default function RootLayout(): React.JSX.Element {
         <SafeAreaProvider initialMetrics={initialWindowMetrics}>
           <ThemeProvider>
             <DatabaseProvider>
-              <SecurityProvider>
-                <RootNavigator />
-              </SecurityProvider>
+              <CurrencyProvider>
+                <SecurityProvider>
+                  <RootNavigator />
+                </SecurityProvider>
+              </CurrencyProvider>
             </DatabaseProvider>
           </ThemeProvider>
         </SafeAreaProvider>

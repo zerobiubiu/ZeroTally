@@ -3,12 +3,21 @@ import { traceWriteOperation, type TraceStep } from '../../../shared/diagnostics
 import { createId } from '../../../shared/id/id';
 import { applyAccountBalanceDelta } from '../../accounts/repository';
 import { insertTransactionRow } from '../repository';
-import { computeBalanceDeltas, mergeBalanceDeltas, normalizeTransactionInput } from '../rules';
+import {
+  computeBalanceDeltas,
+  convertTransactionAmountToBase,
+  mergeBalanceDeltas,
+  normalizeTransactionInput,
+  resolveTransactionCurrency,
+} from '../rules';
 import type { BalanceDelta, CreateTransactionInput, Transaction } from '../types';
 import {
   verifyTransactionReferences,
   transactionLogSnapshot,
   readBalanceSnapshots,
+  loadTransactionCurrencyContext,
+  resolveExchangeRateToBase,
+  resolveCounterAmountMinor,
 } from './shared';
 
 /**
@@ -43,14 +52,42 @@ export async function createTransactionsBatch(
           throw new Error('请至少添加一笔有效账目');
         }
         const normalizedList = rawInputs.map((item) => normalizeTransactionInput(item));
+        const currencyContext = await loadTransactionCurrencyContext(tx);
         const allDeltas: BalanceDelta[] = [];
 
         for (const input of normalizedList) {
-          await verifyTransactionReferences(tx, input);
+          const { sourceAccount, targetAccount } = await verifyTransactionReferences(tx, input);
+          const currency = resolveTransactionCurrency(sourceAccount);
+          const exchangeRate = resolveExchangeRateToBase(
+            currencyContext,
+            currency,
+            input.exchangeRate
+          );
+          const baseAmountMinor = convertTransactionAmountToBase(
+            input.amountCents,
+            currency,
+            currencyContext.baseCurrency,
+            exchangeRate
+          );
+          const toAmountMinor =
+            input.type === 'transfer' && targetAccount
+              ? resolveCounterAmountMinor({
+                  ctx: currencyContext,
+                  sourceCurrency: currency,
+                  targetCurrency: resolveTransactionCurrency(targetAccount),
+                  sourceAmountMinor: input.amountCents,
+                  sourceRateToBase: exchangeRate,
+                  explicit: input.toAmountMinor,
+                })
+              : null;
           const record: Transaction = {
             id: createId('tx'),
             type: input.type,
             amountCents: input.amountCents,
+            currency,
+            exchangeRate,
+            baseAmountMinor,
+            toAmountMinor,
             categoryId: input.categoryId,
             accountId: input.accountId,
             toAccountId: input.toAccountId,

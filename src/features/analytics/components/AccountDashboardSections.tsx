@@ -1,5 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import type { CurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
@@ -14,14 +15,16 @@ import type {
 
 export function AccountDashboardCategorySection({
   expenseCategories,
+  currency,
   amountsHidden,
 }: {
   expenseCategories: readonly AccountDashboardCategoryShare[];
+  currency: CurrencyCode;
   amountsHidden: boolean;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const maskAmount = (cents: number) =>
-    maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
+    maskSensitiveAmount(formatCentsToYuan(cents, currency), amountsHidden);
 
   return (
     <View style={{ marginTop: theme.spacing.lg }}>
@@ -149,15 +152,17 @@ export function AccountDashboardCategorySection({
 export function AccountDashboardMonthlyTable({
   points,
   flowLabels,
+  currency,
   amountsHidden,
 }: {
   points: readonly AccountDashboardFlowPoint[];
   flowLabels: { inflow: string; outflow: string };
+  currency: CurrencyCode;
   amountsHidden: boolean;
 }): React.JSX.Element {
   const { theme } = useTheme();
   const maskAmount = (cents: number) =>
-    maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
+    maskSensitiveAmount(formatCentsToYuan(cents, currency), amountsHidden);
   const hasFlow = points.some((pt) => pt.inflowCents !== 0 || pt.outflowCents !== 0);
   const showYear =
     points.length >= 2 &&

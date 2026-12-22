@@ -4,6 +4,9 @@
 
 export type RecurringPlanKind = 'fixed_expense' | 'salary' | 'mortgage' | 'credit_card';
 
+/** 支出/房贷计划扣款方式：single=仅单账户，ordered=按顺位余额不足自动切换，manual=不设账户每次扣款手动选 */
+export type RecurringDeductMode = 'single' | 'ordered' | 'manual';
+
 export type RecurringPostingWarningCode = 'already_posted_period' | 'past_due' | 'same_month_expense';
 
 /** 周期计划入账前的提醒项（非硬性阻断，需用户二次确认） */
@@ -97,8 +100,12 @@ export interface RecurringPlan {
   monthOfCycle?: number | null;
   /** 基准金额（分）：固定支出金额 / 基准月薪；房贷自动按剩余本息计算；信用卡读取账户实时欠款 */
   amountCents: number;
-  /** 关联账户 ID（支出扣款户 / 月薪入账户 / 房贷扣款户 / 信用卡负债账户） */
+  /** 关联账户 ID（支出首位扣款户 / 月薪入账户 / 房贷首位扣款户 / 信用卡负债账户） */
   accountId: string;
+  /** 扣款方式（仅 fixed_expense / mortgage 生效；缺省 single 兼容旧计划） */
+  deductMode?: RecurringDeductMode;
+  /** 按顺位排列的候选取款账户 ID（仅 deductMode='ordered' 生效，首位与 accountId 同步） */
+  deductAccountIds?: string[];
   /** 关联分类 ID（信用卡模式可为 null） */
   categoryId: string | null;
   /** 是否开启到期自动入账（弹性月薪与信用卡默认关闭，由用户确认或一键触发） */

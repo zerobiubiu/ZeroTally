@@ -1,13 +1,20 @@
 import React from 'react';
 import { Keyboard, Pressable, Text, TextInput, View } from 'react-native';
+import {
+  getCurrencyDecimals,
+  getCurrencyMeta,
+  type CurrencyCode,
+} from '../../../shared/currency/currency';
 import { hapticLight } from '../../../shared/haptics/haptics';
-import { CURRENCY_SYMBOL, truncateExcessDecimalsInput } from '../../../shared/money/money';
+import { truncateExcessDecimalsInput } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
 import { maskSensitiveAmount } from '../../security/rules';
 import {
   MAX_ACCOUNT_NAME_LENGTH,
   MAX_ACCOUNT_NOTE_LENGTH,
+  getAccountCategoryMeta,
+  getAccountTemplateMeta,
   type describeAccountBalance,
 } from '../rules';
 import { truncateSignedDecimalsInput } from '../rules/form-rules';
@@ -15,6 +22,7 @@ import {
   ACCOUNT_TEMPLATE_METAS,
   type AccountCategory,
   type AccountCategoryMeta,
+  type AccountTemplateMeta,
   type AccountTemplateType,
 } from '../types';
 import {
@@ -43,6 +51,10 @@ interface AccountFormCoreSectionProps {
   onAmountFocusChange: (focused: boolean) => void;
   editBalanceInfo: ReturnType<typeof describeAccountBalance> | null;
   amountsHidden: boolean;
+  currency: CurrencyCode;
+  currencyLocked: boolean;
+  currencyLockReason: string;
+  onOpenCurrencyPicker: () => void;
   note: string;
   onChangeNote: (value: string) => void;
 }
@@ -70,10 +82,22 @@ export function AccountFormCoreSection({
   onAmountFocusChange,
   editBalanceInfo,
   amountsHidden,
+  currency,
+  currencyLocked,
+  currencyLockReason,
+  onOpenCurrencyPicker,
   note,
   onChangeNote,
 }: AccountFormCoreSectionProps): React.JSX.Element {
   const { theme } = useTheme();
+  const currencyMeta = getCurrencyMeta(currency);
+  const currencyDecimals = getCurrencyDecimals(currency);
+  const templateMeta = getAccountTemplateMeta(templateType);
+  const categoryMeta = getAccountCategoryMeta(category);
+  const templateRows: (readonly AccountTemplateMeta[])[] = [];
+  for (let index = 0; index < ACCOUNT_TEMPLATE_METAS.length; index += 3) {
+    templateRows.push(ACCOUNT_TEMPLATE_METAS.slice(index, index + 3));
+  }
   const cardSurfaceStyle = {
     backgroundColor: theme.colors.surfaceRaised,
     borderRadius: ACCOUNT_FORM_CARD_RADIUS,
@@ -81,7 +105,7 @@ export function AccountFormCoreSection({
 
   return (
     <>
-      {/* 1. 账户分类：模板类型六选（创建后锁定）+ 模板下子类型条 */}
+      {/* 1. 账户分类：新建态三列模板与子类型选择；编辑态只读摘要，避免整片禁用胶囊占位 */}
       <View>
         <Text
           style={[
@@ -90,101 +114,135 @@ export function AccountFormCoreSection({
             { color: theme.colors.textMuted },
           ]}
         >
-          {isEditing ? '账户分类 · 创建后不可更改' : '账户分类'}
+          账户分类
         </Text>
-        <View style={[styles.templateGrid, { opacity: isEditing ? theme.opacity.disabled : 1 }]}>
-          {ACCOUNT_TEMPLATE_METAS.map((meta) => {
-            const selected = templateType === meta.value;
-            return (
-              <Pressable
-                key={meta.value}
-                accessibilityRole="button"
-                accessibilityState={{ selected, disabled: isEditing }}
-                disabled={isEditing}
-                onPress={() => onSelectTemplate(meta.value)}
-                hitSlop={4}
-                style={({ pressed }) => [
-                  styles.templatePill,
-                  {
-                    backgroundColor: selected
-                      ? theme.colors.actionSurface
-                      : theme.colors.surfaceRaised,
-                    borderRadius: ACCOUNT_FORM_CONTROL_RADIUS,
-                  },
-                  pressed && !isEditing && { opacity: theme.opacity.pressed },
+        {isEditing ? (
+          <View style={[styles.card, cardSurfaceStyle]}>
+            <View style={styles.categorySummaryRow}>
+              <View style={styles.categorySummaryText}>
+                <Text style={[styles.categorySummaryTitle, { color: theme.colors.text }]}>
+                  {templateMeta.label} · {categoryMeta.label}
+                </Text>
+                <Text style={[styles.categorySummaryHint, { color: theme.colors.textMuted }]}>
+                  模板与子类型创建后不可更改
+                </Text>
+              </View>
+              <View
+                style={[
+                  styles.lockBadge,
+                  { backgroundColor: theme.colors.chipInactive, borderRadius: 999 },
                 ]}
               >
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    color: selected
-                      ? theme.colors.actionTextOnSubtle
-                      : theme.colors.textSecondary,
-                    fontSize: theme.fontSize.sm,
-                    fontWeight: selected
-                      ? theme.fontWeight.semibold
-                      : theme.fontWeight.regular,
-                  }}
-                >
-                  {meta.label}
+                <AppIcon name="lock-closed-outline" size={12} color={theme.colors.textMuted} />
+                <Text style={[styles.lockBadgeText, { color: theme.colors.textMuted }]}>
+                  已锁定
                 </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-        {visibleCategoryMetas.length > 1 ? (
-          <Text
-            style={[
-              styles.sectionTitle,
-              styles.sectionTitleIndented,
-              { color: theme.colors.textMuted, marginTop: 10 },
-            ]}
-          >
-            账户类型
-          </Text>
-        ) : null}
-        {visibleCategoryMetas.length > 1 ? (
-          <View style={[styles.templateGrid, { opacity: isEditing ? theme.opacity.disabled : 1 }]}>
-            {visibleCategoryMetas.map((meta) => {
-              const selected = category === meta.value;
-              return (
-                <Pressable
-                  key={meta.value}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected, disabled: isEditing }}
-                  disabled={isEditing}
-                  onPress={() => onSelectCategory(meta.value)}
-                  hitSlop={4}
-                  style={({ pressed }) => [
-                    styles.templatePill,
-                    {
-                      backgroundColor: selected
-                        ? theme.colors.actionSurface
-                        : theme.colors.surfaceRaised,
-                      borderRadius: ACCOUNT_FORM_CONTROL_RADIUS,
-                    },
-                    pressed && { opacity: theme.opacity.pressed },
+              </View>
+            </View>
+          </View>
+        ) : (
+          <>
+            {templateRows.map((row, rowIndex) => (
+              <View
+                key={`template-row-${rowIndex}`}
+                style={[styles.templateRow, rowIndex > 0 && { marginTop: 8 }]}
+              >
+                {row.map((meta) => {
+                  const selected = templateType === meta.value;
+                  return (
+                    <Pressable
+                      key={meta.value}
+                      accessibilityRole="button"
+                      accessibilityLabel={meta.label}
+                      accessibilityState={{ selected }}
+                      onPress={() => onSelectTemplate(meta.value)}
+                      hitSlop={4}
+                      style={({ pressed }) => [
+                        styles.templatePill,
+                        styles.templatePillFlex,
+                        {
+                          backgroundColor: selected
+                            ? theme.colors.actionSurface
+                            : theme.colors.surfaceRaised,
+                          borderRadius: ACCOUNT_FORM_CONTROL_RADIUS,
+                        },
+                        pressed && { opacity: theme.opacity.pressed },
+                      ]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={{
+                          color: selected
+                            ? theme.colors.actionTextOnSubtle
+                            : theme.colors.textSecondary,
+                          fontSize: theme.fontSize.sm,
+                          fontWeight: selected
+                            ? theme.fontWeight.semibold
+                            : theme.fontWeight.regular,
+                        }}
+                      >
+                        {meta.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            ))}
+            {visibleCategoryMetas.length > 1 ? (
+              <>
+                <Text
+                  style={[
+                    styles.sectionTitle,
+                    styles.sectionTitleIndented,
+                    { color: theme.colors.textMuted, marginTop: 12 },
                   ]}
                 >
-                  <Text
-                    numberOfLines={1}
-                    style={{
-                      color: selected
-                        ? theme.colors.actionTextOnSubtle
-                        : theme.colors.textSecondary,
-                      fontSize: theme.fontSize.sm,
-                      fontWeight: selected
-                        ? theme.fontWeight.semibold
-                        : theme.fontWeight.regular,
-                    }}
-                  >
-                    {meta.label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
-        ) : null}
+                  账户类型
+                </Text>
+                <View style={styles.templateGrid}>
+                  {visibleCategoryMetas.map((meta) => {
+                    const selected = category === meta.value;
+                    return (
+                      <Pressable
+                        key={meta.value}
+                        accessibilityRole="button"
+                        accessibilityLabel={meta.label}
+                        accessibilityState={{ selected }}
+                        onPress={() => onSelectCategory(meta.value)}
+                        hitSlop={4}
+                        style={({ pressed }) => [
+                          styles.templatePill,
+                          {
+                            backgroundColor: selected
+                              ? theme.colors.actionSurface
+                              : theme.colors.surfaceRaised,
+                            borderRadius: ACCOUNT_FORM_CONTROL_RADIUS,
+                          },
+                          pressed && { opacity: theme.opacity.pressed },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={{
+                            color: selected
+                              ? theme.colors.actionTextOnSubtle
+                              : theme.colors.textSecondary,
+                            fontSize: theme.fontSize.sm,
+                            fontWeight: selected
+                              ? theme.fontWeight.semibold
+                              : theme.fontWeight.regular,
+                          }}
+                        >
+                          {meta.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </>
+            ) : null}
+          </>
+        )}
       </View>
 
       {/* 2. 核心信息卡片（第一视觉焦点：内嵌图标 + 名称 + 大号初始余额 + 轻量备注） */}
@@ -289,7 +347,7 @@ export function AccountFormCoreSection({
                     },
                   ]}
                 >
-                  {CURRENCY_SYMBOL}
+                  {currencyMeta.symbol}
                 </Text>
                 <TextInput
                   accessibilityLabel={isLiability ? '待还欠款' : '初始余额'}
@@ -299,13 +357,13 @@ export function AccountFormCoreSection({
                   onChangeText={(text) =>
                     onChangeInitialInput(
                       isLiability
-                        ? truncateExcessDecimalsInput(text)
-                        : truncateSignedDecimalsInput(text)
+                        ? truncateExcessDecimalsInput(text, currency)
+                        : truncateSignedDecimalsInput(text, currency)
                     )
                   }
                   inputMode="decimal"
                   keyboardType="decimal-pad"
-                  placeholder="0.00"
+                  placeholder={currencyDecimals === 0 ? '0' : '0.00'}
                   placeholderTextColor={theme.colors.placeholder}
                   selectionColor={theme.colors.action}
                   style={[styles.amountHeroInput, styles.tabular, { color: theme.colors.text }]}
@@ -362,6 +420,62 @@ export function AccountFormCoreSection({
             <View style={[styles.insetDivider, { backgroundColor: theme.colors.divider }]} />
           </>
         ) : null}
+
+        {/* 结算货币：单行摘要 + 弹窗选择；已有账务或引用时锁定并给出具体原因 */}
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`结算货币 ${currencyMeta.name} ${currencyMeta.code}`}
+          accessibilityHint={currencyLocked ? currencyLockReason || '当前不可更改' : '点按选择结算货币'}
+          accessibilityState={{ disabled: currencyLocked }}
+          disabled={currencyLocked}
+          onPress={() => {
+            Keyboard.dismiss();
+            hapticLight();
+            onOpenCurrencyPicker();
+          }}
+          style={({ pressed }) => [
+            styles.compactRow,
+            pressed && !currencyLocked && { opacity: theme.opacity.pressed },
+          ]}
+        >
+          <Text
+            style={[
+              styles.fixedLabel,
+              { color: currencyLocked ? theme.colors.textMuted : theme.colors.textSecondary },
+            ]}
+          >
+            结算货币
+          </Text>
+          <View style={styles.currencyValue}>
+            {currencyLocked ? (
+              <AppIcon name="lock-closed-outline" size={14} color={theme.colors.textMuted} />
+            ) : null}
+            <Text
+              style={[
+                styles.currencyCode,
+                styles.tabular,
+                { color: currencyLocked ? theme.colors.textSecondary : theme.colors.text },
+              ]}
+            >
+              {currencyMeta.symbol} {currencyMeta.code}
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[styles.currencyName, { color: theme.colors.textMuted }]}
+            >
+              {currencyMeta.name}
+            </Text>
+            {!currencyLocked ? (
+              <AppIcon name="chevron-forward" size={16} color={theme.colors.placeholder} />
+            ) : null}
+          </View>
+        </Pressable>
+        {currencyLocked && currencyLockReason ? (
+          <Text style={[styles.currencyLockHint, { color: theme.colors.textMuted }]}>
+            {currencyLockReason}
+          </Text>
+        ) : null}
+        <View style={[styles.insetDivider, { backgroundColor: theme.colors.divider }]} />
 
         {/* 轻量备注行 */}
         <View style={styles.compactRow}>

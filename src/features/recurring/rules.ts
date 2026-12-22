@@ -1,4 +1,5 @@
 import { isValidIsoDate } from '../../shared/date/date';
+import type { CurrencyCode } from '../../shared/currency/currency';
 import { formatCentsToYuan } from '../../shared/money/money';
 import { MAX_TRANSACTION_NOTE_LENGTH } from '../transactions/rules';
 import type {
@@ -196,6 +197,7 @@ export function evaluateRecurringPostingWarnings(params: {
 export function resolveSalaryPosting(params: {
   plan: Pick<RecurringPlan, 'name' | 'amountCents' | 'dayOfCycle' | 'note'>;
   adjustment: SalaryAdjustmentInput;
+  currency?: CurrencyCode;
 }): {
   netAmountCents: number;
   occurredOn: string;
@@ -203,6 +205,7 @@ export function resolveSalaryPosting(params: {
   timingTag: 'on_time' | 'early' | 'delayed';
 } {
   const { plan, adjustment } = params;
+  const currency = params.currency ?? 'CNY';
   const deduction = Math.max(0, Math.trunc(adjustment.deductionCents));
   const bonus = Math.max(0, Math.trunc(adjustment.bonusCents));
   const netAmountCents = Math.max(0, plan.amountCents + bonus - deduction);
@@ -225,10 +228,10 @@ export function resolveSalaryPosting(params: {
     parts.push('延时发放');
   }
   if (bonus > 0) {
-    parts.push(`加项 +${formatCentsToYuan(bonus)}`);
+    parts.push(`加项 +${formatCentsToYuan(bonus, currency)}`);
   }
   if (deduction > 0) {
-    parts.push(`扣款 -${formatCentsToYuan(deduction)}`);
+    parts.push(`扣款 -${formatCentsToYuan(deduction, currency)}`);
   }
   const extra = (adjustment.extraNote ?? plan.note ?? '').trim();
   if (extra) {

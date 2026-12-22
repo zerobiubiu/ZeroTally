@@ -6,6 +6,7 @@ import { findTransactionById } from '../../transactions/repository';
 import { MAX_TRANSACTION_NOTE_LENGTH } from '../../transactions/rules';
 import { deleteTransaction } from '../../transactions/service';
 import type { Transaction } from '../../transactions/types';
+import { resolveOrderedDebitAccount } from '../deduct-order-rules';
 import {
   computeNextMortgageInstallment,
   normalizeMortgageRateAdjustments,
@@ -32,29 +33,48 @@ export async function postFixedExpensePlan(
   planId: string,
   occurredOn: string = getTodayIsoDate(),
   overrideAmountCents?: number,
-  trigger: 'manual' | 'auto' = 'manual'
-): Promise<{ plan: RecurringPlan; transaction: Transaction }> {
+  trigger: 'manual' | 'auto' = 'manual',
+  overrideAccountId?: string
+): Promise<{
+  plan: RecurringPlan;
+  transaction: Transaction;
+  switchedAccount?: { fromName: string; toName: string };
+}> {
   return postPlanAtomically(db, planId, {
     event: 'fixed_expense_posted',
     message: trigger === 'auto' ? '固定支出自动入账' : '固定支出入账',
-    input: { occurredOn, overrideAmountCents: overrideAmountCents ?? null, trigger },
+    input: {
+      occurredOn,
+      overrideAmountCents: overrideAmountCents ?? null,
+      trigger,
+      overrideAccountId: overrideAccountId ?? null,
+    },
     missingMessage: '周期计划不存在',
-    build: (plan) => {
+    overrideAccountId,
+    build: (plan, _currency, accountsById) => {
       if (plan.kind !== 'fixed_expense') {
         throw new Error('该计划不属于固定周期支出');
       }
+      const amountCents = overrideAmountCents ?? plan.amountCents;
+      const resolved = resolveOrderedDebitAccount({
+        plan,
+        amountCents,
+        accountsById,
+        overrideAccountId,
+      });
+      const baseNote = plan.note ? `${plan.name} · ${plan.note}` : plan.name;
+      const finalNote = resolved.switched
+        ? `${baseNote} · ${resolved.switchedFromName}余额不足改扣${resolved.account.name}`
+        : baseNote;
       return {
         transaction: {
           type: 'expense',
-          amountCents: overrideAmountCents ?? plan.amountCents,
+          amountCents,
           categoryId: plan.categoryId,
-          accountId: plan.accountId,
+          accountId: resolved.account.id,
           toAccountId: null,
           occurredOn,
-          note: (plan.note ? `${plan.name} · ${plan.note}` : plan.name).slice(
-            0,
-            MAX_TRANSACTION_NOTE_LENGTH
-          ),
+          note: finalNote.slice(0, MAX_TRANSACTION_NOTE_LENGTH),
         },
         next: {
           ...plan,
@@ -62,6 +82,14 @@ export async function postFixedExpensePlan(
           lastPostedDate: occurredOn,
           updatedAt: new Date().toISOString(),
         },
+        ...(resolved.switched && resolved.switchedFromName
+          ? {
+              switchedAccount: {
+                fromName: resolved.switchedFromName,
+                toName: resolved.account.name,
+              },
+            }
+          : {}),
       };
     },
   });
@@ -81,11 +109,11 @@ export async function postSalaryPlan(
     message: trigger === 'auto' ? '月薪自动入账' : '月薪入账',
     input: { ...adjustment, trigger },
     missingMessage: '薪资计划不存在',
-    build: (plan) => {
+    build: (plan, accountCurrency) => {
       if (plan.kind !== 'salary') {
         throw new Error('该计划不属于弹性月薪');
       }
-      const resolved = resolveSalaryPosting({ plan, adjustment });
+      const resolved = resolveSalaryPosting({ plan, adjustment, currency: accountCurrency });
       return {
         transaction: {
           type: 'income',
@@ -114,14 +142,20 @@ export async function postMortgageInstallment(
   db: SqlExecutor,
   planId: string,
   occurredOn: string = getTodayIsoDate(),
-  trigger: 'manual' | 'auto' = 'manual'
-): Promise<{ plan: RecurringPlan; transaction: Transaction }> {
+  trigger: 'manual' | 'auto' = 'manual',
+  overrideAccountId?: string
+): Promise<{
+  plan: RecurringPlan;
+  transaction: Transaction;
+  switchedAccount?: { fromName: string; toName: string };
+}> {
   return postPlanAtomically(db, planId, {
     event: 'mortgage_posted',
     message: trigger === 'auto' ? '房贷月供自动入账' : '房贷月供入账',
-    input: { occurredOn, trigger },
+    input: { occurredOn, trigger, overrideAccountId: overrideAccountId ?? null },
     missingMessage: '房贷计划不存在',
-    build: (plan) => {
+    overrideAccountId,
+    build: (plan, accountCurrency, accountsById) => {
       if (plan.kind !== 'mortgage' || !plan.mortgage) {
         throw new Error('该计划不属于房贷还款');
       }
@@ -138,18 +172,25 @@ export async function postMortgageInstallment(
         ),
         remainingMonths: plan.mortgage.remainingMonths,
       });
+      const resolved = resolveOrderedDebitAccount({
+        plan,
+        amountCents: preview.paymentCents,
+        accountsById,
+        overrideAccountId,
+      });
+      const baseNote = `${plan.name}月供（本金 ${formatCentsToYuan(preview.principalCents, accountCurrency)} + 利息 ${formatCentsToYuan(preview.interestCents, accountCurrency)}）`;
+      const finalNote = resolved.switched
+        ? `${baseNote} · ${resolved.switchedFromName}余额不足改扣${resolved.account.name}`
+        : baseNote;
       return {
         transaction: {
           type: 'expense',
           amountCents: preview.paymentCents,
           categoryId: plan.categoryId,
-          accountId: plan.accountId,
+          accountId: resolved.account.id,
           toAccountId: null,
           occurredOn,
-          note: `${plan.name}月供（本金 ${formatCentsToYuan(preview.principalCents)} + 利息 ${formatCentsToYuan(preview.interestCents)}）`.slice(
-            0,
-            MAX_TRANSACTION_NOTE_LENGTH
-          ),
+          note: finalNote.slice(0, MAX_TRANSACTION_NOTE_LENGTH),
         },
         next: {
           ...plan,
@@ -167,6 +208,14 @@ export async function postMortgageInstallment(
           },
           updatedAt: new Date().toISOString(),
         },
+        ...(resolved.switched && resolved.switchedFromName
+          ? {
+              switchedAccount: {
+                fromName: resolved.switchedFromName,
+                toName: resolved.account.name,
+              },
+            }
+          : {}),
       };
     },
   });
@@ -257,7 +306,7 @@ export async function executeMortgagePrepayment(
     input: { ...params },
     missingMessage: '房贷计划不存在',
     captureUndo: false,
-    build: (plan) => {
+    build: (plan, accountCurrency) => {
       if (plan.kind !== 'mortgage' || !plan.mortgage) {
         throw new Error('该计划不属于房贷还款');
       }
@@ -288,7 +337,7 @@ export async function executeMortgagePrepayment(
           accountId: params.accountId ?? plan.accountId,
           toAccountId: null,
           occurredOn: params.occurredOn,
-          note: `${plan.name}提前还款-${modeLabel}（还本 ${formatCentsToYuan(sim.prepayPrincipalCents)} + 结息 ${formatCentsToYuan(sim.accruedInterestCents)}）`.slice(
+          note: `${plan.name}提前还款-${modeLabel}（还本 ${formatCentsToYuan(sim.prepayPrincipalCents, accountCurrency)} + 结息 ${formatCentsToYuan(sim.accruedInterestCents, accountCurrency)}）`.slice(
             0,
             MAX_TRANSACTION_NOTE_LENGTH
           ),
@@ -323,7 +372,7 @@ export async function processAutoDueRecurringPlans(
   let postedCount = 0;
 
   for (const plan of plans) {
-    if (!plan.autoPost || !isPlanDueForDate(plan, todayIso)) {
+    if (!plan.autoPost || plan.deductMode === 'manual' || !isPlanDueForDate(plan, todayIso)) {
       continue;
     }
     try {

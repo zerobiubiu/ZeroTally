@@ -62,13 +62,14 @@ export default function AboutScreen(): React.JSX.Element {
     {
       icon: 'calculator-outline',
       title: '整数「分」原子记账',
-      subtitle: '收支和余额同步更新。退款可在高级设置中选择计入收入或冲减原支出，切换不改账户余额。',
+      subtitle:
+        '收支和余额同步更新。支持多货币账户、交易时汇率快照与手动改汇率；退款可在高级设置中选择计入收入或冲减原支出，切换不改账户余额。',
     },
     {
       icon: 'code-working-outline',
       title: '开放 JSON 格式无锁定',
       subtitle:
-        'Schema v8 完整 JSON 备份与分类配置导入导出，可选独立备份密码加密及覆盖前本机回滚点保护',
+        'Schema v9 完整 JSON 备份与分类配置导入导出，可选独立备份密码加密及覆盖前本机回滚点保护',
     },
     {
       icon: 'document-attach-outline',

@@ -1,8 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Keyboard } from 'react-native';
 import type { SqlExecutor } from '../../../db/types';
+import {
+  getActiveBaseCurrency,
+  normalizeCurrencyCode,
+  type CurrencyCode,
+} from '../../../shared/currency/currency';
 import { hapticLight, hapticWarning } from '../../../shared/haptics/haptics';
-import { centsToInputString } from '../../../shared/money/money';
+import { centsToInputString, truncateExcessDecimalsInput } from '../../../shared/money/money';
 import { isFullColorBrandIconName } from '../../../shared/ui/brand-icons';
 import { getIconDisplayLabel } from '../../../shared/ui/icon-catalog';
 import { requestDueReminderPermission } from '../../reminders/native-reminder';
@@ -14,7 +19,12 @@ import {
   kindForCategory,
 } from '../rules';
 import { formatCardNumberInput } from '../rules/form-rules';
-import { createAccount, getAccountById, updateAccount } from '../service';
+import {
+  createAccount,
+  getAccountById,
+  getAccountCurrencyLockInfo,
+  updateAccount,
+} from '../service';
 import {
   ACCOUNT_CATEGORY_METAS,
   type Account,
@@ -61,6 +71,7 @@ export function useAccountForm({
 
   const [name, setName] = useState('');
   const [templateType, setTemplateType] = useState<AccountTemplateType>('funds');
+  const [currency, setCurrency] = useState<CurrencyCode>(() => getActiveBaseCurrency());
   const [category, setCategory] = useState<AccountCategory>('bank');
   /** 初始留空以浅灰占位提示 0.00，直接键入即可免手删 */
   const [initialInput, setInitialInput] = useState('');
@@ -70,6 +81,7 @@ export function useAccountForm({
   const [iconOverride, setIconOverride] = useState<string | null>(null);
   const [color, setColor] = useState<string>(() => getAccountCategoryMeta('bank').defaultColor);
   const [iconPickerOpen, setIconPickerOpen] = useState(false);
+  const [currencyPickerOpen, setCurrencyPickerOpen] = useState(false);
   const [includeInTotalAssets, setIncludeInTotalAssets] = useState(true);
   const [includeInNetWorth, setIncludeInNetWorth] = useState(true);
   const [isSelectable, setIsSelectable] = useState(true);
@@ -96,6 +108,7 @@ export function useAccountForm({
 
   const [loadedAccount, setLoadedAccount] = useState<Account | null>(null);
   const [txCount, setTxCount] = useState(0);
+  const [currencyLockInfo, setCurrencyLockInfo] = useState({ locked: false, reason: '' });
 
   const manageActions = useAccountManageActions({
     db,
@@ -140,6 +153,8 @@ export function useAccountForm({
     [templateMeta.categories]
   );
 
+  const currencyLocked = isEditing && (!loadedAccount || currencyLockInfo.locked);
+  const currencyLockReason = loadedAccount ? currencyLockInfo.reason : '';
   const saveDisabled = saving || (isEditing && !loadedAccount);
   const editBalanceInfo = useMemo(
     () => (loadedAccount ? describeAccountBalance(loadedAccount) : null),
@@ -152,15 +167,18 @@ export function useAccountForm({
     }
     let active = true;
     void (async () => {
-      const [acc, count] = await Promise.all([
+      const [acc, count, lockInfo] = await Promise.all([
         getAccountById(db, editId),
         countAccountTransactions(db, editId),
+        getAccountCurrencyLockInfo(db, editId),
       ]);
       if (active && acc) {
         setLoadedAccount(acc);
         setTxCount(count);
+        setCurrencyLockInfo(lockInfo);
         setName(acc.name);
         setTemplateType(acc.templateType);
+        setCurrency(normalizeCurrencyCode(acc.currency));
         setCategory(acc.category);
         setIcon(acc.icon);
         setColor(acc.color);
@@ -177,7 +195,9 @@ export function useAccountForm({
         setStatementDayRule(acc.statementDayRule);
         setRepaymentDay(acc.repaymentDay !== null ? String(acc.repaymentDay) : '');
         setCreditLimitInput(
-          acc.creditLimitCents !== null ? centsToInputString(acc.creditLimitCents) : ''
+          acc.creditLimitCents !== null
+            ? centsToInputString(acc.creditLimitCents, normalizeCurrencyCode(acc.currency))
+            : ''
         );
         setInterestRateInput(
           acc.interestRateBp !== null ? (acc.interestRateBp / 100).toFixed(2) : ''
@@ -192,6 +212,19 @@ export function useAccountForm({
       active = false;
     };
   }, [db, editId]);
+
+  const handleSelectCurrency = (nextCurrency: CurrencyCode) => {
+    if (currencyLocked || nextCurrency === currency) {
+      return;
+    }
+    hapticLight();
+    setCurrency(nextCurrency);
+    setInitialInput((prev) => truncateExcessDecimalsInput(prev, nextCurrency));
+    setCreditLimitInput((prev) => truncateExcessDecimalsInput(prev, nextCurrency));
+    if (formError) {
+      setFormError(null);
+    }
+  };
 
   const handleSelectCategory = (nextCat: AccountCategory) => {
     if (isEditing) {
@@ -275,6 +308,7 @@ export function useAccountForm({
         depositStartDate,
         counterparty,
         reminderDaysBefore,
+        currency,
       });
       if (!extraResult.ok) {
         hapticWarning();
@@ -287,6 +321,7 @@ export function useAccountForm({
       if (editId) {
         await updateAccount(db, editId, {
           name: resolvedName,
+          currency,
           includeInTotalAssets,
           includeInNetWorth,
           isSelectable,
@@ -296,7 +331,7 @@ export function useAccountForm({
           ...cardInfo,
         });
       } else {
-        const balanceResult = parseAccountInitialBalanceCents(initialInput, isLiability);
+        const balanceResult = parseAccountInitialBalanceCents(initialInput, isLiability, currency);
         if (!balanceResult.ok) {
           hapticWarning();
           setFormError(balanceResult.message);
@@ -307,6 +342,7 @@ export function useAccountForm({
           name: resolvedName,
           templateType,
           category,
+          currency,
           initialBalanceCents: balanceResult.cents,
           includeInTotalAssets,
           includeInNetWorth,
@@ -331,6 +367,7 @@ export function useAccountForm({
     isEditing,
     loadedAccount,
     name,
+    currency,
     defaultAccountName,
     isCreditTemplate,
     hasDueDay,
@@ -441,6 +478,12 @@ export function useAccountForm({
     setName,
     templateType,
     category,
+    currency,
+    currencyLocked,
+    currencyLockReason,
+    currencyPickerOpen,
+    setCurrencyPickerOpen,
+    handleSelectCurrency,
     initialInput,
     setInitialInput,
     amountFocused,

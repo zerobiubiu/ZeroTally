@@ -18,6 +18,11 @@ import {
 } from 'react-native';
 import { GestureDetector } from 'react-native-gesture-handler';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  getCurrencyDecimals,
+  normalizeCurrencyCode,
+  type CurrencyCode,
+} from '../../../shared/currency/currency';
 import { getTodayIsoDate } from '../../../shared/date/date';
 import {
   hapticMedium,
@@ -35,6 +40,7 @@ import type { Category } from '../../categories/types';
 import {
   applyAmountKey,
   evaluateAmountExpression,
+  sanitizeAmountExpressionForCurrency,
   type AmountKey,
 } from '../../transactions/amount-expression';
 import { RecordKeypad } from '../../transactions/components/RecordKeypad';
@@ -113,13 +119,17 @@ export function QuickTemplateComposerContent({
   const initSelectableAccounts = activeAccounts.filter((a) =>
     isAccountSelectableForTxType(a, initType)
   );
+  const initAccount =
+    initSelectableAccounts.find((a) => a.id === initialValue?.accountId) ??
+    initSelectableAccounts[0];
+  const initCurrency: CurrencyCode = normalizeCurrencyCode(initAccount?.currency);
 
   const [txType, setTxType] = useState<QuickRecordType>(initType);
   const [cardName, setCardName] = useState(initialValue?.name ?? '');
   const [nameManuallyEdited, setNameManuallyEdited] = useState(Boolean(initialValue?.name));
   const [amountExpr, setAmountExpr] = useState(() =>
     initialValue && initialValue.amountCents > 0
-      ? centsToInputString(initialValue.amountCents)
+      ? centsToInputString(initialValue.amountCents, initCurrency)
       : ''
   );
   const [categoryId, setCategoryId] = useState<string | null>(() =>
@@ -205,6 +215,8 @@ export function QuickTemplateComposerContent({
   const effectiveAccountId = selectableAccounts.some((a) => a.id === accountId)
     ? accountId
     : (selectableAccounts[0]?.id ?? '');
+  const selectedAccount = selectableAccounts.find((a) => a.id === effectiveAccountId) ?? null;
+  const composerCurrency: CurrencyCode = normalizeCurrencyCode(selectedAccount?.currency);
 
   const handleSelectType = (nextType: QuickRecordType) => {
     Keyboard.dismiss();
@@ -222,7 +234,10 @@ export function QuickTemplateComposerContent({
       isAccountSelectableForTxType(a, nextType)
     );
     if (!nextSelectableAccounts.some((a) => a.id === accountId)) {
-      setAccountId(nextSelectableAccounts[0]?.id ?? '');
+      const fallbackAccount = nextSelectableAccounts[0];
+      setAccountId(fallbackAccount?.id ?? '');
+      const nextCurrency = normalizeCurrencyCode(fallbackAccount?.currency);
+      setAmountExpr((prev) => sanitizeAmountExpressionForCurrency(prev, nextCurrency));
     }
     if (!nameManuallyEdited && nextDefault) {
       setCardName(nextDefault.name.slice(0, 12));
@@ -244,7 +259,7 @@ export function QuickTemplateComposerContent({
   };
 
   const handlePressKey = (key: AmountKey) => {
-    setAmountExpr((prev) => applyAmountKey(prev, key));
+    setAmountExpr((prev) => applyAmountKey(prev, key, composerCurrency));
     if (formError) {
       setFormError(null);
     }
@@ -257,7 +272,7 @@ export function QuickTemplateComposerContent({
     Keyboard.dismiss();
     setFormError(null);
 
-    const amountCents = evaluateAmountExpression(amountExpr);
+    const amountCents = evaluateAmountExpression(amountExpr, composerCurrency);
     if (amountCents === null || amountCents <= 0) {
       hapticWarning();
       setFormError('请输入大于 0 的金额');
@@ -399,6 +414,8 @@ export function QuickTemplateComposerContent({
         <RecordKeypad
           txType={txType}
           amountExpr={amountExpr}
+          amountPlaceholder={getCurrencyDecimals(composerCurrency) === 0 ? '0' : '0.00'}
+          currency={composerCurrency}
           note={cardName}
           onChangeNote={(text) => {
             setCardName(text);
@@ -424,6 +441,9 @@ export function QuickTemplateComposerContent({
           selectedAccountId={effectiveAccountId}
           onSelectAccount={(pickedId) => {
             setAccountId(pickedId);
+            const pickedAccount = selectableAccounts.find((a) => a.id === pickedId);
+            const nextCurrency = normalizeCurrencyCode(pickedAccount?.currency);
+            setAmountExpr((prev) => sanitizeAmountExpressionForCurrency(prev, nextCurrency));
             setFormError(null);
           }}
           occurredOn={getTodayIsoDate()}

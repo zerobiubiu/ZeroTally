@@ -22,6 +22,8 @@ import {
   computeDockBloomGeometry,
   computeDockSelectedScrollX,
   dockBackgroundOpacity,
+  dockExpandOnlySpringVelocity,
+  dockExpandProgressFromAnyVerticalDrag,
   dockFlipLerp,
   dockFlipProgress,
   dockFlipRectAtProgress,
@@ -45,6 +47,7 @@ import {
   remarkExitProgress,
   remarkOpacity,
   remarkTranslateY,
+  resolveDockExpandOnlySnap,
   resolveDockSnap,
   todayExitOpacity,
   todayExitProgress,
@@ -110,6 +113,19 @@ describe('Plan A 物理与手势阈值 1:1 对齐', () => {
     expect(dockSpringVelocityFromSwipe(350, 175)).toBe(-2);
     expect(dockSpringVelocityFromSwipe(-2000, 175)).toBe(6);
     expect(dockSpringVelocityFromSwipe(2000, 175)).toBe(-6);
+  });
+
+  it('双向展开模式：上滑或下滑均正向推进展开，任意方向甩滑均展开', () => {
+    expect(dockExpandProgressFromAnyVerticalDrag(0, -87.5, 175)).toBe(0.5);
+    expect(dockExpandProgressFromAnyVerticalDrag(0, 87.5, 175)).toBe(0.5);
+    expect(dockExpandProgressFromAnyVerticalDrag(0.3, 175, 175)).toBe(1);
+    expect(resolveDockExpandOnlySnap(0, -500).open).toBe(true);
+    expect(resolveDockExpandOnlySnap(0, 500).open).toBe(true);
+    expect(resolveDockExpandOnlySnap(0.33, 0).open).toBe(true);
+    expect(resolveDockExpandOnlySnap(0.32, 0).open).toBe(false);
+    expect(dockExpandOnlySpringVelocity(-350, 175)).toBe(2);
+    expect(dockExpandOnlySpringVelocity(350, 175)).toBe(2);
+    expect(dockExpandOnlySpringVelocity(2000, 175)).toBe(6);
   });
 });
 

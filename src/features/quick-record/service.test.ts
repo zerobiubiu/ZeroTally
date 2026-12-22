@@ -68,6 +68,7 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
     const result = await listQuickRecordButtons(db, '2026-11-26');
     expect(result.custom).toHaveLength(0);
     expect(result.recommendations).toHaveLength(2);
+    expect(result.recommendations.every((item) => item.source === 'recommended')).toBe(true);
     expect(result.recommendations[0]).toMatchObject({
       source: 'recommended',
       categoryId: 'cat_exp_transport_metro',
@@ -105,7 +106,9 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
 
     const list = await listQuickRecordButtons(db, '2026-11-26');
     expect(list.custom).toHaveLength(1);
-    expect(list.recommendations).toHaveLength(0);
+    // 尚无高频流水时，回退展示冷启动推荐模板（默认模板均未被当前自定义模板覆盖）
+    expect(list.recommendations).toHaveLength(5);
+    expect(list.recommendations.every((item) => item.source === 'suggested')).toBe(true);
 
     const tx = await executeQuickRecord(db, list.custom[0]!, '2026-11-26');
     expect(tx.amountCents).toBe(1500);
@@ -192,7 +195,14 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
 
     const after = await listQuickRecordButtons(db, '2026-11-26');
     expect(after.custom).toHaveLength(1);
-    expect(after.recommendations).toHaveLength(0);
+    // 唯一高频项被常驻覆盖后，冷启动推荐模板接替展示，与已常驻模板同签名的「公交地铁 ¥5」被剔除
+    expect(after.recommendations).toHaveLength(4);
+    expect(after.recommendations.every((item) => item.source === 'suggested')).toBe(true);
+    expect(
+      after.recommendations.some(
+        (item) => item.categoryId === 'cat_exp_transport_metro' && item.amountCents === 500
+      )
+    ).toBe(false);
   });
 
   it('模板增改删各聚合一条 before/after 日志；一键入账只由 transactions 层发事件', async () => {
@@ -328,5 +338,199 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
         accountId: invest.id,
       })
     ).rejects.toThrow('不支持直接支出');
+  });
+
+  it('推荐权重按发生日期分档：近期 2 次优先于更早的 3 次，并排除未来日期与平账记录', async () => {
+    // 15–30 天档：3 次（每次 1 分，共 3 分）
+    for (const date of ['2026-12-01', '2026-12-02', '2026-12-03']) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents: 500,
+        categoryId: 'cat_exp_transport_metro',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: date,
+      });
+    }
+    // 8–14 天档：2 次（每次 2 分，共 4 分）
+    for (const date of ['2026-12-09', '2026-12-10']) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents: 1800,
+        categoryId: 'cat_exp_food_drinks',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: date,
+      });
+    }
+    // 近 7 天档：2 次（每次 3 分，共 6 分）
+    for (const date of ['2026-12-20', '2026-12-21']) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents: 2500,
+        categoryId: 'cat_exp_food_lunch',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: date,
+      });
+    }
+    // 未来日期流水：即使重复 2 次也不计入推荐
+    for (const date of ['2026-12-22', '2026-12-23']) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents: 9900,
+        categoryId: 'cat_exp_shopping_daily',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: date,
+      });
+    }
+    // 平账生成的分类收支：即使固定金额重复 2 次也不计入推荐
+    for (const date of ['2026-12-20', '2026-12-21']) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents: 6600,
+        categoryId: 'cat_exp_shopping_daily',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: date,
+        note: '平账(0 ~ 66)',
+      });
+    }
+
+    const result = await listQuickRecordButtons(db, '2026-12-21');
+    expect(result.recommendations.map((item) => item.amountCents)).toEqual([2500, 1800, 500]);
+  });
+
+  it('推荐近期加权与同分决胜使用发生日期 occurred_on，而非录入时间 created_at', async () => {
+    for (let i = 0; i < 2; i += 1) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents: 1800,
+        categoryId: 'cat_exp_food_drinks',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: '2026-12-20',
+      });
+    }
+    for (let i = 0; i < 2; i += 1) {
+      await createTransaction(db, {
+        type: 'expense',
+        amountCents: 500,
+        categoryId: 'cat_exp_transport_metro',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+        toAccountId: null,
+        occurredOn: '2026-12-01',
+      });
+    }
+    // 模拟导入：近期发生流水的录入时间更早，早期流水的录入时间更新
+    await db.run('UPDATE transactions SET created_at = ? WHERE amount_cents = ?', [
+      '2026-12-01T00:00:00.000Z',
+      1800,
+    ]);
+    await db.run('UPDATE transactions SET created_at = ? WHERE amount_cents = ?', [
+      '2026-12-21T23:00:00.000Z',
+      500,
+    ]);
+
+    const result = await listQuickRecordButtons(db, '2026-12-21');
+    expect(result.recommendations.map((item) => item.amountCents)).toEqual([1800, 500]);
+  });
+
+  it('冷启动没有高频流水时给出推荐模板，常驻后退出并继续补位', async () => {
+    const first = await listQuickRecordButtons(db, '2026-12-21');
+    expect(first.custom).toHaveLength(0);
+    expect(
+      first.recommendations.map((item) => ({
+        source: item.source,
+        categoryId: item.categoryId,
+        amountCents: item.amountCents,
+        name: item.name,
+        accountId: item.accountId,
+      }))
+    ).toEqual([
+      {
+        source: 'suggested',
+        categoryId: 'cat_exp_food_lunch',
+        amountCents: 2000,
+        name: '堂食外卖',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      },
+      {
+        source: 'suggested',
+        categoryId: 'cat_exp_transport_metro',
+        amountCents: 500,
+        name: '公交地铁',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      },
+      {
+        source: 'suggested',
+        categoryId: 'cat_exp_food_drinks',
+        amountCents: 1500,
+        name: '水果零饮',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      },
+      {
+        source: 'suggested',
+        categoryId: 'cat_exp_shopping_daily',
+        amountCents: 3000,
+        name: '日用百货',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      },
+      {
+        source: 'suggested',
+        categoryId: 'cat_exp_food_dinner',
+        amountCents: 3000,
+        name: '食材调料',
+        accountId: DEFAULT_WALLET_ACCOUNT_ID,
+      },
+    ]);
+    expect(first.recommendations[0]).toMatchObject({
+      categoryName: '堂食外卖',
+      accountName: '钱包',
+    });
+    // 重复加载 ID 稳定，保证推荐模板原地撤销卡片不丢失状态
+    expect(
+      (await listQuickRecordButtons(db, '2026-12-21')).recommendations.map((item) => item.id)
+    ).toEqual(first.recommendations.map((item) => item.id));
+
+    const promoted = first.recommendations[0]!;
+    await createQuickTemplate(db, {
+      name: promoted.name,
+      type: promoted.type,
+      amountCents: promoted.amountCents,
+      categoryId: promoted.categoryId,
+      accountId: promoted.accountId,
+      note: '',
+    });
+    const after = await listQuickRecordButtons(db, '2026-12-21');
+    expect(after.custom).toHaveLength(1);
+    expect(after.recommendations).toHaveLength(4);
+    expect(after.recommendations.some((item) => item.id === promoted.id)).toBe(false);
+    expect(after.recommendations.every((item) => item.source === 'suggested')).toBe(true);
+  });
+
+  it('推荐模板按当前分类名称生成，跳过停用分类，无可用支出账户时不返回', async () => {
+    await db.run('UPDATE categories SET name = ? WHERE id = ?', ['工作餐', 'cat_exp_food_lunch']);
+    await db.run('UPDATE categories SET is_archived = 1 WHERE id = ?', [
+      'cat_exp_transport_metro',
+    ]);
+    const renamed = await listQuickRecordButtons(db, '2026-12-21');
+    expect(renamed.recommendations.map((item) => item.name)).toEqual([
+      '工作餐',
+      '水果零饮',
+      '日用百货',
+      '食材调料',
+    ]);
+    expect(renamed.recommendations[0]).toMatchObject({
+      source: 'suggested',
+      categoryName: '工作餐',
+    });
+
+    await db.run('UPDATE accounts SET is_archived = 1 WHERE id = ?', [
+      DEFAULT_WALLET_ACCOUNT_ID,
+    ]);
+    const noAccount = await listQuickRecordButtons(db, '2026-12-21');
+    expect(noAccount.recommendations).toEqual([]);
   });
 });

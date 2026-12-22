@@ -11,14 +11,18 @@ import {
 import {
   checkAccountTransactionRestriction,
   computeBalanceDeltas,
+  convertTransactionAmountToBase,
   invertBalanceDeltas,
   mergeBalanceDeltas,
   normalizeRefundInput,
+  resolveTransactionCurrency,
 } from '../rules';
 import type { CreateRefundInput, Transaction, UpdateRefundInput } from '../types';
 import {
   transactionLogSnapshot,
   readBalanceSnapshots,
+  loadTransactionCurrencyContext,
+  resolveExchangeRateToBase,
 } from './shared';
 
 /**
@@ -86,11 +90,32 @@ export async function createRefundTransaction(
         if (refundRestriction) {
           throw new Error(refundRestriction);
         }
+        const originalCurrency = resolveTransactionCurrency(original);
+        const targetCurrency = resolveTransactionCurrency(targetAccount);
+        if (targetCurrency !== originalCurrency) {
+          throw new Error('退款入账账户必须与原支出账户使用相同货币');
+        }
+        const currencyContext = await loadTransactionCurrencyContext(tx);
+        const exchangeRate = resolveExchangeRateToBase(
+          currencyContext,
+          targetCurrency,
+          normalized.exchangeRate
+        );
+        const baseAmountMinor = convertTransactionAmountToBase(
+          normalized.amountCents,
+          targetCurrency,
+          currencyContext.baseCurrency,
+          exchangeRate
+        );
 
         const record: Transaction = {
           id: createId('tx'),
           type: 'refund',
           amountCents: normalized.amountCents,
+          currency: targetCurrency,
+          exchangeRate,
+          baseAmountMinor,
+          toAmountMinor: null,
           categoryId: original.categoryId,
           accountId: normalized.accountId,
           toAccountId: null,
@@ -189,9 +214,36 @@ export async function updateRefundTransaction(
           }
         }
 
+        const originalCurrency = resolveTransactionCurrency(original);
+        const targetCurrency = resolveTransactionCurrency(targetAccount);
+        if (targetCurrency !== originalCurrency) {
+          throw new Error('退款入账账户必须与原支出账户使用相同货币');
+        }
+        const currencyContext = await loadTransactionCurrencyContext(tx);
+        const preservedRate =
+          resolveTransactionCurrency(existing) === targetCurrency &&
+          typeof existing.exchangeRate === 'number' &&
+          existing.exchangeRate > 0
+            ? existing.exchangeRate
+            : undefined;
+        const exchangeRate = resolveExchangeRateToBase(
+          currencyContext,
+          targetCurrency,
+          normalized.exchangeRate ?? preservedRate
+        );
+        const baseAmountMinor = convertTransactionAmountToBase(
+          normalized.amountCents,
+          targetCurrency,
+          currencyContext.baseCurrency,
+          exchangeRate
+        );
         const updated: Transaction = {
           ...existing,
           amountCents: normalized.amountCents,
+          currency: targetCurrency,
+          exchangeRate,
+          baseAmountMinor,
+          toAmountMinor: null,
           accountId: normalized.accountId,
           occurredOn: normalized.occurredOn,
           note: normalized.note ?? '',

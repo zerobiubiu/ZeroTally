@@ -9,7 +9,7 @@ import { adjustAccountBalance, getAccountById } from '../accounts/service';
 import { listCategories } from '../categories/service';
 import { getAppSetting } from '../settings/repository';
 import { getTransactionById, updateTransaction } from '../transactions/service';
-import { parseStatementBytes } from './parse';
+import { parseStatementAmount, parseStatementBytes } from './parse';
 import {
   buildStatementDrafts,
   buildStatementRowFingerprint,
@@ -401,6 +401,14 @@ describe('statement-import 账单解析、查重与批次撤销', () => {
     );
     await expect(undoStatementBatch(db, fresh.batch.id)).rejects.toThrow('不存在或已撤销');
     expect(await getAppSetting(db, 'statement_batches_v1')).toContain(first.batch.id);
+  });
+
+  it('按目标币种小数位解析账单金额（JPY/KRW 无小数）', () => {
+    expect(parseStatementAmount('1500', 'JPY')).toEqual({ sign: 1, cents: 1500 });
+    expect(parseStatementAmount('1500.49', 'JPY')).toEqual({ sign: 1, cents: 1500 });
+    expect(parseStatementAmount('1500.50', 'JPY')).toEqual({ sign: 1, cents: 1501 });
+    expect(parseStatementAmount('-12.34', 'USD')).toEqual({ sign: -1, cents: 1234 });
+    expect(parseStatementAmount('12.345', 'CNY')).toEqual({ sign: 1, cents: 1235 });
   });
 
   it('解析层拒绝空文件、非法 XLSX 与缺少表头的内容', () => {

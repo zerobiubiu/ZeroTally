@@ -14,15 +14,20 @@ export async function insertTransactionRow(
 ): Promise<void> {
   await db.run(
     `INSERT INTO transactions (
-      id, type, amount_cents, category_id, account_id, to_account_id, refund_of_id,
+      id, type, amount_cents, currency, exchange_rate, base_amount_minor, to_amount_minor,
+      category_id, account_id, to_account_id, refund_of_id,
       fee_of_id, cycle_statement_date, counterparty,
       adjustment_kind, adjustment_delta_cents, balance_before_cents, balance_after_cents,
       occurred_on, note, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       txRecord.id,
       txRecord.type,
       txRecord.amountCents,
+      txRecord.currency ?? 'CNY',
+      txRecord.exchangeRate ?? 1,
+      txRecord.baseAmountMinor ?? txRecord.amountCents,
+      txRecord.toAmountMinor ?? null,
       txRecord.categoryId,
       txRecord.accountId,
       txRecord.toAccountId,
@@ -48,7 +53,8 @@ export async function updateTransactionRow(
 ): Promise<number> {
   const res = await db.run(
     `UPDATE transactions
-     SET type = ?, amount_cents = ?, category_id = ?, account_id = ?, to_account_id = ?,
+     SET type = ?, amount_cents = ?, currency = ?, exchange_rate = ?, base_amount_minor = ?,
+         to_amount_minor = ?, category_id = ?, account_id = ?, to_account_id = ?,
          refund_of_id = ?, fee_of_id = ?, cycle_statement_date = ?, counterparty = ?,
          adjustment_kind = ?, adjustment_delta_cents = ?, balance_before_cents = ?, balance_after_cents = ?,
          occurred_on = ?, note = ?, updated_at = ?
@@ -56,6 +62,10 @@ export async function updateTransactionRow(
     [
       txRecord.type,
       txRecord.amountCents,
+      txRecord.currency ?? 'CNY',
+      txRecord.exchangeRate ?? 1,
+      txRecord.baseAmountMinor ?? txRecord.amountCents,
+      txRecord.toAmountMinor ?? null,
       txRecord.categoryId,
       txRecord.accountId,
       txRecord.toAccountId,

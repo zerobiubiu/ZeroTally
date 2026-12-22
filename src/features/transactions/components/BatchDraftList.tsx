@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pressable, Text, View } from 'react-native';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
@@ -20,6 +21,7 @@ interface BatchDraftListProps {
   categories: readonly Category[];
   catById: ReadonlyMap<string, Category>;
   accNameMap: ReadonlyMap<string, string>;
+  accCurrencyMap: ReadonlyMap<string, CurrencyCode>;
   onAppendFromQuick: (item: QuickRecordButtonItem) => void;
   onSelectRow: (localId: string) => void;
   onRowLayout: (localId: string, y: number) => void;
@@ -36,9 +38,10 @@ export function BatchDraftList({
   rows,
   activeId,
   categories,
-  catById,
-  accNameMap,
-  onAppendFromQuick,
+   catById,
+   accNameMap,
+   accCurrencyMap,
+   onAppendFromQuick,
   onSelectRow,
   onRowLayout,
   onDuplicateRow,
@@ -65,7 +68,7 @@ export function BatchDraftList({
               <Pressable
                 key={item.id}
                 accessibilityRole="button"
-                accessibilityLabel={`追加${item.type === 'expense' ? '支出' : '收入'} ${item.name} ${formatCentsToYuan(item.amountCents)}`}
+                accessibilityLabel={`追加${item.type === 'expense' ? '支出' : '收入'} ${item.name} ${formatCentsToYuan(item.amountCents, normalizeCurrencyCode(item.currency))}`}
                 onPress={() => onAppendFromQuick(item)}
                 style={({ pressed }) => [
                   styles.quickChip,
@@ -105,7 +108,7 @@ export function BatchDraftList({
                     },
                   ]}
                 >
-                  {formatCentsToYuan(item.amountCents)}
+                  {formatCentsToYuan(item.amountCents, normalizeCurrencyCode(item.currency))}
                 </Text>
               </Pressable>
             ))}
@@ -116,13 +119,14 @@ export function BatchDraftList({
       {/* 批量草稿行：点按选中交由底部内置键盘编辑；行尾复制 / 删除 */}
       {rows.map((row, idx) => {
         const isActive = row.localId === activeId;
-        const cents = batchRowCents(row);
+        const rowCurrency = normalizeCurrencyCode(accCurrencyMap.get(row.accountId));
+        const cents = batchRowCents(row, rowCurrency);
         const cat = catById.get(row.categoryId);
         const label = resolveBatchCategoryLabel(categories, row.categoryId);
         const typeColor = row.type === 'income' ? theme.colors.income : theme.colors.expense;
         const amountText =
           cents !== null
-            ? formatTransactionAmount(row.type, cents)
+            ? formatTransactionAmount(row.type, cents, undefined, rowCurrency)
             : row.amountExpr || '待输入';
         return (
           <Pressable

@@ -1,4 +1,5 @@
 import type { SqlExecutor } from '../../../db/types';
+import { normalizeCurrencyCode } from '../../../shared/currency/currency';
 import { traceWriteOperation } from '../../../shared/diagnostics/logger';
 import { createId } from '../../../shared/id/id';
 import { findAccountById } from '../../accounts/repository';
@@ -6,6 +7,7 @@ import {
   checkAccountTransactionRestriction,
   MAX_TRANSACTION_NOTE_LENGTH,
 } from '../../transactions/rules';
+import { normalizeDeductAccountIds } from '../deduct-order-rules';
 import { MAX_RECURRING_PLAN_NAME_LENGTH } from '../rules';
 import type { RecurringPlan } from '../types';
 import { listRecurringPlans, saveRecurringPlans } from './store';
@@ -62,29 +64,82 @@ export async function upsertRecurringPlan(
           }
         }
 
-        const account = await findAccountById(tx, input.accountId);
-        if (!account || account.isArchived) {
-          throw new Error('所选账户不存在或已归档');
-        }
-        if (input.kind === 'credit_card') {
-          if (account.templateType !== 'credit') {
-            throw new Error('信用卡账单日历仅支持绑定信用账户');
+        let resolvedAccountId = input.accountId;
+        let resolvedDeductMode: RecurringPlan['deductMode'];
+        let resolvedDeductAccountIds: string[] | undefined;
+        let resolvedAutoPost = input.autoPost;
+
+        const supportsOrderedDeduct =
+          input.kind === 'fixed_expense' || input.kind === 'mortgage';
+        if (supportsOrderedDeduct && input.deductMode === 'manual') {
+          resolvedAccountId = '';
+          resolvedDeductMode = 'manual';
+          resolvedDeductAccountIds = undefined;
+          resolvedAutoPost = false;
+        } else if (supportsOrderedDeduct && input.deductMode === 'ordered') {
+          const orderedIds = normalizeDeductAccountIds(input.deductAccountIds, input.accountId);
+          if (orderedIds.length === 0) {
+            throw new Error('请至少选择一个扣款账户');
           }
+          const primaryCurrency = normalizeCurrencyCode(
+            (await findAccountById(tx, orderedIds[0]!))?.currency
+          );
+          for (const id of orderedIds) {
+            const candidate = await findAccountById(tx, id);
+            if (!candidate || candidate.isArchived) {
+              throw new Error('所选扣款账户不存在或已归档');
+            }
+            if (!candidate.isSelectable) {
+              throw new Error(`账户「${candidate.name}」不可用于记账`);
+            }
+            const restriction = checkAccountTransactionRestriction({
+              templateType: candidate.templateType,
+              accountName: candidate.name,
+              txType: 'expense',
+              role: 'account',
+            });
+            if (restriction) {
+              throw new Error(restriction);
+            }
+            if (normalizeCurrencyCode(candidate.currency) !== primaryCurrency) {
+              throw new Error('顺序扣款账户须与首位账户币种一致');
+            }
+          }
+          resolvedAccountId = orderedIds[0]!;
+          resolvedDeductMode = 'ordered';
+          resolvedDeductAccountIds = orderedIds;
         } else {
-          if (!account.isSelectable) {
-            throw new Error('所选账户不可用于记账');
+          const account = await findAccountById(tx, input.accountId);
+          if (!account || account.isArchived) {
+            throw new Error('所选账户不存在或已归档');
           }
-          const restriction = checkAccountTransactionRestriction({
-            templateType: account.templateType,
-            accountName: account.name,
-            txType: input.kind === 'salary' ? 'income' : 'expense',
-            role: 'account',
-          });
-          if (restriction) {
-            throw new Error(restriction);
+          if (input.kind === 'credit_card') {
+            if (account.templateType !== 'credit') {
+              throw new Error('信用卡账单日历仅支持绑定信用账户');
+            }
+          } else {
+            if (!account.isSelectable) {
+              throw new Error('所选账户不可用于记账');
+            }
+            const restriction = checkAccountTransactionRestriction({
+              templateType: account.templateType,
+              accountName: account.name,
+              txType: input.kind === 'salary' ? 'income' : 'expense',
+              role: 'account',
+            });
+            if (restriction) {
+              throw new Error(restriction);
+            }
           }
+          resolvedAccountId = account.id;
+          resolvedDeductMode = supportsOrderedDeduct ? 'single' : undefined;
+          resolvedDeductAccountIds = undefined;
         }
-        step('校验计划名称与账户约束', { kind: input.kind, accountId: account.id });
+        step('校验计划名称与账户约束', {
+          kind: input.kind,
+          accountId: resolvedAccountId,
+          deductMode: resolvedDeductMode ?? 'single',
+        });
 
         const existing = await listRecurringPlans(tx);
         const now = new Date().toISOString();
@@ -96,10 +151,21 @@ export async function upsertRecurringPlan(
             const updated: RecurringPlan = {
               ...existing[idx]!,
               ...input,
+              accountId: resolvedAccountId,
+              autoPost: resolvedAutoPost,
+              ...(resolvedDeductMode ? { deductMode: resolvedDeductMode } : {}),
               name: trimmedName,
               note: trimmedNote,
               updatedAt: now,
             };
+            if (resolvedDeductAccountIds) {
+              updated.deductAccountIds = resolvedDeductAccountIds;
+            } else {
+              delete updated.deductAccountIds;
+            }
+            if (!resolvedDeductMode) {
+              delete updated.deductMode;
+            }
             // 编辑可能改动房贷本金/期数或金额，旧撤回快照不再可信
             delete updated.lastPosting;
             const next = [...existing];
@@ -112,12 +178,22 @@ export async function upsertRecurringPlan(
 
         const created: RecurringPlan = {
           ...input,
+          accountId: resolvedAccountId,
+          autoPost: resolvedAutoPost,
+          ...(resolvedDeductMode ? { deductMode: resolvedDeductMode } : {}),
+          ...(resolvedDeductAccountIds ? { deductAccountIds: resolvedDeductAccountIds } : {}),
           id: input.id ?? createId('rec'),
           name: trimmedName,
           note: trimmedNote,
           createdAt: now,
           updatedAt: now,
         };
+        if (!resolvedDeductAccountIds) {
+          delete created.deductAccountIds;
+        }
+        if (!resolvedDeductMode) {
+          delete created.deductMode;
+        }
         after = created;
         await saveRecurringPlans(tx, [created, ...existing], {
           event: 'plan_created',

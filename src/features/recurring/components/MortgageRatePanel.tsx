@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { useDatabase } from '../../../db/database-context';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { shiftMonthKey } from '../../../shared/date/date';
 import { hapticLight, hapticSuccess, hapticWarning } from '../../../shared/haptics/haptics';
 import { createId } from '../../../shared/id/id';
@@ -31,11 +32,15 @@ const MONTH_KEY_PATTERN = /^\d{4}-(0[1-9]|1[0-2])$/;
 export function MortgageRatePanel({
   plan,
   todayIso,
+  currency = 'CNY',
 }: {
   plan: RecurringPlan;
   todayIso: string;
+  currency?: CurrencyCode;
 }): React.JSX.Element | null {
   const { theme } = useTheme();
+  const fmt = (cents: number): string =>
+    formatCentsToYuan(cents, normalizeCurrencyCode(currency));
   const { db, notifyChange } = useDatabase();
   const { amountsHidden } = useSecurity();
 
@@ -198,7 +203,7 @@ export function MortgageRatePanel({
                   },
                 ]}
               >
-                {maskSensitiveAmount(formatCentsToYuan(summary.nextPaymentCents), amountsHidden)}
+                {maskSensitiveAmount(fmt(summary.nextPaymentCents), amountsHidden)}
               </Text>
             </View>
             <View style={styles.flex}>
@@ -214,7 +219,7 @@ export function MortgageRatePanel({
                   },
                 ]}
               >
-                {maskSensitiveAmount(formatCentsToYuan(summary.totalInterestCents), amountsHidden)}
+                {maskSensitiveAmount(fmt(summary.totalInterestCents), amountsHidden)}
               </Text>
             </View>
           </View>
@@ -312,19 +317,19 @@ export function MortgageRatePanel({
                   >
                     记录于 {version.capturedAt.slice(0, 10)} · 剩余{' '}
                     {maskSensitiveAmount(
-                      formatCentsToYuan(version.remainingPrincipalCents),
+                      fmt(version.remainingPrincipalCents),
                       amountsHidden
                     )}{' '}
                     / {version.remainingMonths} 期
                     {'\n'}
                     当时下期月供{' '}
                     {maskSensitiveAmount(
-                      formatCentsToYuan(version.nextPaymentCents),
+                      fmt(version.nextPaymentCents),
                       amountsHidden
                     )}{' '}
                     · 剩余总利息{' '}
                     {maskSensitiveAmount(
-                      formatCentsToYuan(version.totalInterestCents),
+                      fmt(version.totalInterestCents),
                       amountsHidden
                     )}
                   </Text>

@@ -31,6 +31,8 @@ export interface RecordKeypadLeadingAccountCardProps {
   option: LeadingAccountOption;
   selected: boolean;
   variant?: 'strip' | 'grid';
+  /** 展开网格态在右上角显示轻量选中对勾，收起横滑条保持紧凑 */
+  showSelectedCheck?: boolean;
   accessibilityHint?: string;
   style?: StyleProp<ViewStyle>;
   onLayout?: (event: LayoutChangeEvent) => void;
@@ -41,6 +43,7 @@ export function RecordKeypadLeadingAccountCard({
   option,
   selected,
   variant = 'grid',
+  showSelectedCheck = false,
   accessibilityHint,
   style,
   onLayout,
@@ -81,7 +84,7 @@ export function RecordKeypadLeadingAccountCard({
           color={selected ? theme.colors.accountCardSelectedAmount : theme.colors.textMuted}
         />
       </View>
-      <View style={styles.textBlock}>
+      <View style={[styles.textBlock, showSelectedCheck && selected && styles.textBlockWithCheck]}>
         <Text
           numberOfLines={1}
           ellipsizeMode="tail"
@@ -116,6 +119,15 @@ export function RecordKeypadLeadingAccountCard({
           </Text>
         ) : null}
       </View>
+      {showSelectedCheck && selected ? (
+        <View pointerEvents="none" style={styles.selectedCheck}>
+          <AppIcon
+            name="checkmark"
+            size={12}
+            color={theme.colors.accountCardSelectedAmount}
+          />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -127,6 +139,7 @@ export interface RecordKeypadAccountCardProps {
   counterpartBadge: string | null;
   amountsHidden: boolean;
   variant?: 'strip' | 'grid';
+  showSelectedCheck?: boolean;
   accessibilityHint?: string;
   style?: StyleProp<ViewStyle>;
   onLayout?: (event: LayoutChangeEvent) => void;
@@ -140,6 +153,7 @@ export function RecordKeypadAccountCard({
   counterpartBadge,
   amountsHidden,
   variant = 'grid',
+  showSelectedCheck = false,
   accessibilityHint,
   style,
   onLayout,
@@ -205,7 +219,7 @@ export function RecordKeypadAccountCard({
           </View>
         ) : null}
       </View>
-      <View style={styles.textBlock}>
+      <View style={[styles.textBlock, showSelectedCheck && selected && styles.textBlockWithCheck]}>
         <Text
           numberOfLines={1}
           ellipsizeMode="tail"
@@ -238,6 +252,15 @@ export function RecordKeypadAccountCard({
           {maskedBalance}
         </Text>
       </View>
+      {showSelectedCheck && selected ? (
+        <View pointerEvents="none" style={styles.selectedCheck}>
+          <AppIcon
+            name="checkmark"
+            size={12}
+            color={theme.colors.accountCardSelectedAmount}
+          />
+        </View>
+      ) : null}
     </Pressable>
   );
 }
@@ -263,6 +286,14 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     justifyContent: 'center',
+  },
+  textBlockWithCheck: {
+    paddingRight: 13,
+  },
+  selectedCheck: {
+    position: 'absolute',
+    top: 4,
+    right: 5,
   },
   primaryText: {
     lineHeight: 16,

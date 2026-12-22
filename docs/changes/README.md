@@ -133,3 +133,14 @@
 | [0125-record-account-plan-a-flip-polish.md](0125-record-account-plan-a-flip-polish.md) | 变更记录 | 已执行 | v2.26.0 | 方案 A 共享卡各归各位 FLIP（≥25% 判定、p_flip=p/.78、非共享错峰）、收起双路径零瞬移、外层弹窗下拉手势隔离与 #F0F2F6/#DCE1E8 卡片对比提升 |
 | [0126-blank-tap-close-and-content-height.md](0126-blank-tap-close-and-content-height.md) | 变更记录 | 已执行 | v2.26.1 | 展开层空白区点击收起与 1–3 账户共享卡起始内容高度 max(gridContentHeight, expandedHeight, stripTop+60) 修复 |
 | [0127-render-memoization-and-checksum-perf.md](0127-render-memoization-and-checksum-perf.md) | 变更记录 | 已执行 | v2.26.2 | 明细列表行 memo 化与备份校验 FNV-1a 双字优化 |
+| [0128-quick-record-recommendation-model.md](0128-quick-record-recommendation-model.md) | 变更记录 | 已执行 | v2.26.3 | 快捷记账常用推荐计算模型优化：近 30 天时间分档加权（近 7 天 3 / 8–14 天 2 / 15–30 天 1，至少 2 次）、截止今日与 occurred_on 口径、纯规则统一排名 |
+| [0129-quick-record-starter-recommendations.md](0129-quick-record-starter-recommendations.md) | 变更记录 | 已执行 | v2.27.0 | 快捷记账冷启动推荐模板：高频推荐为空时回退 5 个默认日常支出模板，按可用分类/账户生成并受模板覆盖过滤，常驻后自动补位 |
+| [0130-multi-currency-and-exchange-rates.md](0130-multi-currency-and-exchange-rates.md) | 变更记录 | 已执行 | v2.28.0 | 多货币账户、交易时汇率快照、手动改汇率、跨币种转账/还款、基准币切换与货币与汇率设置页；Schema v12、备份 v9 |
+| [0131-account-form-ui-polish.md](0131-account-form-ui-polish.md) | 变更记录 | 已执行 | v2.28.1 | 账户新建/编辑表单 UI 优化：结算货币单行摘要 + 两列选择面板、锁定原因提示、编辑态分类只读摘要、新建态 3×2 模板网格与 44dp 触控高度 |
+| [0132-credit-repayment-ui-polish.md](0132-credit-repayment-ui-polish.md) | 变更记录 | 已执行 | v2.28.2 | 信用还款页 UI 优化：可滚动紧凑流向双卡、按账期信息条、模式胶囊触控尺寸、付款账户卡内手续费弹窗与顶栏下滑关闭（UI 布局由 0133 替代） |
+| [0133-dedicated-credit-repayment-ui.md](0133-dedicated-credit-repayment-ui.md) | 变更记录 | 已执行 | v2.28.3 | 独立信用还款页 UI 重构：免滚动紧凑单行账单卡 + 并排双输入与标准左侧占位光标，保留记一笔同款 `RecordKeypad` |
+| [0134-compact-transfer-route-ui.md](0134-compact-transfer-route-ui.md) | 变更记录 | 已执行 | v2.28.4 | 转账页免滚动紧凑 UI 重构：单卡流向 + 内嵌互换 + 跨币种并排双输入与共享 `InputCaret`（流向选择由 0135 替代） |
+| [0135-transfer-dual-horizontal-strips.md](0135-transfer-dual-horizontal-strips.md) | 变更记录 | 已执行 | v2.28.5 | 转账页改为上下独立双横滑紧凑账户条并移除键盘上方账户条，左侧按需展示参考汇率或对方摘要（UI 由 0136 替代） |
+| [0136-transfer-b2c-dual-card-ui.md](0136-transfer-b2c-dual-card-ui.md) | 变更记录 | 已执行 | v2.28.6 | 转账页 B2-c 舒展无框双卡重构（右缘悬浮 ⇅ + 独立变动预览/跨币种双输汇率卡）并回归原装 `RecordKeypad` |
+| [0137-account-panel-bidirectional-grouped.md](0137-account-panel-bidirectional-grouped.md) | 变更记录 | 已执行 | v2.29.0 | 账户横滑条改为上下双向滑展开、展开态不因滑动收起，并升级方案 A 紧凑抬头与分组 3 列白卡 |
+| [0138-recurring-ordered-deduction.md](0138-recurring-ordered-deduction.md) | 变更记录 | 已执行 | v2.30.0 | 周期账单新增「仅单账户 / 按顺序 / 每次手动」三种扣款模式（余额/额度不足整笔切换、全部不足跳过不入账、手动不绑户现选并关自动） |

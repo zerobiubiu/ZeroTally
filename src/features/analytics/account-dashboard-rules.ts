@@ -61,6 +61,7 @@ export interface AccountDashboardReport {
 export function computeAccountFlowContribution(
   item: Pick<TransactionListItem, 'type' | 'amountCents' | 'accountId' | 'toAccountId'> & {
     adjustmentDeltaCents?: number | null;
+    toAmountMinor?: number | null;
   },
   accountId: string
 ): { inflowCents: number; outflowCents: number } | null {
@@ -78,7 +79,7 @@ export function computeAccountFlowContribution(
       return { inflowCents: 0, outflowCents: item.amountCents };
     }
     if (item.toAccountId === accountId) {
-      return { inflowCents: item.amountCents, outflowCents: 0 };
+      return { inflowCents: item.toAmountMinor ?? item.amountCents, outflowCents: 0 };
     }
     return null;
   }
@@ -88,7 +89,7 @@ export function computeAccountFlowContribution(
       return { inflowCents: item.amountCents, outflowCents: 0 };
     }
     if (item.toAccountId === accountId) {
-      return { inflowCents: 0, outflowCents: item.amountCents };
+      return { inflowCents: 0, outflowCents: item.toAmountMinor ?? item.amountCents };
     }
     return null;
   }
@@ -196,7 +197,7 @@ export function buildAccountExpenseCategoryShares(
   accountId: string,
   limit: number
 ): AccountDashboardCategoryShare[] {
-  return buildCategoryBreakdown(items, 'expense', accountId)
+  return buildCategoryBreakdown(items, 'expense', accountId, 'native')
     .slice(0, limit)
     .map((entry: CategoryBreakdownItem) => ({
       categoryId: entry.categoryId,

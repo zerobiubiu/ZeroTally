@@ -13,11 +13,13 @@ import {
 } from '../src/features/accounts/rules/account-order-rules';
 import { listAccounts } from '../src/features/accounts/service';
 import type { Account } from '../src/features/accounts/types';
+import { normalizeCurrencyCode } from '../src/shared/currency/currency';
 import { countAccountUsage } from '../src/features/accounts/usage-query';
 import { listCategories } from '../src/features/categories/service';
 import type { Category } from '../src/features/categories/types';
 import { MortgagePrepaySheet } from '../src/features/recurring/components/MortgagePrepaySheet';
 import { RecurringEditorSheet } from '../src/features/recurring/components/RecurringEditorSheet';
+import { RecurringManualAccountPickerSheet } from '../src/features/recurring/components/RecurringManualAccountPickerSheet';
 import { RecurringPlanCard } from '../src/features/recurring/components/RecurringPlanCard';
 import { RecurringPostingWarningDialog } from '../src/features/recurring/components/RecurringPostingWarningDialog';
 import { SalaryPostSheet } from '../src/features/recurring/components/SalaryPostSheet';
@@ -31,6 +33,7 @@ import {
 import type { RecurringPlan } from '../src/features/recurring/types';
 import { useRecurringPosting } from '../src/features/recurring/use-recurring-posting';
 import { useSecurity } from '../src/features/security/security-context';
+import { useCurrency } from '../src/features/currency';
 import { getTodayIsoDate, shiftIsoDate } from '../src/shared/date/date';
 import { hapticLight } from '../src/shared/haptics/haptics';
 import { formatCentsToYuan } from '../src/shared/money/money';
@@ -45,6 +48,7 @@ export default function RecurringPlansScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { db, revision, notifyChange } = useDatabase();
+  const { baseCurrency } = useCurrency();
   const { amountsHidden } = useSecurity();
 
   const [plans, setPlans] = useState<RecurringPlan[]>([]);
@@ -55,6 +59,8 @@ export default function RecurringPlansScreen(): React.JSX.Element {
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingPlan, setEditingPlan] = useState<RecurringPlan | null>(null);
   const [salaryTarget, setSalaryTarget] = useState<RecurringPlan | null>(null);
+  const [prepayPickPlan, setPrepayPickPlan] = useState<RecurringPlan | null>(null);
+  const [prepayAccountId, setPrepayAccountId] = useState<string | undefined>(undefined);
   const [prepayTarget, setPrepayTarget] = useState<RecurringPlan | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RecurringPlan | null>(null);
   const [undoTarget, setUndoTarget] = useState<RecurringPlan | null>(null);
@@ -238,12 +244,20 @@ export default function RecurringPlansScreen(): React.JSX.Element {
               key={plan.id}
               plan={plan}
               account={accountMap.get(plan.accountId)}
+              accountsById={accountMap}
               todayIso={todayIso}
               amountsHidden={amountsHidden}
               postingPlanId={posting.postingPlanId}
               onRequestPost={(target) => void posting.requestPost(target)}
               onOpenSalaryPost={setSalaryTarget}
-              onOpenMortgagePrepay={setPrepayTarget}
+              onOpenMortgagePrepay={(target) => {
+                if (target.deductMode === 'manual') {
+                  setPrepayPickPlan(target);
+                } else {
+                  setPrepayAccountId(undefined);
+                  setPrepayTarget(target);
+                }
+              }}
               onOpenMortgageSchedule={(planId) => {
                 router.push({ pathname: '/mortgage-schedule', params: { planId } });
               }}
@@ -275,25 +289,72 @@ export default function RecurringPlansScreen(): React.JSX.Element {
 
       <SalaryPostSheet
         plan={salaryTarget}
+        currency={normalizeCurrencyCode(accountMap.get(salaryTarget?.accountId ?? '')?.currency)}
         onClose={() => setSalaryTarget(null)}
         onConfirm={async (planId, adjustment) => {
           const res = await postSalaryPlan(db, planId, adjustment);
           notifyChange();
-          showToast(`已入账实发月薪 ${formatCentsToYuan(res.transaction.amountCents)}`);
+          showToast(
+            `已入账实发月薪 ${formatCentsToYuan(
+              res.transaction.amountCents,
+              normalizeCurrencyCode(res.transaction.currency)
+            )}`
+          );
         }}
       />
 
       <MortgagePrepaySheet
         plan={prepayTarget}
-        onClose={() => setPrepayTarget(null)}
+        currency={normalizeCurrencyCode(
+          accountMap.get(prepayAccountId ?? prepayTarget?.accountId ?? '')?.currency ?? baseCurrency
+        )}
+        onClose={() => {
+          setPrepayTarget(null);
+          setPrepayAccountId(undefined);
+        }}
         onConfirm={async (params) => {
-          const res = await executeMortgagePrepayment(db, params.planId, params);
+          const resolvedAccountId = prepayAccountId;
+          const res = await executeMortgagePrepayment(db, params.planId, {
+            ...params,
+            ...(resolvedAccountId ? { accountId: resolvedAccountId } : {}),
+          });
           notifyChange();
+          const prepayCurrency = normalizeCurrencyCode(
+            accountMap.get(resolvedAccountId ?? prepayTarget?.accountId ?? '')?.currency ??
+              baseCurrency
+          );
           showToast(
             res.simulation.paidOff
               ? '恭喜！该房贷已全部提前结清'
-              : `已执行提前还款，次月新月供 ${formatCentsToYuan(res.simulation.newFirstMonthPaymentCents)}`,
+              : `已执行提前还款，次月新月供 ${formatCentsToYuan(
+                  res.simulation.newFirstMonthPaymentCents,
+                  prepayCurrency
+                )}`
           );
+        }}
+      />
+
+      <RecurringManualAccountPickerSheet
+        plan={posting.pickingAccountPlan ?? prepayPickPlan}
+        accounts={orderedAccounts}
+        onSelect={(accountId) => {
+          if (posting.pickingAccountPlan) {
+            void posting.confirmAccountPick(accountId);
+            return;
+          }
+          const target = prepayPickPlan;
+          setPrepayPickPlan(null);
+          if (target) {
+            setPrepayAccountId(accountId);
+            setPrepayTarget(target);
+          }
+        }}
+        onCancel={() => {
+          if (posting.pickingAccountPlan) {
+            posting.cancelAccountPick();
+          } else {
+            setPrepayPickPlan(null);
+          }
         }}
       />
 

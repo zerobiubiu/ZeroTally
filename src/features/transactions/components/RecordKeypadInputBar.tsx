@@ -5,7 +5,8 @@
  */
 import React, { type ComponentRef, type RefObject } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { CURRENCY_SYMBOL, formatCentsToYuan } from '../../../shared/money/money';
+import { getCurrencyMeta, type CurrencyCode } from '../../../shared/currency/currency';
+import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
 
@@ -29,6 +30,10 @@ export interface RecordKeypadInputBarProps {
   previewCents: number | null;
   selectedCategoryLabel: string | null;
   formError: string | null;
+  currency?: CurrencyCode;
+  /** 外币/跨币种汇率提示（点按金额区可打开汇率编辑） */
+  rateHint?: string | null;
+  onPressRate?: () => void;
   /** 当前分类近 30 天高频历史备注（最多 4 条，聚焦备注时才展示） */
   noteSuggestions?: readonly string[];
   /** 托盘展开时拦截备注输入聚焦：点击仅触发 onInterceptNotePress，收起后再聚焦输入法 */
@@ -56,11 +61,15 @@ export function RecordKeypadInputBar({
   previewCents,
   selectedCategoryLabel,
   formError,
+  currency = 'CNY',
+  rateHint = null,
+  onPressRate,
   noteSuggestions = [],
   interceptNoteFocus = false,
   onInterceptNotePress,
 }: RecordKeypadInputBarProps): React.JSX.Element {
   const { theme } = useTheme();
+  const currencyMeta = getCurrencyMeta(currency);
 
   return (
     <>
@@ -225,8 +234,8 @@ export function RecordKeypadInputBar({
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={`金额 ${amountExpr || amountPlaceholder || '0.00'}`}
-          onPress={onDismissSystemKeyboard}
+          accessibilityLabel={`金额 ${amountExpr || amountPlaceholder || '0.00'} ${currency}`}
+          onPress={() => (rateHint && onPressRate ? onPressRate() : onDismissSystemKeyboard())}
           style={styles.amountDisplay}
         >
           <View style={styles.amountLine}>
@@ -238,7 +247,7 @@ export function RecordKeypadInputBar({
                 marginRight: 2,
               }}
             >
-              {CURRENCY_SYMBOL}
+              {currencyMeta.symbol}
             </Text>
             <Text
               numberOfLines={1}
@@ -268,7 +277,18 @@ export function RecordKeypadInputBar({
                 },
               ]}
             >
-              = {formatCentsToYuan(previewCents)}
+              = {formatCentsToYuan(previewCents, currency)}
+            </Text>
+          ) : rateHint ? (
+            <Text
+              numberOfLines={1}
+              style={{
+                color: onPressRate ? theme.colors.action : theme.colors.textMuted,
+                fontSize: theme.fontSize.xs,
+              }}
+            >
+              {rateHint}
+              {onPressRate ? ' · 改' : ''}
             </Text>
           ) : !amountExpr && emptyAmountHint ? (
             <Text

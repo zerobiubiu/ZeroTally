@@ -107,6 +107,7 @@ export default function BatchRecordScreen(): React.JSX.Element {
             categories={batch.categories}
             catById={batch.catById}
             accNameMap={batch.accNameMap}
+            accCurrencyMap={batch.accCurrencyMap}
             onAppendFromQuick={batch.appendFromQuick}
             onSelectRow={batch.handleSelectRow}
             onRowLayout={batch.handleRowLayout}
@@ -126,6 +127,8 @@ export default function BatchRecordScreen(): React.JSX.Element {
           activeCategory={batch.activeCategory}
           activeCategoryLabel={batch.activeCategoryLabel}
           activeAccountName={batch.activeAccountName}
+          activeCurrency={batch.activeCurrency}
+          baseCurrency={batch.baseCurrency}
           noteFocused={batch.noteFocused}
           noteInputRef={noteInputRef}
           onSubmitBatch={() => void batch.handleSubmitBatch()}

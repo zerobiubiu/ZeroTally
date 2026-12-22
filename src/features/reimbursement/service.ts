@@ -1,9 +1,19 @@
 import type { SqlExecutor } from '../../db/types';
+import {
+  convertMinorUnits,
+  rateToBaseFromRatesPerBase,
+  type CurrencyCode,
+} from '../../shared/currency/currency';
 import { getTodayIsoDate } from '../../shared/date/date';
 import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
+import { findAccountById } from '../accounts/repository';
 import { listCategories } from '../categories/service';
+import { getCurrencySettings } from '../currency/service';
 import { findTransactionDetailById, findTransactionsPageByDateRange } from '../transactions/repository';
-import { MAX_TRANSACTION_NOTE_LENGTH } from '../transactions/rules';
+import {
+  MAX_TRANSACTION_NOTE_LENGTH,
+  resolveTransactionCurrency,
+} from '../transactions/rules';
 import { createRefundTransaction, createTransaction } from '../transactions/service';
 import type { TransactionListItem } from '../transactions/types';
 import {
@@ -98,9 +108,10 @@ export interface ReimbursementOverview {
  * 并在核销流水缺失时兜底回退为待报销并持久化修正一致性（幂等）。
  */
 export async function getReimbursementOverview(db: SqlExecutor): Promise<ReimbursementOverview> {
-  const [config, rawRecords] = await Promise.all([
+  const [config, rawRecords, currencySettings] = await Promise.all([
     getReimbursementConfig(db),
     listRawReimbursementRecords(db),
+    getCurrencySettings(db),
   ]);
 
   const aliveRecords: ReimbursementRecord[] = [];
@@ -153,10 +164,39 @@ export async function getReimbursementOverview(db: SqlExecutor): Promise<Reimbur
   const reimbursed = views
     .filter((v) => v.record.status === 'reimbursed')
     .sort((a, b) => (b.record.settledOn ?? '').localeCompare(a.record.settledOn ?? ''));
+  const baseSummary = computeReimbursementSummary(aliveRecords);
+  const convertRecordAmount = (amountCents: number, tx: TransactionListItem): number => {
+    const currency: CurrencyCode = resolveTransactionCurrency({
+      currency: tx.accountCurrency ?? tx.currency,
+    });
+    if (currency === currencySettings.baseCurrency) {
+      return amountCents;
+    }
+    const rate =
+      rateToBaseFromRatesPerBase(
+        currencySettings.effectiveRates,
+        currencySettings.baseCurrency,
+        currency
+      ) ?? 1;
+    return convertMinorUnits(amountCents, currency, currencySettings.baseCurrency, rate);
+  };
+  let pendingTotalCents = 0;
+  let reimbursedTotalCents = 0;
+  for (const view of views) {
+    if (view.record.status === 'pending') {
+      pendingTotalCents += convertRecordAmount(view.record.expectedCents, view.transaction);
+    } else {
+      reimbursedTotalCents += convertRecordAmount(view.record.settledCents, view.transaction);
+    }
+  }
 
   return {
     config,
-    summary: computeReimbursementSummary(aliveRecords),
+    summary: {
+      ...baseSummary,
+      pendingTotalCents,
+      reimbursedTotalCents,
+    },
     pending,
     reimbursed,
   };
@@ -307,6 +347,15 @@ async function settleInTransaction(
   const originalTx = await findTransactionDetailById(db, params.transactionId);
   if (!originalTx || originalTx.type !== 'expense') {
     throw new Error('原支出记录已不存在，无法执行报销核销');
+  }
+  const settleAccount = await findAccountById(db, params.accountId);
+  if (!settleAccount) {
+    throw new Error('报销收款账户不存在');
+  }
+  if (
+    resolveTransactionCurrency(settleAccount) !== resolveTransactionCurrency(originalTx)
+  ) {
+    throw new Error('报销收款账户必须与原支出使用相同货币');
   }
 
   const settleNote = (

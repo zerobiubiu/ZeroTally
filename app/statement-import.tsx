@@ -41,6 +41,10 @@ import type {
   StatementBatchRecord,
   StatementDraftRow,
 } from '../src/features/statement-import/types';
+import {
+  normalizeCurrencyCode,
+  type CurrencyCode,
+} from '../src/shared/currency/currency';
 import { hapticLight, hapticSuccess, hapticWarning } from '../src/shared/haptics/haptics';
 import { Button } from '../src/shared/ui/Button';
 import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
@@ -96,6 +100,7 @@ export default function StatementImportScreen(): React.JSX.Element {
     [categories]
   );
   const selectedAccount = importableAccounts.find((account) => account.id === selectedAccountId) ?? null;
+  const selectedCurrency: CurrencyCode = normalizeCurrencyCode(selectedAccount?.currency);
 
   useEffect(() => {
     let active = true;
@@ -230,7 +235,11 @@ export default function StatementImportScreen(): React.JSX.Element {
     // 让解析中的加载状态先渲染一帧，避免同步解析期间界面无反馈
     await new Promise<void>((resolve) => setTimeout(resolve, 30));
     try {
-      const result = parseStatementBytes(file.bytes, file.filename ?? '账单文件');
+      const result = parseStatementBytes(
+        file.bytes,
+        file.filename ?? '账单文件',
+        selectedCurrency
+      );
       const nextDrafts = buildStatementDrafts({
         rows: result.rows,
         accountId: selectedAccountId,
@@ -450,6 +459,7 @@ export default function StatementImportScreen(): React.JSX.Element {
         renderItem={({ item }) => (
           <StatementPreviewRow
             row={item.row}
+            currency={selectedCurrency}
             categoryName={
               item.row.categoryId
                 ? categoryNameById.get(item.row.categoryId) ?? '请选择分类'

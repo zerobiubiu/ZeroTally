@@ -8,6 +8,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
+import { getAccountById } from '../src/features/accounts/service';
 import { MortgageRatePanel } from '../src/features/recurring/components/MortgageRatePanel';
 import {
   buildMortgageSchedule,
@@ -20,6 +21,7 @@ import { listRecurringPlans } from '../src/features/recurring/service';
 import type { RecurringPlan } from '../src/features/recurring/types';
 import { maskSensitiveAmount } from '../src/features/security/rules';
 import { useSecurity } from '../src/features/security/security-context';
+import { normalizeCurrencyCode, type CurrencyCode } from '../src/shared/currency/currency';
 import { getTodayIsoDate } from '../src/shared/date/date';
 import { formatCentsToYuan } from '../src/shared/money/money';
 import { EmptyState } from '../src/shared/ui/EmptyState';
@@ -40,14 +42,18 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
   const todayIso = getTodayIsoDate();
 
   const [plan, setPlan] = useState<RecurringPlan | null>(null);
+  const [currency, setCurrency] = useState<CurrencyCode>('CNY');
   const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
     void (async () => {
       const plans = await listRecurringPlans(db);
+      const found = plans.find((item) => item.id === planId) ?? null;
+      const account = found ? await getAccountById(db, found.accountId) : null;
       if (active) {
-        setPlan(plans.find((item) => item.id === planId) ?? null);
+        setPlan(found);
+        setCurrency(normalizeCurrencyCode(account?.currency));
         setLoaded(true);
       }
     })();
@@ -76,6 +82,7 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
   }, [plan, todayIso]);
 
   const totals = useMemo(() => summarizeMortgageSchedule(schedule), [schedule]);
+  const fmt = (cents: number): string => formatCentsToYuan(cents, currency);
 
   return (
     <SafeScreen edges={['left', 'right']} style={{ backgroundColor: theme.colors.surfaceGrouped }}>
@@ -131,18 +138,18 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
                 <View style={[styles.metricRow, { marginTop: 8 }]}>
                   <Metric
                     label="剩余本金"
-                    value={maskSensitiveAmount(formatCentsToYuan(plan.mortgage.remainingPrincipalCents), amountsHidden)}
+                    value={maskSensitiveAmount(fmt(plan.mortgage.remainingPrincipalCents), amountsHidden)}
                   />
                   <Metric label="剩余期数" value={`${plan.mortgage.remainingMonths} 期`} />
                 </View>
                 <View style={[styles.metricRow, { marginTop: 6 }]}>
                   <Metric
                     label="剩余总还款"
-                    value={maskSensitiveAmount(formatCentsToYuan(totals.totalPaymentCents), amountsHidden)}
+                    value={maskSensitiveAmount(fmt(totals.totalPaymentCents), amountsHidden)}
                   />
                   <Metric
                     label="其中利息"
-                    value={maskSensitiveAmount(formatCentsToYuan(totals.totalInterestCents), amountsHidden)}
+                    value={maskSensitiveAmount(fmt(totals.totalInterestCents), amountsHidden)}
                   />
                 </View>
                 {totals.lastDueOn ? (
@@ -151,7 +158,7 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
                   </Text>
                 ) : null}
               </View>
-              <MortgageRatePanel plan={plan} todayIso={todayIso} />
+              <MortgageRatePanel plan={plan} todayIso={todayIso} currency={currency} />
 
               <Text style={{ color: theme.colors.textMuted, fontSize: 12, lineHeight: 16 }}>
                 本表按当前剩余本金、分段利率与期数推算，实际金额以银行账单为准；若本期已过还款日仍未入账，首期即本期应还，已入账则从下期开始。实际入账与提前还款也使用对应到期月份的执行利率。
@@ -176,8 +183,8 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
                   第 {item.period} 期 · {item.dueOn}
                 </Text>
                 <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
-                  本金 {maskSensitiveAmount(formatCentsToYuan(item.principalCents), amountsHidden)} · 利息{' '}
-                  {maskSensitiveAmount(formatCentsToYuan(item.interestCents), amountsHidden)}
+                  本金 {maskSensitiveAmount(fmt(item.principalCents), amountsHidden)} · 利息{' '}
+                  {maskSensitiveAmount(fmt(item.interestCents), amountsHidden)}
                 </Text>
               </View>
               <View style={styles.amountCol}>
@@ -187,10 +194,10 @@ export default function MortgageScheduleScreen(): React.JSX.Element {
                     { color: theme.colors.text, fontSize: 14, fontWeight: theme.fontWeight.semibold },
                   ]}
                 >
-                  {maskSensitiveAmount(formatCentsToYuan(item.paymentCents), amountsHidden)}
+                  {maskSensitiveAmount(fmt(item.paymentCents), amountsHidden)}
                 </Text>
                 <Text style={{ color: theme.colors.textMuted, fontSize: 12, marginTop: 2 }}>
-                  剩本金 {maskSensitiveAmount(formatCentsToYuan(item.remainingPrincipalCents), amountsHidden)}
+                  剩本金 {maskSensitiveAmount(fmt(item.remainingPrincipalCents), amountsHidden)}
                 </Text>
               </View>
             </View>

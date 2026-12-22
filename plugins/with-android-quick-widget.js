@@ -178,6 +178,19 @@ class ZeroTallyWidgetProvider : AppWidgetProvider() {
           return WidgetSummary(monthLabel, "••••", "••••")
         }
 
+        var baseCurrency = "CNY"
+        db.rawQuery(
+          "SELECT value FROM app_settings WHERE key = ?",
+          arrayOf("base_currency")
+        ).use { cursor ->
+          if (cursor.moveToFirst()) {
+            val raw = cursor.getString(0)?.trim().orEmpty()
+            if (raw.isNotEmpty()) {
+              baseCurrency = raw.uppercase()
+            }
+          }
+        }
+
         val startDate = "$monthKey-01"
         val endDate = "$monthKey-31"
         var expenseCents = 0L
@@ -201,8 +214,8 @@ class ZeroTallyWidgetProvider : AppWidgetProvider() {
 
         WidgetSummary(
           monthLabel = monthLabel,
-          expenseText = formatCents(expenseCents),
-          incomeText = formatCents(incomeCents)
+          expenseText = formatCents(expenseCents, baseCurrency),
+          incomeText = formatCents(incomeCents, baseCurrency)
         )
       } catch (_: Throwable) {
         WidgetSummary(monthLabel, "¥0.00", "¥0.00")
@@ -214,11 +227,37 @@ class ZeroTallyWidgetProvider : AppWidgetProvider() {
       }
     }
 
-    private fun formatCents(cents: Long): String {
-      val formatter = DecimalFormat("#,##0.00")
+    private data class CurrencyDisplay(val symbol: String, val decimals: Int)
+
+    private fun currencyDisplay(code: String): CurrencyDisplay = when (code) {
+      "USD" -> CurrencyDisplay("$", 2)
+      "HKD" -> CurrencyDisplay("HK$", 2)
+      "EUR" -> CurrencyDisplay("€", 2)
+      "GBP" -> CurrencyDisplay("£", 2)
+      "JPY" -> CurrencyDisplay("JP¥", 0)
+      "KRW" -> CurrencyDisplay("₩", 0)
+      "AUD" -> CurrencyDisplay("A$", 2)
+      "CAD" -> CurrencyDisplay("C$", 2)
+      "SGD" -> CurrencyDisplay("S$", 2)
+      "MYR" -> CurrencyDisplay("RM", 2)
+      "THB" -> CurrencyDisplay("฿", 2)
+      "CHF" -> CurrencyDisplay("CHF", 2)
+      "NZD" -> CurrencyDisplay("NZ$", 2)
+      "TWD" -> CurrencyDisplay("NT$", 2)
+      "MOP" -> CurrencyDisplay("MOP$", 2)
+      else -> CurrencyDisplay("¥", 2)
+    }
+
+    private fun formatCents(cents: Long, currency: String): String {
+      val display = currencyDisplay(currency)
+      val formatter = DecimalFormat(if (display.decimals == 0) "#,##0" else "#,##0.00")
       val negative = cents < 0L
-      val yuan = kotlin.math.abs(cents) / 100.0
-      return (if (negative) "-¥" else "¥") + formatter.format(yuan)
+      val major = if (display.decimals == 0) {
+        kotlin.math.abs(cents).toDouble()
+      } else {
+        kotlin.math.abs(cents) / 100.0
+      }
+      return (if (negative) "-" else "") + display.symbol + formatter.format(major)
     }
   }
 }

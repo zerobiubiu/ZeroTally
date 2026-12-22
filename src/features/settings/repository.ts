@@ -1,5 +1,11 @@
 import type { SqlExecutor } from '../../db/types';
+import { isCurrencyCode } from '../../shared/currency/currency';
 import { traceWriteOperation, type TraceStep } from '../../shared/diagnostics/logger';
+import {
+  BASE_CURRENCY_SETTING_KEY,
+  FX_MANUAL_RATES_SETTING_KEY,
+  FX_RATES_SETTING_KEY,
+} from '../currency/rules';
 import {
   DEFAULT_DIAGNOSTIC_CLEANUP_POLICY,
   normalizeDiagnosticConfig,
@@ -48,6 +54,9 @@ export const EXPORTABLE_SETTING_KEYS: readonly string[] = [
   LEDGER_ROW_NOTE_SETTING_KEY,
   HAPTICS_SETTING_KEY,
   CONTEXTUAL_TIPS_SETTING_KEY,
+  BASE_CURRENCY_SETTING_KEY,
+  FX_RATES_SETTING_KEY,
+  FX_MANUAL_RATES_SETTING_KEY,
 ];
 
 const EXPORTABLE_SETTING_KEY_SET = new Set(EXPORTABLE_SETTING_KEYS);
@@ -66,6 +75,8 @@ const JSON_OBJECT_OR_ARRAY_SETTING_KEYS = new Set<string>([
   'statement_batches_v1',
   'reconciliation_history_v1',
   CONTEXTUAL_TIPS_SETTING_KEY,
+  FX_RATES_SETTING_KEY,
+  FX_MANUAL_RATES_SETTING_KEY,
 ]);
 
 /** 单条可导入配置值长度硬上限（8 MiB），兼顾长周期大量报销/周期配置完整往返并阻断畸形超大文本 */
@@ -99,7 +110,8 @@ export function filterExportableAppSettings(raw: unknown): Record<string, string
       !EXPORTABLE_SETTING_KEY_SET.has(key) ||
       typeof value !== 'string' ||
       value.length > MAX_IMPORTABLE_SETTING_VALUE_LENGTH ||
-      (key === REFUND_ACCOUNTING_MODE_KEY && !isRefundAccountingMode(value))
+      (key === REFUND_ACCOUNTING_MODE_KEY && !isRefundAccountingMode(value)) ||
+      (key === BASE_CURRENCY_SETTING_KEY && !isCurrencyCode(value))
     ) {
       continue;
     }

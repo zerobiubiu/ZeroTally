@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { CurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { MoneyText } from '../../../shared/ui/MoneyText';
@@ -10,6 +11,7 @@ import type { StatementDraftRow } from '../types';
 
 interface StatementPreviewRowProps {
   row: StatementDraftRow;
+  currency: CurrencyCode;
   categoryName: string;
   onToggleSelect: () => void;
   onToggleType: () => void;
@@ -19,6 +21,7 @@ interface StatementPreviewRowProps {
 /** 账单导入预览行：左侧勾选、中间对方与备注/重复提示、右侧金额与收支/分类切换。 */
 export function StatementPreviewRow({
   row,
+  currency,
   categoryName,
   onToggleSelect,
   onToggleType,
@@ -96,7 +99,7 @@ export function StatementPreviewRow({
 
       <View style={styles.right}>
         <MoneyText
-          text={`${isExpense ? '-' : '+'}${formatCentsToYuan(row.amountCents)}`}
+          text={`${isExpense ? '-' : '+'}${formatCentsToYuan(row.amountCents, currency)}`}
           amountsHidden={amountsHidden}
           tone={isExpense ? 'expense' : 'income'}
           fontSize={14}

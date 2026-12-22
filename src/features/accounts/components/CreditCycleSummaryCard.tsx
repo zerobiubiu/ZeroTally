@@ -1,5 +1,6 @@
 import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
 import { formatCentsToYuan } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { Button } from '../../../shared/ui/Button';
@@ -16,6 +17,7 @@ function formatMonthDay(isoDate: string): string {
 
 export interface CreditCycleSummaryCardProps {
   cycle: CreditCycleDetail['cycle'];
+  currency?: CurrencyCode;
   amountsHidden: boolean;
   canGoPrev: boolean;
   canGoNext: boolean;
@@ -26,6 +28,7 @@ export interface CreditCycleSummaryCardProps {
 
 export function CreditCycleSummaryCard({
   cycle,
+  currency,
   amountsHidden,
   canGoPrev,
   canGoNext,
@@ -34,8 +37,9 @@ export function CreditCycleSummaryCard({
   onPressRepay,
 }: CreditCycleSummaryCardProps): React.JSX.Element {
   const { theme } = useTheme();
+  const displayCurrency = normalizeCurrencyCode(currency);
   const maskAmount = (cents: number) =>
-    maskSensitiveAmount(formatCentsToYuan(cents), amountsHidden);
+    maskSensitiveAmount(formatCentsToYuan(cents, displayCurrency), amountsHidden);
   const statementLines: readonly { key: string; label: string; cents: number; color: string }[] = [
     { key: 'expense', label: '消费总额', cents: cycle.expenseCents, color: theme.colors.text },
     {

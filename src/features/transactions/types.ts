@@ -1,6 +1,7 @@
 /**
  * 支出、收入与转账交易领域类型定义
  */
+import type { CurrencyCode } from '../../shared/currency/currency';
 
 export type TransactionType =
   | 'expense'
@@ -16,8 +17,16 @@ export type AdjustmentKind = 'settle' | 'interest' | 'opening';
 export interface Transaction {
   id: string;
   type: TransactionType;
-  /** 交易金额（恒为正整数，单位：分）；adjustment 时等于 Math.abs(adjustmentDeltaCents) */
+  /** 交易原币金额（恒为正整数最小货币单位）；adjustment 时等于 Math.abs(adjustmentDeltaCents) */
   amountCents: number;
+  /** 交易原币（账户结算货币；缺省兼容 CNY） */
+  currency?: CurrencyCode;
+  /** 交易时汇率快照：1 原币 = exchangeRate 基准币（可手动修改；缺省 1） */
+  exchangeRate?: number;
+  /** 折算基准币金额（最小单位，绝对值；缺省等于 amountCents） */
+  baseAmountMinor?: number;
+  /** 转账/还款对端金额（对端账户币种最小单位；缺省等于 amountCents） */
+  toAmountMinor?: number | null;
   /** 支出、收入或退款归属分类 ID（退款沿用原支出分类）；转账、还款与调账为 null */
   categoryId: string | null;
   /** 支出账户 / 收入账户 / 转账转出账户 / 退款入账账户 / 还款负债账户 / 调账目标账户 ID */
@@ -59,6 +68,11 @@ export interface TransactionListItem extends Transaction {
   categoryParentColor: string | null;
   accountName: string;
   toAccountName: string | null;
+  /** 源账户 / 对端账户结算货币（联表带出） */
+  accountCurrency?: CurrencyCode;
+  toAccountCurrency?: CurrencyCode | null;
+  /** 退款折算基准币累计金额（最小单位） */
+  refundedBaseMinor?: number;
   /** 该笔支出累计已退款金额（分）；非支出或未退款为 0 */
   refundedCents: number;
   /** 查询时是否将退款冲减原支出。只影响收支统计及展示，不更改交易金额。 */
@@ -69,6 +83,7 @@ export interface TransactionListItem extends Transaction {
 
 export interface CreateTransactionInput {
   type: Exclude<TransactionType, 'refund' | 'repayment' | 'adjustment'>;
+  /** 源账户币种金额（最小单位） */
   amountCents: number;
   categoryId: string | null;
   accountId: string;
@@ -77,6 +92,10 @@ export interface CreateTransactionInput {
   note?: string;
   /** 转账对方（仅涉及欠款 / 借出账户时有意义） */
   counterparty?: string;
+  /** 手动汇率快照（1 源币 = X 基准币）；缺省按交易时有效汇率自动取值 */
+  exchangeRate?: number;
+  /** 跨币种转账的转入金额（目标账户币种最小单位）；缺省按交易时汇率自动换算 */
+  toAmountMinor?: number;
 }
 
 export type UpdateTransactionInput = CreateTransactionInput;
@@ -86,8 +105,12 @@ export interface CreateRepaymentInput {
   liabilityAccountId: string;
   /** 资金来源资产账户 ID；传 null 表示不使用转入，直接无账户支出还款 */
   sourceAccountId: string | null;
-  /** 还款金额（分，须 > 0 且在系统安全范围内） */
+  /** 还款金额（被还负债账户币种最小单位，须 > 0 且在系统安全范围内） */
   amountCents: number;
+  /** 手动汇率快照（1 负债账户币 = X 基准币）；缺省按交易时有效汇率自动取值 */
+  exchangeRate?: number;
+  /** 跨币种还款时付款来源账户扣款金额（来源账户币种最小单位）；缺省按交易时汇率自动换算 */
+  toAmountMinor?: number;
   /** 还款日期（YYYY-MM-DD） */
   occurredOn: string;
   note?: string;
@@ -103,17 +126,23 @@ export interface UpdateRepaymentInput {
   amountCents: number;
   occurredOn: string;
   note?: string;
-  /** 还款手续费（分，>= 0，缺省 0）；编辑时同步更新关联手续费流水 */
+  /** 还款手续费（付款来源账户币种最小单位，>= 0，缺省 0）；编辑时同步更新关联手续费流水 */
   feeCents?: number;
   /** 所还账期的出账日；undefined 保持原值，null 清除 */
   cycleStatementDate?: string | null;
+  /** 手动汇率快照（1 负债账户币 = X 基准币）；缺省保留原汇率或按当前汇率自动取值 */
+  exchangeRate?: number;
+  /** 跨币种还款时付款来源账户扣款金额（来源账户币种最小单位） */
+  toAmountMinor?: number;
 }
 
 export interface CreateRefundInput {
   /** 被退款的原支出交易 ID */
   originalTransactionId: string;
-  /** 本次退款金额（分，须 > 0，不限制金额上限以兼容含运费/补偿金场景） */
+  /** 本次退款金额（退款入账账户币种最小单位，须 > 0，不限制金额上限以兼容含运费/补偿金场景） */
   amountCents: number;
+  /** 手动汇率快照（1 退款账户币 = X 基准币）；缺省按交易时有效汇率自动取值 */
+  exchangeRate?: number;
   /** 退款退回的资金账户 ID */
   accountId: string;
   /** 退款日期（YYYY-MM-DD） */
@@ -126,6 +155,8 @@ export interface UpdateRefundInput {
   accountId: string;
   occurredOn: string;
   note?: string;
+  /** 手动汇率快照（1 退款账户币 = X 基准币）；缺省保留原汇率或按当前汇率自动取值 */
+  exchangeRate?: number;
 }
 
 export interface MonthlySummary {
