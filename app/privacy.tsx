@@ -19,6 +19,11 @@ const PRIVACY_ITEMS: readonly { icon: string; title: string; body: string }[] = 
     body: 'ZeroTally 不设账号体系，也不接入任何第三方统计埋点、广告 SDK 或后台遥测。所有账目、账户、银行卡信息与分类默认仅保存在本机 SQLite 数据库中。',
   },
   {
+    icon: 'cloud-download-outline',
+    title: '应用内更新默认零后台联网，直连官方校验',
+    body: '应用默认不会在后台自动联网检查更新。仅当你主动点击「检查更新」或在高级设置开启「启动时自动检查更新」（默认关闭）后，才会通过应用层强制 HTTPS 连接官方 GitHub Release 检查与下载安装包，并在安装前校验 SHA-256、包名、防降级版本号与签名证书。',
+  },
+  {
     icon: 'cloud-outline',
     title: '云备份完全由你主动授权并直连自有网盘',
     body: '仅在你手动添加一个或多个 WebDAV / Google Drive 备份点后，应用才会将账本自动滚动同步或按需上传快照至你自己的服务端或 Google Drive 目录（最小权限 drive.file，不读取其他云盘文件）。',

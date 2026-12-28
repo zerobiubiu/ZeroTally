@@ -160,6 +160,7 @@
 | [changes/0136-transfer-b2c-dual-card-ui.md](changes/0136-transfer-b2c-dual-card-ui.md) | 变更记录 | 已执行 | 转账页 B2-c 舒展无框双卡重构（右缘悬浮 ⇅ + 独立变动预览/跨币种双输汇率卡）并回归原装 `RecordKeypad`（v2.28.6） |
 | [changes/0137-account-panel-bidirectional-grouped.md](changes/0137-account-panel-bidirectional-grouped.md) | 变更记录 | 已执行 | 账户横滑条改为上下双向滑展开、展开态不因滑动收起，并升级方案 A 紧凑抬头与分组 3 列白卡（v2.29.0） |
 | [changes/0138-recurring-ordered-deduction.md](changes/0138-recurring-ordered-deduction.md) | 变更记录 | 已执行 | 周期账单新增「仅单账户 / 按顺序 / 每次手动」三种扣款模式（余额/额度不足整笔切换、全部不足跳过不入账、手动不绑户现选并关自动）（v2.30.0） |
+| [changes/0139-in-app-android-update.md](changes/0139-in-app-android-update.md) | 变更记录 | 已执行 | 新增 Android 应用内升级能力（原生 `PackageInstaller` 插件、应用层强制 HTTPS 与官方域名白名单、流式 SHA-256 / 包名 / 严格 `versionCode` 防降级 / 签名校验、装完清理缓存/刷新小组件/尽力重开与通知兜底、CI `versionCode` 递增门禁，v2.31.0） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 | [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 

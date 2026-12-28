@@ -7,6 +7,7 @@ import { Stack, useRouter } from 'expo-router';
 import React, { useRef, useState } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useAppUpdate } from '../src/features/app-update';
 import { hapticLight, hapticSuccess } from '../src/shared/haptics/haptics';
 import { getAppVersion } from '../src/shared/version/app-version';
 import { AppIcon } from '../src/shared/ui/AppIcon';
@@ -25,6 +26,7 @@ export default function AboutScreen(): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const appVersion = getAppVersion();
+  const { checking: checkingUpdate, checkNow: checkForUpdate } = useAppUpdate();
   const tapCountRef = useRef(0);
   const lastTapMsRef = useRef(0);
   const [tapHint, setTapHint] = useState<string | null>(null);
@@ -201,6 +203,15 @@ export default function AboutScreen(): React.JSX.Element {
         </SurfaceCard>
 
         <SurfaceCard>
+          <SettingLinkRow
+            title="检查更新"
+            subtitle="仅直连官方 GitHub Release（HTTPS + SHA-256 + 签名校验）"
+            valueText={checkingUpdate ? '检查中…' : `v${appVersion}`}
+            disabled={checkingUpdate}
+            accessibilityLabel="检查应用更新"
+            onPress={() => void checkForUpdate()}
+            showDivider
+          />
           <SettingLinkRow
             title="隐私说明"
             accessibilityLabel="查看隐私说明"

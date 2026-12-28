@@ -12,6 +12,7 @@ import {
   markAutoBackupPending,
   runAutoCloudBackupIfNeeded,
 } from '../src/features/cloud-backup/service';
+import { AppUpdateProvider } from '../src/features/app-update';
 import { processAutoDueRecurringPlans } from '../src/features/recurring/service';
 import { subscribeReminderNotificationTap } from '../src/features/reminders/native-reminder';
 import { AppLockOverlay } from '../src/features/security/components/AppLockOverlay';
@@ -253,6 +254,7 @@ function RootNavigator(): React.JSX.Element {
   return (
     <>
       <ToastProvider>
+        <AppUpdateProvider>
         <StatusBar style={theme.mode === 'dark' ? 'light' : 'dark'} />
         <Stack
         screenLayout={RootStackScreenLayout}
@@ -465,6 +467,7 @@ function RootNavigator(): React.JSX.Element {
           }}
         />
         </Stack>
+        </AppUpdateProvider>
       </ToastProvider>
       <AppLockOverlay />
     </>

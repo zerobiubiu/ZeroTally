@@ -30,6 +30,7 @@ import {
 import { AdvancedBackupActionSheets } from '../src/features/settings/components/AdvancedBackupActionSheets';
 import { AdvancedBackupSection } from '../src/features/settings/components/AdvancedBackupSection';
 import { ClearLedgerDialog } from '../src/features/settings/components/ClearLedgerDialog';
+import { AppUpdateSettingsSection } from '../src/features/app-update';
 import { InteractivePreferencesSection } from '../src/features/settings/components/InteractivePreferencesSection';
 import { RefundAccountingSection } from '../src/features/settings/components/RefundAccountingSection';
 import { getDiagnosticConfig } from '../src/features/settings';
@@ -348,6 +349,8 @@ export default function AdvancedSettingsScreen(): React.JSX.Element {
         <RefundAccountingSection />
 
         <InteractivePreferencesSection />
+
+        <AppUpdateSettingsSection />
 
         <View>
           <SectionHeader title="本地备份与恢复" />

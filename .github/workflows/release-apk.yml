@@ -37,6 +37,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup Node.js
@@ -55,14 +56,16 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
-      - name: Verify Git tag matches package.json version
+      - name: Verify Git tag matches package.json version and versionCode increases
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           set -euo pipefail
           node - <<'NODE'
+          const { execFileSync } = require('node:child_process');
           const fs = require('node:fs');
           const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const appJson = JSON.parse(fs.readFileSync('app.json', 'utf8'));
           const expected = `v${pkg.version}`;
           const actual = process.env.GITHUB_REF_NAME || '';
           if (expected !== actual) {
@@ -71,7 +74,43 @@ jobs:
             );
             process.exit(1);
           }
-          console.log(`Git Tag 与 package.json 版本一致性校验通过：${actual}`);
+          const currentCode = Number(appJson?.expo?.android?.versionCode);
+          if (!Number.isInteger(currentCode) || currentCode <= 0) {
+            console.error(`发布门禁拦截：非法的 expo.android.versionCode（${currentCode}）。`);
+            process.exit(1);
+          }
+          const tagList = execFileSync('git', ['tag', '-l', 'v*', '--sort=-v:refname'], {
+            encoding: 'utf8',
+          })
+            .split(/\r?\n/)
+            .map((t) => t.trim())
+            .filter((t) => t && t !== actual);
+          let maxPrevCode = 0;
+          let maxPrevTag = '';
+          for (const tag of tagList) {
+            try {
+              const raw = execFileSync('git', ['show', `${tag}:app.json`], {
+                encoding: 'utf8',
+                stdio: ['ignore', 'pipe', 'ignore'],
+              });
+              const prevCode = Number(JSON.parse(raw)?.expo?.android?.versionCode);
+              if (Number.isInteger(prevCode) && prevCode > maxPrevCode) {
+                maxPrevCode = prevCode;
+                maxPrevTag = tag;
+              }
+            } catch {
+              // 忽略历史无 app.json 或不可解析的标签
+            }
+          }
+          if (maxPrevCode > 0 && currentCode <= maxPrevCode) {
+            console.error(
+              `发布门禁拦截：当前 versionCode（${currentCode}）必须严格高于历史标签 ${maxPrevTag}（${maxPrevCode}），防止应用内升级防降级拦截。`
+            );
+            process.exit(1);
+          }
+          console.log(
+            `Git Tag 与 versionCode 校验通过：${actual}（versionCode=${currentCode}${maxPrevTag ? ` > ${maxPrevTag}:${maxPrevCode}` : ''}）`
+          );
           NODE
 
       - name: Cache Gradle dependencies

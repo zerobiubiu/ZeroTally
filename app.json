@@ -2,7 +2,7 @@
   "expo": {
     "name": "ZeroTally",
     "slug": "keep-accounts",
-    "version": "2.30.0",
+    "version": "2.31.0",
     "orientation": "portrait",
     "scheme": [
       "keep-accounts",
@@ -17,7 +17,7 @@
     },
     "android": {
       "package": "com.keepaccounts.app",
-      "versionCode": 114,
+      "versionCode": 115,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundImage": "./assets/adaptive-icon-background.png",
@@ -40,7 +40,8 @@
           "faceIDPermission": "允许 ZeroTally 使用面容识别解锁账本"
         }
       ],
-      "./plugins/with-android-security-hardening"
+      "./plugins/with-android-security-hardening",
+      "./plugins/with-android-app-updater"
     ],
     "experiments": {
       "typedRoutes": true

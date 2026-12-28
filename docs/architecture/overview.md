@@ -2,7 +2,7 @@
 
 - **状态**：参考
 - **影响范围**：全项目（`app/`、`src/`）
-- **生效版本**：v2.28.0
+- **生效版本**：v2.31.0
 
 ## 结论概览
 
@@ -20,6 +20,7 @@
 | `src/features/analytics/` | 多周期账务分析职责 | 分类占比排行、账户资金分布、日均支出、结余率、按月「本月单日分析」逐日柱图与单日详情下钻、按年/全量趋势聚合、单账户统计看板（流入/流出/净流水 KPI、近 30 天/12 月趋势、支出分类 Top 5、月度收支对照） | 交易写入、余额变更 | `app/` |
 | `src/features/export/` | 完整 JSON 备份导入导出职责 | Schema v8 完整 JSON 备份（`settings` 含外观主题 `themePreference` 与 `appSettings` 非敏感配置白名单：退款处理 `refund_accounting_mode`/诊断配置/预算/周期/报销/提醒/平账分类记忆 `settle_category_memory_v1`/最近分类图标 `category_recent_icons_v1` 等；`cloud_backup_config` 与 `privacy_security_config_v1` 严格本机隔离不随备份迁移；`iconStylePreference` 已移除宽容忽略；含账户三开关、`statementDayRule`、两级分类、快捷模板、交易明细及 FNV-1a 校验指纹，兼容 v1~v7 及旧版 v8 导入）生成、严格校验（上限 50 MiB）、导入前清空可导出配置防残留、单事务原子恢复及 Android 原生文件读写；只存配置不存日志条目与凭据 | 单笔业务记账规则 | `app/`、`cloud-backup` |
 | `src/features/cloud-backup/` | 多备份点云备份与快照恢复职责 | 支持无限多个 WebDAV（HTTPS 默认校验、`PROPFIND`/`MKCOL`/`PUT`/`GET`/`DELETE`）与 Google Drive（OAuth 2.0 PKCE `S256` + `drive.file` + Token 自动续期 + 同名文件 `PATCH` 覆盖）备份点并行同步与旧单通道配置自动迁移；按端点隔离硬件安全凭据（`expo-secure-store`）；账本变动始终默认自动防抖/切后台补传单文件 `ZeroTally-auto.json` 滚动覆盖，手动备份并发生成时间戳快照且不设自动裁剪上限 | 账本 JSON 序列化/反序列化规则（复用 `export`）、核心账目与资产业务规则 | `app/` |
+| `src/features/app-update/` | 应用内升级职责（默认零后台联网） | 官方 GitHub Release 强制 HTTPS（含全跳重定向与官方域名白名单）检查、流式 SHA-256 / 包名 / `versionCode` 严格防降级 / 签名证书一致性校验、Android `PackageInstaller` 会话提交、`MY_PACKAGE_REPLACED` 装完清理缓存/刷新小组件/尽力重开与通知兜底、本地专属偏好（不随备份导出）及更新对话框（原生插件 `plugins/with-android-app-updater.js`） | 远端推送、第三方镜像或 JS 热更新 | `app/` |
 | `src/features/settings/` | 应用设置、侧边抽屉与安全门禁职责 | 极简设置抽屉（顶栏右侧纯「i」关于图标、置顶外观切换持久化、账单搜索、分类管理、预算管理、周期账单、报销追踪、每日提醒与小组件、云备份、隐私与安全、手势与快捷技巧、高级设置、底部版本号连点 5 次直达诊断页不写开关）、4 位随机数字验证码清空账本弹窗与配置仓储 | 核心账目与资产业务规则 | `app/`、`export`、`cloud-backup` |
 | `src/features/security/` | 个性化隐私与安全中心职责 | 应用启动锁（原生顶层 Modal + 硬件返回拦截 + 冷启动就绪门禁）、系统生物识别验证器（`hasHardware && isEnrolled`）、4-6 位 PBKDF2-HMAC-SHA256 加盐 PIN（`SecureStore` 硬件隔离 + 阶梯防爆破锁定 + 变更前身份校验）、后台重锁策略、防截屏/后台遮罩与全应用敏感金额隐私脱敏开关（安全配置仅存本机） | 业务账务与云同步 | `app/`、`accounts`、`transactions` |
 | `src/features/budgets/` | 设置可选月度预算职责 | 月度总预算与一级分类预算配置持久化（`app_settings`）、按退款设置计算当月支出进度与预警/超支判定（默认关闭零干扰） | 账目写入与账户余额 | `app/`、`transactions` |

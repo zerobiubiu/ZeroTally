@@ -19,7 +19,7 @@
 
 ## 项目版本规则
 
-- 单一版本号事实来源为 `package.json` 的 `version`，同步到 `app.json` 的 `expo.version`（Android 发布时按需递增 `expo.android.versionCode`）。
+- 单一版本号事实来源为 `package.json` 的 `version`，同步到 `app.json` 的 `expo.version`；**每次 Tag 发版必须将 `expo.android.versionCode` 严格递增至高于上一 `v*` 标签**（CI `release-apk.yml` 与客户端应用内升级均强校验防降级）。
 - 遵循语义化版本（`MAJOR.MINOR.PATCH`）：初始版本为 `0.1.0`。仅在应用行为发生变更时递增版本；纯文档、注释或规则配置修改不递增版本。
 - 每次递增版本必须同步更新 `CHANGELOG.md`，并通过 `bun run check:version` 校验门禁。
 

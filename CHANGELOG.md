@@ -2,6 +2,17 @@
 
 本文件记录「ZeroTally」的语义化版本变更。
 
+## [2.31.0] - 2026-12-28
+
+### 新增 Android 应用内升级能力（默认零后台联网）
+
+- **原生 `PackageInstaller` 安装模块（零新增 npm 依赖）**：新增 Expo Config Plugin `plugins/with-android-app-updater.js`，注入 `REQUEST_INSTALL_PACKAGES` 与 `UPDATE_PACKAGES_WITHOUT_USER_ACTION` 权限、`ZeroTallyAppUpdaterModule`、`ZeroTallyAppUpdaterPackage`、非导出 `ZeroTallyAppUpdateStatusReceiver` 与 `ZeroTallyAppUpdateReplacedReceiver`（监听 `ACTION_MY_PACKAGE_REPLACED`）及 R8 Keep 规则；自动注册进 `MainApplication.kt`。
+- **传输与完整性双重门禁**：JS（`src/features/app-update/`）与原生层均显式强制 `https://` 并限定官方 GitHub 域名白名单（`api.github.com`、`github.com`、`objects.githubusercontent.com`、`release-assets.githubusercontent.com`），原生层关闭自动重定向逐跳复核，拒绝明文降级与非 443 端口；下载流式计算 SHA-256（优先 API `digest`，缺失时回退官方 `.sha256` 文件），并在下载后与提交安装前双重校验包名、`versionCode` 严格高于当前安装版本及签名证书 SHA-256 指纹一致。
+- **可控检测与“升级后自动执行”**：默认仅在「关于」页或「高级设置 › 应用更新」手动检查更新（零后台联网）；可选开启「启动时自动检查更新（默认关闭，每日最多静默检查一次，仅提醒不自动下载）」，支持忽略指定版本与浏览器打开 Release 兜底；用户点击「立即升级」后自动完成下载、校验与提交安装（Android 12+ 满足条件尝试免二次确认，始终处理 `STATUS_PENDING_USER_ACTION`）；升级完成后自动清理 APK 缓存、通过内部广播刷新桌面小组件、尽力重新打开新版本（受 BAL 限制且已授通知权限时发高优先级完成通知兜底；未授权通知权限时在对话框提前提示退化行为并支持可选授权），并在解锁后的首次启动展示更新摘要弹窗。
+- **本地隔离与隐私同步**：更新配置键 `app_update_config_v1` 故意不加入 `EXPORTABLE_SETTING_KEYS`，不随跨设备备份迁移；同步更新 `app/privacy.tsx` 说明应用内更新联网边界。
+- **CI `versionCode` 严格递增门禁**：`.github/workflows/release-apk.yml` 的 checkout 启用 `fetch-depth: 0`，Tag 发版校验当前 `expo.android.versionCode` 严格高于所有历史 `v*` 标签最大值；同步更新 `AGENTS.md` 版本规则。
+- 版本升至 v2.31.0（Android versionCode 115）；数据库 Schema（v12）与备份格式（v9）不变。
+
 ## [2.30.0] - 2026-12-22
 
 ### 周期账单支持「仅单账户 / 按顺序 / 每次手动」三种扣款模式
