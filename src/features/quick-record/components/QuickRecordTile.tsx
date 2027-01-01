@@ -32,8 +32,6 @@ import { useSecurity } from '../../security/security-context';
 import type { QuickRecordButtonItem } from '../types';
 
 export const QUICK_UNDO_DURATION_MS = 3000;
-/** 快捷记账卡片与「添加快捷」虚线卡的统一高度（单一事实来源） */
-export const QUICK_TILE_HEIGHT = 88;
 
 export interface ActiveQuickScrubState {
   item: QuickRecordButtonItem;
@@ -285,7 +283,6 @@ export function QuickRecordTile({
     isScrubbingThis && scrubPreview ? scrubPreview.amountCents : item.amountCents;
   const shownAccountName =
     isScrubbingThis && scrubPreview ? scrubPreview.accountName : item.accountName;
-  const amountColor = item.type === 'expense' ? theme.colors.expense : theme.colors.income;
   const itemCurrency = normalizeCurrencyCode(item.currency);
   const shownCurrency = normalizeCurrencyCode(
     isScrubbingThis && scrubPreview?.currency ? scrubPreview.currency : itemCurrency
@@ -389,97 +386,111 @@ export function QuickRecordTile({
               onQuickTap(item);
             }}
             style={({ pressed }) => [
-              styles.quickTile,
-              isScrubbingThis && theme.elevation.card,
-              {
-                backgroundColor: isScrubbingThis
-                  ? theme.colors.surfaceRaised
-                  : theme.colors.surface,
-                borderColor: isScrubbingThis ? theme.colors.action : theme.colors.border,
-                borderWidth: isScrubbingThis
-                  ? theme.borderWidth.focus
-                  : theme.borderWidth.hairline,
-                borderRadius: theme.radius.lg,
-                opacity: busy ? theme.opacity.disabled : 1,
-              },
+              styles.tileWrap,
               pressed && !isScrubbingThis && { transform: [{ scale: 0.97 }], opacity: 0.86 },
             ]}
           >
-            {/* 顶部身份行：圆形分类徽章 + 卡片名称 */}
-            <View style={styles.tileHeaderRow}>
-              <View
-                style={[
-                  styles.tileIconCircle,
-                  {
-                    backgroundColor: `${item.categoryColor}20`,
-                    borderRadius: theme.radius.full,
-                  },
-                ]}
-              >
-                {busy ? (
-                  <ActivityIndicator size="small" color={item.categoryColor} />
-                ) : (
-                  <AppIcon name={toCategoryLineIcon(item.categoryIcon)} size={18} color={item.categoryColor} />
-                )}
-              </View>
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.tileTitle,
-                  styles.crispText,
-                  {
-                    color: theme.colors.text,
-                    fontSize: theme.fontSize.sm,
-                    fontWeight: theme.fontWeight.semibold,
-                  },
-                ]}
-              >
-                {item.name}
-              </Text>
-            </View>
-
-            {/* 底部数字与账户行：左侧突出金额，右侧弱化动账账户 */}
-            <View style={styles.tileFooterRow}>
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.tabular,
-                  styles.tileAmount,
-                  styles.crispText,
-                  {
-                    color: amountColor,
-                    fontSize: theme.fontSize.base,
-                    fontWeight: theme.fontWeight.semibold,
-                  },
-                ]}
-              >
-                {signedAmount}
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.tileAccount,
-                  styles.crispText,
-                  {
-                    color:
-                      isScrubbingThis && scrubPreview?.axis === 'account'
-                        ? theme.colors.action
-                        : theme.colors.textMuted,
-                    fontSize: 12,
-                    fontWeight:
-                      isScrubbingThis && scrubPreview?.axis === 'account'
-                        ? theme.fontWeight.semibold
-                        : theme.fontWeight.regular,
-                  },
-                ]}
-              >
-                {shownAccountName}
-              </Text>
-            </View>
+            <QuickRecordTileFace
+              item={item}
+              signedAmount={signedAmount}
+              accountName={shownAccountName}
+              highlightAccount={isScrubbingThis && scrubPreview?.axis === 'account'}
+              active={isScrubbingThis}
+              busy={busy}
+            />
           </Pressable>
         )}
       </Animated.View>
     </GestureDetector>
+  );
+}
+
+/** 普通、微调与拖拽态使用同一张卡面；手势和删除按钮由外层各自处理。 */
+export function QuickRecordTileFace({
+  item,
+  signedAmount,
+  accountName = item.accountName,
+  highlightAccount = false,
+  active = false,
+  busy = false,
+}: {
+  item: QuickRecordButtonItem;
+  signedAmount: string;
+  accountName?: string;
+  highlightAccount?: boolean;
+  active?: boolean;
+  busy?: boolean;
+}) {
+  const { theme } = useTheme();
+  return (
+    <View
+      style={[
+        styles.quickTile,
+        active && theme.elevation.card,
+        {
+          backgroundColor: active ? theme.colors.surfaceRaised : theme.colors.surface,
+          borderColor: active ? theme.colors.action : theme.colors.border,
+          borderWidth: active ? theme.borderWidth.focus : theme.borderWidth.hairline,
+          borderRadius: theme.radius.lg,
+        },
+      ]}
+    >
+      <View style={styles.tileHeaderRow}>
+        <View
+          style={[
+            styles.tileIconCircle,
+            { backgroundColor: `${item.categoryColor}20`, borderRadius: theme.radius.full },
+          ]}
+        >
+          {busy ? (
+            <ActivityIndicator size="small" color={item.categoryColor} />
+          ) : (
+            <AppIcon name={toCategoryLineIcon(item.categoryIcon)} size={18} color={item.categoryColor} />
+          )}
+        </View>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.tileTitle,
+            styles.crispText,
+            { color: theme.colors.text, fontSize: theme.fontSize.sm, fontWeight: theme.fontWeight.semibold },
+          ]}
+        >
+          {item.name}
+        </Text>
+      </View>
+      <View style={styles.tileFooterRow}>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.tabular,
+            styles.tileAmount,
+            styles.crispText,
+            {
+              color: item.type === 'expense' ? theme.colors.expense : theme.colors.income,
+              fontSize: theme.fontSize.base,
+              fontWeight: theme.fontWeight.semibold,
+            },
+          ]}
+        >
+          {signedAmount}
+        </Text>
+        <Text
+          numberOfLines={1}
+          style={[
+            styles.tileAccount,
+            styles.crispText,
+            {
+              color: highlightAccount ? theme.colors.action : theme.colors.textMuted,
+              fontSize: 12,
+              fontWeight: highlightAccount ? theme.fontWeight.semibold : theme.fontWeight.regular,
+            },
+          ]}
+        >
+          {accountName}
+        </Text>
+      </View>
+    </View>
   );
 }
 

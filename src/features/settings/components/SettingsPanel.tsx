@@ -30,6 +30,7 @@ const THEME_OPTIONS: readonly { value: ThemePreference; label: string }[] = [
 
 type SettingsRoutePath =
   | '/search'
+  | '/batch-record'
   | '/categories'
   | '/currency-settings'
   | '/statement-import'
@@ -127,6 +128,7 @@ export function SettingsPanel({
 
   const accountingTools: readonly SettingsEntry[] = [
     { key: 'search', label: '搜索账单', icon: 'search-outline', path: '/search' },
+    { key: 'batch-record', label: '批量记账', icon: 'layers-outline', path: '/batch-record' },
     { key: 'categories', label: '分类管理', icon: 'pricetags-outline', path: '/categories' },
     {
       key: 'statement-import',

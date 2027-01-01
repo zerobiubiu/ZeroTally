@@ -184,21 +184,42 @@ describe('入账装配', () => {
     }
   });
 
-  it('金额无效按行号报错且不装配任何输入', () => {
+  it('支持单行覆盖日期，复制行保留独立日期', () => {
+    const customDay = row({ localId: 'x', amountExpr: '25', occurredOn: '2026-11-28' });
+    const copied = copyBatchRow(customDay, 'x2');
+    const result = buildBatchInputs({
+      rows: [row({ localId: 'a', amountExpr: '10' }), customDay, copied],
+      occurredOn: '2026-11-30',
+    });
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.inputs.map((item) => item.occurredOn)).toEqual([
+        '2026-11-30',
+        '2026-11-28',
+        '2026-11-28',
+      ]);
+    }
+  });
+
+  it('金额无效按行号报错并返回 errorLocalId，不装配任何输入', () => {
     const result = buildBatchInputs({
       rows: [row({ amountExpr: '10' }), row({ localId: 'b', amountExpr: '5-8' })],
       occurredOn: '2026-11-30',
     });
-    expect(result).toEqual({ ok: false, message: '第 2 行金额无效，请输入大于 0 且不超过上限的金额' });
+    expect(result).toEqual({
+      ok: false,
+      message: '第 2 行金额无效，请输入大于 0 且不超过上限的金额',
+      errorLocalId: 'b',
+    });
   });
 
-  it('缺分类或账户按行号报错；全空整批拒绝', () => {
+  it('缺分类或账户按行号报错并返回 errorLocalId；全空整批拒绝', () => {
     expect(
       buildBatchInputs({
-        rows: [row({ amountExpr: '1', categoryId: '' })],
+        rows: [row({ localId: 'c1', amountExpr: '1', categoryId: '' })],
         occurredOn: '2026-11-30',
       })
-    ).toEqual({ ok: false, message: '第 1 行缺少分类或账户' });
+    ).toEqual({ ok: false, message: '第 1 行缺少分类或账户', errorLocalId: 'c1' });
     expect(
       buildBatchInputs({ rows: [row(), row({ localId: 'b' })], occurredOn: '2026-11-30' })
     ).toEqual({ ok: false, message: '请至少填写一笔有效金额' });

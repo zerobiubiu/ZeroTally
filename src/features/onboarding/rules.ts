@@ -30,7 +30,7 @@ export const FIRST_LAUNCH_CARDS: readonly FirstLaunchCard[] = [
     id: 'record-first',
     icon: 'add-circle-outline',
     title: '点击底部 + 开始记账',
-    summary: '记完即回到明细。退款默认计入收入，也可在高级设置中改为冲减原支出。',
+    summary: '记完即回到明细。上滑底栏点右上角编辑图标即可抖动拖动快捷卡片、点击红杠删除。退款默认计入收入，也可在高级设置中改为冲减原支出。',
   },
   {
     id: 'import-bills',
@@ -123,6 +123,14 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     summary: '长按快捷卡片上下滑快速调金额、左右滑切换账户；轻点入账 3 秒内可原地撤销。',
   },
   {
+    id: 'quick-card-order',
+    group: 'quick-record',
+    icon: 'apps-outline',
+    title: '原地编辑快捷卡片',
+    gesture: '点右上角编辑图标',
+    summary: '上滑底栏，左侧「+」新建快捷卡片，右侧编辑图标进入抖动模式（平滑切换为对号完成图标）：按下卡片即刻浮起并震动反馈，拖动排序（停靠左右边缘自动翻页），松手吸附落座保存；点右上角红色减号确认删除。长按底栏「+」优先显示前 5 张，推荐项先点「常驻」再整理。',
+  },
+  {
     id: 'recommend-promote',
     group: 'quick-record',
     icon: 'pin-outline',
@@ -144,8 +152,8 @@ export const GESTURE_TIPS_CATALOG: readonly GestureTipItem[] = [
     group: 'quick-record',
     icon: 'copy-outline',
     title: '批量连记复制与继承',
-    gesture: '键盘「复制 / 下一笔」',
-    summary: '批量记账选分类即定收支，「复制」整行照抄、「下一笔」继承类型分类账户只键入金额，一次原子入账全部。',
+    gesture: '设置侧栏 › 批量记账',
+    summary: '在设置侧栏「账务工具 › 批量记账」进入；顶部横滑条一键追加模板，选分类即定收支，支持单行独立日期（适合旅行多日补记）、误删 4 秒撤销、错误自动定位与返回防丢草稿，「复制」整行照抄、「下一笔」继承并自动求值，一次原子入账全部。',
   },
   {
     id: 'record-account-expand',

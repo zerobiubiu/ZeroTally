@@ -1,14 +1,13 @@
 /**
  * 约束简报（Workflow B / C）：
- * - 快捷批量记账页：面向「旅行补记 / 一日多笔 / 同分类连续多笔」场景，由快捷记账面板顶栏图标进入
- * - 批量优先：新增行默认继承上一行类型/分类/账户（只改金额）；行尾与键盘「复制」一键插入完整副本；
- *   模板与常用推荐一键追加行；底部实时合计，单一 SQLite 事务原子批量入账
- * - 类型与分类融合：点按分类弹出与记一笔同款层级选择浮窗（支出/收入分段 + 一级→二级钻取），选分类即定收支
- * - 金额输入复用记一笔内置 4×4 计算键盘形态（不弹系统键盘），「下一笔」落行并继承新增；备注可选弹系统键盘
- * - 纯规则（继承/复制/合计/入账装配）收口于 src/features/transactions/batch-rules.ts
+ * - 快捷批量记账页：面向「旅行补记 / 一日多笔 / 同分类连续多笔」场景，由设置侧栏「账务工具 › 批量记账」进入
+ * - 批量优先：单行横滑模板/推荐一键追加、紧凑双行草稿行（支持单行独立日期覆盖、错误高亮定位、复制与 4 秒误删撤销）、
+ *   返回未入账防丢失确认与一键清空确认
+ * - 类型与分类融合：点按分类弹出与记一笔同款层级选择浮窗，选分类即定收支
+ * - 底部编辑坞零挤压 3 层布局：实时分色合计 + 主按钮、宽敞当前行编辑卡、内置 4×4 计算键盘（兼容 0 位小数币种与待求值提示）
  */
-import { Stack, useRouter } from 'expo-router';
-import React, { useCallback, useRef, type ComponentRef } from 'react';
+import { Stack, usePreventRemove, useRouter } from 'expo-router';
+import React, { useCallback, useEffect, useRef, useState, type ComponentRef } from 'react';
 import { KeyboardAvoidingView, Pressable, ScrollView, Text, type TextInput } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useDatabase } from '../src/db/database-context';
@@ -19,8 +18,10 @@ import { BatchEditorDock } from '../src/features/transactions/components/BatchEd
 import { batchRecordStyles as styles } from '../src/features/transactions/components/BatchRecordStyles';
 import { DatePickerSheet } from '../src/features/transactions/components/DatePickerSheet';
 import { useBatchRecord } from '../src/features/transactions/components/useBatchRecord';
+import { formatRelativeDateLabel } from '../src/shared/date/date';
 import { hapticLight, hapticSelection } from '../src/shared/haptics/haptics';
 import { AppIcon } from '../src/shared/ui/AppIcon';
+import { ConfirmDialog } from '../src/shared/ui/ConfirmDialog';
 import { SafeScreen } from '../src/shared/ui/SafeScreen';
 import { useTheme } from '../src/theme/theme-context';
 
@@ -44,6 +45,28 @@ export default function BatchRecordScreen(): React.JSX.Element {
     noteInputRef,
   });
 
+  const [leavePromptOpen, setLeavePromptOpen] = useState(false);
+  const [allowLeave, setAllowLeave] = useState(false);
+  const repeatLeaveRef = useRef<(() => void) | null>(null);
+
+  usePreventRemove(batch.hasUnsavedChanges && !batch.saving && !allowLeave, ({ repeat }) => {
+    batch.dismissSystemKeyboard();
+    repeatLeaveRef.current = repeat;
+    setLeavePromptOpen(true);
+  });
+
+  // 确认放弃后先提交 allowLeave=true 解除返回拦截，再在下一帧安全调用 repeat() 放行退出
+  useEffect(() => {
+    if (!allowLeave) {
+      return;
+    }
+    const repeat = repeatLeaveRef.current;
+    repeatLeaveRef.current = null;
+    repeat?.();
+  }, [allowLeave]);
+
+  const headerDateLabel = formatRelativeDateLabel(batch.occurredOn);
+
   return (
     <SafeScreen
       edges={['left', 'right']}
@@ -55,11 +78,11 @@ export default function BatchRecordScreen(): React.JSX.Element {
           headerRight: () => (
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel="选择记账日期"
+              accessibilityLabel={`选择默认记账日期，当前 ${headerDateLabel}`}
               onPress={() => {
                 batch.dismissSystemKeyboard();
                 hapticLight();
-                batch.setDateOpen(true);
+                batch.setDateTarget('default');
               }}
               style={({ pressed }) => [
                 styles.datePill,
@@ -78,7 +101,7 @@ export default function BatchRecordScreen(): React.JSX.Element {
                   },
                 ]}
               >
-                {batch.occurredOn}
+                {headerDateLabel}
               </Text>
             </Pressable>
           ),
@@ -101,14 +124,23 @@ export default function BatchRecordScreen(): React.JSX.Element {
           }}
         >
           <BatchDraftList
+            defaultDate={batch.occurredOn}
+            baseCurrency={batch.baseCurrency}
             quickItems={batch.quickItems}
             rows={batch.rows}
             activeId={batch.activeId}
+            errorRowId={batch.errorRowId}
+            canClearAll={batch.canClearAll}
             categories={batch.categories}
             catById={batch.catById}
             accNameMap={batch.accNameMap}
             accCurrencyMap={batch.accCurrencyMap}
             onAppendFromQuick={batch.appendFromQuick}
+            onRequestClearAll={() => {
+              batch.dismissSystemKeyboard();
+              hapticLight();
+              batch.setConfirmClearOpen(true);
+            }}
             onSelectRow={batch.handleSelectRow}
             onRowLayout={batch.handleRowLayout}
             onDuplicateRow={batch.duplicateRow}
@@ -120,10 +152,14 @@ export default function BatchRecordScreen(): React.JSX.Element {
         <BatchEditorDock
           bottomInset={insets.bottom}
           formError={batch.formError}
+          deletedUndo={batch.deletedUndo}
           stats={batch.stats}
+          hasMixedCurrency={batch.hasMixedCurrency}
           saving={batch.saving}
           activeRow={batch.activeRow}
           activeIndex={batch.activeIndex}
+          activeRowDate={batch.activeRowDate}
+          activeHasCustomDate={batch.activeHasCustomDate}
           activeCategory={batch.activeCategory}
           activeCategoryLabel={batch.activeCategoryLabel}
           activeAccountName={batch.activeAccountName}
@@ -131,7 +167,13 @@ export default function BatchRecordScreen(): React.JSX.Element {
           baseCurrency={batch.baseCurrency}
           noteFocused={batch.noteFocused}
           noteInputRef={noteInputRef}
+          onUndoDelete={batch.undoRemoveRow}
           onSubmitBatch={() => void batch.handleSubmitBatch()}
+          onOpenRowDatePicker={() => {
+            batch.dismissSystemKeyboard();
+            hapticLight();
+            batch.setDateTarget('row');
+          }}
           onOpenCategoryPicker={() => {
             batch.dismissSystemKeyboard();
             hapticLight();
@@ -188,13 +230,40 @@ export default function BatchRecordScreen(): React.JSX.Element {
       />
 
       <DatePickerSheet
-        visible={batch.dateOpen}
-        selectedDate={batch.occurredOn}
-        onSelect={(iso) => {
-          batch.setOccurredOn(iso);
-          batch.setDateOpen(false);
+        visible={batch.dateTarget !== null}
+        selectedDate={batch.dateTarget === 'row' ? batch.activeRowDate : batch.occurredOn}
+        onSelect={batch.handleSelectDate}
+        onClose={() => batch.setDateTarget(null)}
+      />
+
+      <ConfirmDialog
+        visible={batch.confirmClearOpen}
+        title="清空全部草稿"
+        message="将清空当前所有未入账的行并重置为一条空行。"
+        icon="trash-outline"
+        tone="destructive"
+        confirmLabel="清空"
+        cancelLabel="取消"
+        onCancel={() => batch.setConfirmClearOpen(false)}
+        onConfirm={batch.confirmClearAll}
+      />
+
+      <ConfirmDialog
+        visible={leavePromptOpen}
+        title="放弃未入账的草稿？"
+        message={`当前有 ${batch.nonEmptyCount} 行尚未入账的内容，返回后将不会保留。`}
+        icon="alert-circle-outline"
+        tone="warning"
+        confirmLabel="放弃返回"
+        cancelLabel="继续编辑"
+        onCancel={() => {
+          repeatLeaveRef.current = null;
+          setLeavePromptOpen(false);
         }}
-        onClose={() => batch.setDateOpen(false)}
+        onConfirm={() => {
+          setLeavePromptOpen(false);
+          setAllowLeave(true);
+        }}
       />
     </SafeScreen>
   );

@@ -2,7 +2,7 @@
 
 - **状态**：参考
 - **影响范围**：全项目（`app/`、`src/`）
-- **生效版本**：v2.31.0
+- **生效版本**：v2.32.0
 
 ## 结论概览
 
@@ -131,9 +131,9 @@ flowchart TD
 | UC-07 侧边抽屉设置、关于页、隐藏诊断日志导出、高级设置与验证码清空账本 | `app/(tabs)/_layout.tsx`、`app/about.tsx`、`app/diagnostics.tsx`、`app/advanced-settings.tsx` | `settings/components/SettingsDrawer.tsx`、`SettingsPanel.tsx`、`ClearLedgerDialog.tsx`、`shared/diagnostics/logger.ts`、`db/seed.ts` | `settings/repository.ts`、`db/schema.ts` | `src/db/schema.test.ts`、`src/shared/diagnostics/logger.test.ts` |
 | UC-08 多周期账务分析（按月「本月单日分析」与逐日下钻 / 按年 / 全部、分类占比、趋势与账户分布） | `app/analytics.tsx`（点击明细顶部总览卡进入） | `analytics/service.ts` (`getScopedAnalytics` / `getMonthlyAnalytics`) | `analytics/rules.ts` | `analytics/rules.test.ts`、`analytics/service.test.ts` |
 | UC-09 完整 JSON 备份导出与校验原子导入恢复 | `app/advanced-settings.tsx` | `export/service.ts`、`export/native-io.ts` | `export/formatter.ts`、`shared/integrity/checksum.ts` | `export/formatter.test.ts`、`export/service.test.ts` |
-| UC-10 底栏上滑快捷记账半屏窗（含常用推荐常驻化）、长按 `+` 扇形极速记账与原地 3 秒倒计时撤销 | `app/(tabs)/_layout.tsx` | `quick-record/components/QuickRecordSheet.tsx`、`QuickRadialOverlay.tsx`、`quick-record/service.ts` | `quick-record/repository.ts`、`scrub-rules.ts`、`radial-menu-rules.ts`、`recommendation-rules.ts` | `quick-record/service.test.ts`、`scrub-rules.test.ts`、`radial-menu-rules.test.ts`、`recommendation-rules.test.ts` |
+| UC-10 底栏上滑快捷记账半屏窗（含推荐常驻化与原地抖动编辑排序/删除）、长按 `+` 扇形极速记账与原地 3 秒倒计时撤销 | `app/(tabs)/_layout.tsx` | `quick-record/components/QuickRecordSheet.tsx`、`QuickRecordEditGrid.tsx`、`useQuickGridDrag.ts`、`QuickRadialOverlay.tsx`、`quick-record/service.ts` | `quick-record/repository.ts`（面板、扇形和批量记账共用 `quick_templates.sort_order`，排序仅调整可见卡片，保留暂不可用卡片的位置）、`grid-rules.ts`、`scrub-rules.ts`、`radial-menu-rules.ts`、`recommendation-rules.ts` | `quick-record/service.test.ts`、`grid-rules.test.ts`、`scrub-rules.test.ts`、`radial-menu-rules.test.ts`、`recommendation-rules.test.ts` |
 | UC-11 多备份点云备份（WebDAV / Google Drive 多点并发同步）、始终开启的单文件滚动自动备份与无上限手工快照恢复 | `app/cloud-backup.tsx`、`SettingsPanel.tsx`、`app/_layout.tsx` | `cloud-backup/service.ts`、`WebDavConfigSheet.tsx`、`GoogleDriveConfigSheet.tsx`、`CloudSnapshotsSheet.tsx` | `cloud-backup/rules.ts`、`config-repository.ts`、`webdav-provider.ts`、`google-drive-provider.ts`、`native-runtime.ts` | `cloud-backup/rules.test.ts`、`cloud-backup/service.test.ts` |
-| UC-12 快捷批量记账（类型分类融合弹选、复制/继承行、内置计算键盘、实时合计原子入账） | `app/batch-record.tsx` | `transactions/service.ts` (`createTransactionsBatch`) | `transactions/batch-rules.ts`、`amount-expression.ts`、`quick-record/service.ts`（追加条） | `transactions/batch-rules.test.ts` |
+| UC-12 快捷批量记账（横滑追加条、单行独立日期、错误定位、误删撤销、返回防丢失、内置 tonal 键盘与实时合计原子入账） | 设置侧栏「账务工具 › 批量记账」→ `app/batch-record.tsx` | `transactions/service.ts` (`createTransactionsBatch`) | `transactions/batch-rules.ts`、`components/useBatchRecord.ts`、`BatchDraftList.tsx`、`BatchEditorDock.tsx`、`BatchKeypadGrid.tsx`、`amount-expression.ts`、`quick-record/service.ts`（追加条） | `transactions/batch-rules.test.ts` |
 | UC-13 资产页组内拖拽排序、四分组信用置顶与记账账户条常用度排序 | `app/(tabs)/assets.tsx`、`app/record.tsx`、`app/batch-record.tsx`、`RefundSheet.tsx` | `accounts/service.ts` (`reorderAccounts`) | `accounts/rules/drag-sort-rules.ts`、`accounts/rules/account-order-rules.ts`、`usage-query.ts`、`transactions/rules.ts`（模板交易限制过滤） | `accounts/rules/drag-sort-rules.test.ts`、`accounts/rules/account-order-rules.test.ts`、`usage-query.test.ts` |
 | UC-14 资产变化趋势分析（净资产卡直达、按月锚点逆推回放柱图与逐月环比） | `app/asset-trend.tsx` | `analytics/service.ts` (`getAssetTrendReport`) | `analytics/asset-trend-rules.ts`、`accounts/rules/account-rules.ts`（汇总口径） | `analytics/asset-trend-rules.test.ts` |
 | UC-15 明细行手指锚定竖向长按菜单（`左上>右上>左下>右下`，支持滑选与松手定格点选）、左滑类型感知菜单（修改/复制/删除/退款）与单日结余点按切换 | `app/(tabs)/index.tsx`、`app/account-detail.tsx`、`app/search.tsx` | `transactions/components/useTransactionListInteractions.tsx`、`TransactionPressMenuOverlay.tsx`、`TransactionDetailSheet.tsx` | `transactions/row-actions-rules.ts`、`transactions/rules.ts` | `transactions/row-actions-rules.test.ts` |

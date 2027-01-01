@@ -161,6 +161,10 @@
 | [changes/0137-account-panel-bidirectional-grouped.md](changes/0137-account-panel-bidirectional-grouped.md) | 变更记录 | 已执行 | 账户横滑条改为上下双向滑展开、展开态不因滑动收起，并升级方案 A 紧凑抬头与分组 3 列白卡（v2.29.0） |
 | [changes/0138-recurring-ordered-deduction.md](changes/0138-recurring-ordered-deduction.md) | 变更记录 | 已执行 | 周期账单新增「仅单账户 / 按顺序 / 每次手动」三种扣款模式（余额/额度不足整笔切换、全部不足跳过不入账、手动不绑户现选并关自动）（v2.30.0） |
 | [changes/0139-in-app-android-update.md](changes/0139-in-app-android-update.md) | 变更记录 | 已执行 | 新增 Android 应用内升级能力（原生 `PackageInstaller` 插件、应用层强制 HTTPS 与官方域名白名单、流式 SHA-256 / 包名 / 严格 `versionCode` 防降级 / 签名校验、装完清理缓存/刷新小组件/尽力重开与通知兜底、CI `versionCode` 递增门禁，v2.31.0） |
+| [changes/0140-quick-record-card-order.md](changes/0140-quick-record-card-order.md) | 变更记录 | 已替代 | 快捷记账卡片二级列表排序（已由 0141 原地抖动编辑替代，v2.32.0） |
+| [changes/0141-quick-record-inline-edit.md](changes/0141-quick-record-inline-edit.md) | 变更记录 | 已替代 | 快捷记账原地抖动编辑初版（触感、浮起与顶栏布局已由 0142 升级，v2.32.0） |
+| [changes/0142-quick-record-hig-haptics-and-header.md](changes/0142-quick-record-hig-haptics-and-header.md) | 变更记录 | 已执行 | 快捷记账按下即浮起、Android 原生线性马达触感升级、对称图标顶栏过渡与批量记账移入设置侧栏（v2.32.0） |
+| [changes/0143-batch-record-ui-and-features.md](changes/0143-batch-record-ui-and-features.md) | 变更记录 | 已执行 | 批量记账 UI 重构与功能补齐：横滑追加条、紧凑双行草稿、零挤压编辑坞、单行独立日期、错误高亮滚动、误删 4 秒撤销、清空与返回防丢失（v2.32.0） |
 | [troubleshooting/0001-windows-android-apk-build.md](troubleshooting/0001-windows-android-apk-build.md) | 部署运维 | 参考 | Windows 下扁平依赖 hoisting 与 CMake/Ninja 路径长度问题排查方案 |
 | [troubleshooting/0002-json-import-undefined-is-not-a-function.md](troubleshooting/0002-json-import-undefined-is-not-a-function.md) | 参考说明 | 参考（已修复） | JSON 导入报「undefined is not a function」：`File.pickFileAsync` 返回值契约过期与错误归因分析（已于 v2.4.0 修复） |
 

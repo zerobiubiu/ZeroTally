@@ -144,3 +144,7 @@
 | [0136-transfer-b2c-dual-card-ui.md](0136-transfer-b2c-dual-card-ui.md) | 变更记录 | 已执行 | v2.28.6 | 转账页 B2-c 舒展无框双卡重构（右缘悬浮 ⇅ + 独立变动预览/跨币种双输汇率卡）并回归原装 `RecordKeypad` |
 | [0137-account-panel-bidirectional-grouped.md](0137-account-panel-bidirectional-grouped.md) | 变更记录 | 已执行 | v2.29.0 | 账户横滑条改为上下双向滑展开、展开态不因滑动收起，并升级方案 A 紧凑抬头与分组 3 列白卡 |
 | [0138-recurring-ordered-deduction.md](0138-recurring-ordered-deduction.md) | 变更记录 | 已执行 | v2.30.0 | 周期账单新增「仅单账户 / 按顺序 / 每次手动」三种扣款模式（余额/额度不足整笔切换、全部不足跳过不入账、手动不绑户现选并关自动） |
+| [0140-quick-record-card-order.md](0140-quick-record-card-order.md) | 变更记录 | 已替代 | v2.32.0 | 快捷记账卡片二级列表排序（交互已由 0141 原地抖动编辑替代） |
+| [0141-quick-record-inline-edit.md](0141-quick-record-inline-edit.md) | 变更记录 | 已替代 | v2.32.0 | 快捷记账原地抖动编辑初版（触感、浮起与顶栏布局已由 0142 升级） |
+| [0142-quick-record-hig-haptics-and-header.md](0142-quick-record-hig-haptics-and-header.md) | 变更记录 | 已执行 | v2.32.0 | 快捷记账按下即浮起、Android 原生线性马达触感升级、对称图标顶栏过渡与批量记账移入设置侧栏 |
+| [0143-batch-record-ui-and-features.md](0143-batch-record-ui-and-features.md) | 变更记录 | 已执行 | v2.32.0 | 批量记账 UI 重构与功能补齐：横滑追加条、紧凑双行草稿、零挤压编辑坞、单行独立日期、错误高亮滚动、误删 4 秒撤销、清空与返回防丢失 |

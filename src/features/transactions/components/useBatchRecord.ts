@@ -9,7 +9,7 @@ import {
   hapticSuccess,
   hapticWarning,
 } from '../../../shared/haptics/haptics';
-import { centsToInputString } from '../../../shared/money/money';
+import { centsToInputString, formatCentsToYuan } from '../../../shared/money/money';
 import {
   ACCOUNT_USAGE_WINDOW_DAYS,
   orderAccountsForRecording,
@@ -29,10 +29,12 @@ import {
   type AmountKey,
 } from '../amount-expression';
 import {
+  batchRowCents,
   buildBatchInputs,
   copyBatchRow,
   createInheritedRow,
   insertRowAfter,
+  isBatchRowEmpty,
   resolveBatchCategoryLabel,
   settleRowAmountExpr,
   summarizeBatchRows,
@@ -45,10 +47,18 @@ import {
 } from '../rules';
 import { createTransactionsBatch, getCategoryAccountMemory } from '../service';
 
+const UNDO_DELETE_TIMEOUT_MS = 4000;
+
 let draftSeq = 1;
 function nextDraftId(): string {
   draftSeq += 1;
   return `draft_${draftSeq}`;
+}
+
+export interface DeletedBatchRowUndo {
+  row: BatchDraftRow;
+  index: number;
+  label: string;
 }
 
 interface UseBatchRecordParams {
@@ -60,7 +70,9 @@ interface UseBatchRecordParams {
 }
 
 /**
- * 快捷批量记账状态与事务编排 Hook。
+ * 快捷批量记账状态与事务编排 Hook：
+ * 支持整批默认日期与单行独立日期覆盖、错误行自动聚焦滚动、误删草稿 4 秒撤销、
+ * 一键清空确认、返回防丢失判定与多币种折算提示。
  */
 export function useBatchRecord({
   db,
@@ -71,24 +83,38 @@ export function useBatchRecord({
 }: UseBatchRecordParams) {
   const { baseCurrency, convertToBase } = useCurrency();
   const [occurredOn, setOccurredOn] = useState(getTodayIsoDate());
-  const [dateOpen, setDateOpen] = useState(false);
+  const [dateTarget, setDateTarget] = useState<'default' | 'row' | null>(null);
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [quickItems, setQuickItems] = useState<QuickRecordButtonItem[]>([]);
   const [rows, setRows] = useState<BatchDraftRow[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [errorRowId, setErrorRowId] = useState<string | null>(null);
+  const [deletedUndo, setDeletedUndo] = useState<DeletedBatchRowUndo | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [categorySheetOpen, setCategorySheetOpen] = useState(false);
   const [accountSheetOpen, setAccountSheetOpen] = useState(false);
   const [noteFocused, setNoteFocused] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [committed, setCommitted] = useState(false);
   const [memory, setMemory] = useState(EMPTY_CATEGORY_ACCOUNT_MEMORY);
   const [accountUsage, setAccountUsage] = useState<Record<string, number>>({});
 
   const rowLayoutsRef = useRef<Record<string, number>>({});
   const pendingScrollIdRef = useRef<string | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // 监听系统键盘收起（如 Android 硬件返回键收起备注键盘），及时恢复内置 4×4 数字键盘
+  const clearUndoTimer = () => {
+    if (undoTimerRef.current !== null) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => () => clearUndoTimer(), []);
+
+  // 监听系统键盘收起（如 Android 硬件返回键收起备注键盘），及时恢复内置 4×4 计算键盘
   useEffect(() => {
     const sub = Keyboard.addListener('keyboardDidHide', () => {
       setNoteFocused(false);
@@ -197,7 +223,30 @@ export function useBatchRecord({
     [rows, accCurrencyMap, convertToBase]
   );
 
-  // 新增/复制/下一笔产生的新行自动滚入视野（点按已有行不触发滚动）
+  const hasMixedCurrency = useMemo(
+    () =>
+      rows.some((row) => {
+        const cur = accCurrencyMap.get(row.accountId) ?? 'CNY';
+        return cur !== baseCurrency && batchRowCents(row, cur) !== null;
+      }),
+    [rows, accCurrencyMap, baseCurrency]
+  );
+
+  const nonEmptyCount = useMemo(
+    () => rows.filter((row) => !isBatchRowEmpty(row)).length,
+    [rows]
+  );
+  const hasUnsavedChanges = nonEmptyCount > 0 && !committed;
+  const canClearAll = rows.length >= 2 || nonEmptyCount > 0;
+
+  // 入账成功后先让 hasUnsavedChanges 变为 false 并完成一次提交，再退出页面，防止触发返回拦截弹窗
+  useEffect(() => {
+    if (committed) {
+      onExitBack();
+    }
+  }, [committed, onExitBack]);
+
+  // 新增/复制/下一笔/报错定位产生的新焦点行自动滚入视野（点按已有行不触发滚动）
   useEffect(() => {
     const targetId = pendingScrollIdRef.current;
     if (!targetId) {
@@ -215,8 +264,15 @@ export function useBatchRecord({
     setActiveId(row.localId);
   };
 
-  const updateRow = (localId: string, patch: Partial<BatchDraftRow>) => {
+  const clearError = (localId?: string) => {
     setFormError(null);
+    if (!localId || errorRowId === localId) {
+      setErrorRowId(null);
+    }
+  };
+
+  const updateRow = (localId: string, patch: Partial<BatchDraftRow>) => {
+    clearError(localId);
     setRows((prev) =>
       prev.map((r) => {
         if (r.localId !== localId) {
@@ -257,6 +313,28 @@ export function useBatchRecord({
     return candidates[0]?.id ?? '';
   };
 
+  const createEmptyDefaultRow = (): BatchDraftRow => {
+    const defaultExpCatId =
+      buildCategoryTree(categories.filter((c) => c.type === 'expense'))[0]?.category.id ?? '';
+    const expenseCandidateAccs = orderAccountsForRecording(
+      accounts.filter((a) => isAccountSelectableForTxType(a, 'expense')),
+      accountUsage
+    );
+    const defaultAccId = resolveRememberedAccountId({
+      txType: 'expense',
+      categoryId: defaultExpCatId || null,
+      categories,
+      accounts: expenseCandidateAccs,
+      memory,
+    });
+    return createInheritedRow({
+      newId: nextDraftId(),
+      previous: null,
+      fallbackCategoryId: defaultExpCatId,
+      fallbackAccountId: defaultAccId,
+    });
+  };
+
   const handleSelectRow = (localId: string) => {
     hapticSelection();
     dismissSystemKeyboard();
@@ -270,7 +348,7 @@ export function useBatchRecord({
 
   const appendInheritedRow = () => {
     hapticLight();
-    setFormError(null);
+    clearError();
     dismissSystemKeyboard();
     const created = createInheritedRow({
       newId: nextDraftId(),
@@ -285,7 +363,7 @@ export function useBatchRecord({
 
   const appendFromQuick = (item: QuickRecordButtonItem) => {
     hapticLight();
-    setFormError(null);
+    clearError();
     dismissSystemKeyboard();
     const itemCurrency = normalizeCurrencyCode(item.currency ?? accCurrencyMap.get(item.accountId));
     const created: BatchDraftRow = {
@@ -297,9 +375,7 @@ export function useBatchRecord({
       note: item.note || item.name,
     };
     setRows((prev) => {
-      // 若当前只有 1 行且完全为空，直接替换该空行减少多余空行
-      const isSingleEmpty =
-        prev.length === 1 && !prev[0]!.amountExpr.trim() && !prev[0]!.note.trim();
+      const isSingleEmpty = prev.length === 1 && isBatchRowEmpty(prev[0]!);
       return isSingleEmpty ? [created] : [...prev, created];
     });
     activateNewRow(created);
@@ -308,7 +384,7 @@ export function useBatchRecord({
   /** 完整复制指定行并插入其下一行，焦点落到副本便于改数；支持连续复制 */
   const duplicateRow = (source: BatchDraftRow) => {
     hapticLight();
-    setFormError(null);
+    clearError();
     dismissSystemKeyboard();
     const created = copyBatchRow(source, nextDraftId());
     setRows((prev) => insertRowAfter(prev, source.localId, created));
@@ -319,15 +395,60 @@ export function useBatchRecord({
     if (rows.length <= 1) {
       return;
     }
-    hapticLight();
-    setFormError(null);
     const idx = rows.findIndex((r) => r.localId === localId);
+    const target = rows[idx];
+    if (!target) {
+      return;
+    }
+    hapticLight();
+    clearError(localId);
     const nextRows = rows.filter((r) => r.localId !== localId);
     setRows(nextRows);
     if (activeId === localId) {
       const neighbor = nextRows[Math.min(idx, nextRows.length - 1)];
       setActiveId(neighbor?.localId ?? null);
     }
+    // 非空行提供 4 秒原位撤销，防止误删已填内容
+    if (!isBatchRowEmpty(target)) {
+      const cur = rowCurrency(target);
+      const cents = batchRowCents(target, cur);
+      const catLabel = resolveBatchCategoryLabel(categories, target.categoryId) || '草稿';
+      const label =
+        cents !== null ? `${catLabel} ${formatCentsToYuan(cents, cur)}` : catLabel;
+      clearUndoTimer();
+      setDeletedUndo({ row: target, index: idx, label });
+      undoTimerRef.current = setTimeout(() => {
+        undoTimerRef.current = null;
+        setDeletedUndo(null);
+      }, UNDO_DELETE_TIMEOUT_MS);
+    }
+  };
+
+  const undoRemoveRow = () => {
+    if (!deletedUndo) {
+      return;
+    }
+    hapticSelection();
+    clearUndoTimer();
+    const { row: restored, index } = deletedUndo;
+    setDeletedUndo(null);
+    setRows((prev) => {
+      const insertAt = Math.min(index, prev.length);
+      return [...prev.slice(0, insertAt), restored, ...prev.slice(insertAt)];
+    });
+    activateNewRow(restored);
+  };
+
+  const confirmClearAll = () => {
+    hapticLight();
+    clearUndoTimer();
+    setDeletedUndo(null);
+    setConfirmClearOpen(false);
+    clearError();
+    dismissSystemKeyboard();
+    const first = createEmptyDefaultRow();
+    setRows([first]);
+    setActiveId(first.localId);
   };
 
   const handlePressKey = (key: AmountKey) => {
@@ -349,12 +470,13 @@ export function useBatchRecord({
     const settled = settleRowAmountExpr(activeRow, rowCurrency(activeRow));
     if (settled === null) {
       hapticWarning();
+      setErrorRowId(activeRow.localId);
       setFormError(`第 ${activeIndex + 1} 行金额无效，请输入大于 0 的金额`);
       return;
     }
     hapticSelection();
     dismissSystemKeyboard();
-    setFormError(null);
+    clearError();
     const settledRow: BatchDraftRow = { ...activeRow, amountExpr: settled };
     const created = createInheritedRow({
       newId: nextDraftId(),
@@ -377,7 +499,6 @@ export function useBatchRecord({
       return;
     }
     hapticSelection();
-    // 换成新类型后原账户若不可用（如投资账户记支出），按分类账户记忆改选
     const current = accounts.find((acc) => acc.id === activeRow.accountId);
     const eligibleAccounts = orderAccountsForRecording(
       accounts.filter((acc) => isAccountSelectableForTxType(acc, type)),
@@ -397,15 +518,33 @@ export function useBatchRecord({
     setCategorySheetOpen(false);
   };
 
+  const handleSelectDate = (iso: string) => {
+    if (dateTarget === 'row' && activeRow) {
+      hapticSelection();
+      updateRow(activeRow.localId, {
+        occurredOn: iso === occurredOn ? undefined : iso,
+      });
+    } else if (dateTarget === 'default') {
+      hapticSelection();
+      setOccurredOn(iso);
+    }
+    setDateTarget(null);
+  };
+
   const handleSubmitBatch = async () => {
     if (saving) {
       return;
     }
-    setFormError(null);
+    clearError();
     const result = buildBatchInputs({ rows, occurredOn, rowCurrency });
     if (!result.ok) {
       hapticWarning();
       setFormError(result.message);
+      if (result.errorLocalId) {
+        setErrorRowId(result.errorLocalId);
+        pendingScrollIdRef.current = result.errorLocalId;
+        setActiveId(result.errorLocalId);
+      }
       return;
     }
     dismissSystemKeyboard();
@@ -414,7 +553,7 @@ export function useBatchRecord({
       await createTransactionsBatch(db, result.inputs);
       notifyChange();
       hapticSuccess();
-      onExitBack();
+      setCommitted(true);
     } catch (err) {
       hapticWarning();
       setFormError(err instanceof Error ? err.message : '批量入账失败');
@@ -429,16 +568,21 @@ export function useBatchRecord({
     : '';
   const activeAccountName = activeRow ? (accNameMap.get(activeRow.accountId) ?? '') : '';
   const activeCurrency: CurrencyCode = activeRow ? rowCurrency(activeRow) : baseCurrency;
+  const activeRowDate = activeRow?.occurredOn ?? occurredOn;
+  const activeHasCustomDate = Boolean(activeRow?.occurredOn && activeRow.occurredOn !== occurredOn);
 
   return {
     occurredOn,
-    setOccurredOn,
-    dateOpen,
-    setDateOpen,
+    dateTarget,
+    setDateTarget,
+    activeRowDate,
+    activeHasCustomDate,
+    handleSelectDate,
     categories,
     quickItems,
     rows,
     activeId,
+    errorRowId,
     activeRow,
     activeIndex,
     activeCategory,
@@ -450,7 +594,16 @@ export function useBatchRecord({
     accCurrencyMap,
     activeCurrency,
     baseCurrency,
+    hasMixedCurrency,
     stats,
+    nonEmptyCount,
+    hasUnsavedChanges,
+    canClearAll,
+    deletedUndo,
+    undoRemoveRow,
+    confirmClearOpen,
+    setConfirmClearOpen,
+    confirmClearAll,
     categorySheetOpen,
     setCategorySheetOpen,
     accountSheetOpen,

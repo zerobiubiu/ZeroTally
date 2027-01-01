@@ -12,18 +12,14 @@ import {
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { useTheme } from '../../../theme/theme-context';
 import type { Account } from '../../accounts/types';
+import { GRID_COLUMNS, GRID_GAP, GRID_ROWS_PER_PAGE, ITEMS_PER_PAGE, QUICK_TILE_HEIGHT } from '../grid-rules';
 import type { QuickScrubAxis } from '../scrub-rules';
 import type { QuickRecordButtonItem } from '../types';
 import {
-  QUICK_TILE_HEIGHT,
   QuickRecordTile,
   type ActiveQuickScrubState,
   type QuickCardUndoState,
 } from './QuickRecordTile';
-
-const GRID_COLUMNS = 2;
-const GRID_ROWS_PER_PAGE = 3;
-const ITEMS_PER_PAGE = GRID_COLUMNS * GRID_ROWS_PER_PAGE;
 
 export type QuickGridCell =
   | { kind: 'item'; item: QuickRecordButtonItem }
@@ -237,7 +233,7 @@ export function QuickRecordGridPager({
                     width: windowWidth,
                     paddingHorizontal: theme.spacing.lg,
                     paddingTop: theme.spacing.md,
-                    gap: 10,
+                    gap: GRID_GAP,
                   },
                 ]}
               >
@@ -252,7 +248,7 @@ export function QuickRecordGridPager({
                       key={`p${pIdx}_r${rowIdx}`}
                       style={[
                         styles.gridRow,
-                        { gap: 10, zIndex: rowHasActiveScrub ? 20 : 1 },
+                        { gap: GRID_GAP, zIndex: rowHasActiveScrub ? 20 : 1 },
                       ]}
                     >
                       {row.map((cell, colIdx) => {

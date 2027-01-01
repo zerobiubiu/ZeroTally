@@ -1,6 +1,7 @@
 import React from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { normalizeCurrencyCode, type CurrencyCode } from '../../../shared/currency/currency';
+import { formatRelativeDateLabel } from '../../../shared/date/date';
 import { formatCentsToYuan, formatTransactionAmount } from '../../../shared/money/money';
 import { AppIcon } from '../../../shared/ui/AppIcon';
 import { toCategoryLineIcon } from '../../../shared/ui/brand-icons';
@@ -15,14 +16,19 @@ import {
 import { batchRecordStyles as styles } from './BatchRecordStyles';
 
 interface BatchDraftListProps {
+  defaultDate: string;
+  baseCurrency: CurrencyCode;
   quickItems: readonly QuickRecordButtonItem[];
   rows: readonly BatchDraftRow[];
   activeId: string | null;
+  errorRowId: string | null;
+  canClearAll: boolean;
   categories: readonly Category[];
   catById: ReadonlyMap<string, Category>;
   accNameMap: ReadonlyMap<string, string>;
   accCurrencyMap: ReadonlyMap<string, CurrencyCode>;
   onAppendFromQuick: (item: QuickRecordButtonItem) => void;
+  onRequestClearAll: () => void;
   onSelectRow: (localId: string) => void;
   onRowLayout: (localId: string, y: number) => void;
   onDuplicateRow: (row: BatchDraftRow) => void;
@@ -31,17 +37,25 @@ interface BatchDraftListProps {
 }
 
 /**
- * 批量记账滚动内容区：模板与常用推荐一键追加条 + 批量草稿行列表 + 新增继承行按钮。
+ * 批量记账滚动内容区：
+ * - 单行横滑快捷追加条（释放列表首屏空间）+ 轻量清空入口
+ * - 紧凑双行草稿行卡片（左侧序号与分类徽章，中栏分类/账户/备注/独立日期角标，右侧金额与大热区复制/删除）
+ * - 底部虚线「再加一行（继承上一行）」
  */
 export function BatchDraftList({
+  defaultDate,
+  baseCurrency,
   quickItems,
   rows,
   activeId,
+  errorRowId,
+  canClearAll,
   categories,
-   catById,
-   accNameMap,
-   accCurrencyMap,
-   onAppendFromQuick,
+  catById,
+  accNameMap,
+  accCurrencyMap,
+  onAppendFromQuick,
+  onRequestClearAll,
   onSelectRow,
   onRowLayout,
   onDuplicateRow,
@@ -52,87 +66,131 @@ export function BatchDraftList({
 
   return (
     <>
-      {/* 模板与常用推荐一键追加条 */}
-      {quickItems.length > 0 ? (
-        <View>
-          <Text
-            style={[
-              styles.sectionTitle,
-              { color: theme.colors.textMuted, marginBottom: theme.spacing.xs },
-            ]}
-          >
-            点按模板 / 推荐追加一行
+      <View style={styles.quickSection}>
+        <View style={styles.quickHeaderRow}>
+          <Text style={[styles.sectionTitle, { color: theme.colors.textMuted }]}>
+            {quickItems.length > 0 ? '快捷追加' : `草稿明细（${rows.length}）`}
           </Text>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm }}>
-            {quickItems.map((item) => (
-              <Pressable
-                key={item.id}
-                accessibilityRole="button"
-                accessibilityLabel={`追加${item.type === 'expense' ? '支出' : '收入'} ${item.name} ${formatCentsToYuan(item.amountCents, normalizeCurrencyCode(item.currency))}`}
-                onPress={() => onAppendFromQuick(item)}
-                style={({ pressed }) => [
-                  styles.quickChip,
-                  {
-                    backgroundColor: theme.colors.surfaceRaised,
-                    borderRadius: theme.radius.sm,
-                  },
-                  pressed && { opacity: theme.opacity.pressed },
-                ]}
+          {canClearAll ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="清空全部草稿"
+              hitSlop={8}
+              onPress={onRequestClearAll}
+              style={({ pressed }) => [styles.clearBtn, pressed && { opacity: theme.opacity.pressed }]}
+            >
+              <AppIcon name="trash-outline" size={13} color={theme.colors.textMuted} />
+              <Text
+                style={{
+                  color: theme.colors.textMuted,
+                  fontSize: theme.fontSize.xs,
+                  fontWeight: theme.fontWeight.semibold,
+                }}
               >
-                <View
-                  style={[
-                    styles.typeDot,
+                清空
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+
+        {quickItems.length > 0 ? (
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={styles.quickScrollContent}
+          >
+            {quickItems.map((item) => {
+              const cur = normalizeCurrencyCode(item.currency);
+              return (
+                <Pressable
+                  key={item.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`追加${item.type === 'expense' ? '支出' : '收入'} ${item.name} ${formatCentsToYuan(item.amountCents, cur)}`}
+                  onPress={() => onAppendFromQuick(item)}
+                  style={({ pressed }) => [
+                    styles.quickChip,
                     {
-                      backgroundColor:
-                        item.type === 'expense' ? theme.colors.expense : theme.colors.income,
+                      backgroundColor: theme.colors.surfaceRaised,
+                      borderColor: theme.colors.border,
                       borderRadius: theme.radius.full,
                     },
+                    pressed && { opacity: theme.opacity.pressed, transform: [{ scale: 0.96 }] },
                   ]}
-                />
-                <Text
-                  style={{
-                    color: theme.colors.text,
-                    fontSize: theme.fontSize.sm,
-                    fontWeight: theme.fontWeight.semibold,
-                  }}
                 >
-                  {item.name}
-                </Text>
-                <Text
-                  style={[
-                    styles.tabular,
-                    {
-                      color: theme.colors.textMuted,
+                  <View
+                    style={[
+                      styles.typeDot,
+                      {
+                        backgroundColor:
+                          item.type === 'expense' ? theme.colors.expense : theme.colors.income,
+                        borderRadius: theme.radius.full,
+                      },
+                    ]}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={{
+                      color: theme.colors.text,
                       fontSize: theme.fontSize.xs,
-                      marginLeft: theme.spacing.xs,
-                    },
-                  ]}
-                >
-                  {formatCentsToYuan(item.amountCents, normalizeCurrencyCode(item.currency))}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      ) : null}
+                      fontWeight: theme.fontWeight.semibold,
+                    }}
+                  >
+                    {item.name}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.tabular,
+                      {
+                        color: theme.colors.textMuted,
+                        fontSize: theme.fontSize.xs,
+                        marginLeft: 4,
+                      },
+                    ]}
+                  >
+                    {formatCentsToYuan(item.amountCents, cur)}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        ) : null}
+      </View>
 
-      {/* 批量草稿行：点按选中交由底部内置键盘编辑；行尾复制 / 删除 */}
       {rows.map((row, idx) => {
         const isActive = row.localId === activeId;
+        const isError = row.localId === errorRowId;
         const rowCurrency = normalizeCurrencyCode(accCurrencyMap.get(row.accountId));
         const cents = batchRowCents(row, rowCurrency);
         const cat = catById.get(row.categoryId);
         const label = resolveBatchCategoryLabel(categories, row.categoryId);
         const typeColor = row.type === 'income' ? theme.colors.income : theme.colors.expense;
+        const accName = accNameMap.get(row.accountId) ?? '选账户';
+        const showCurrencyCode = rowCurrency !== baseCurrency;
+        const customDate =
+          row.occurredOn && row.occurredOn !== defaultDate
+            ? formatRelativeDateLabel(row.occurredOn)
+            : null;
         const amountText =
           cents !== null
             ? formatTransactionAmount(row.type, cents, undefined, rowCurrency)
             : row.amountExpr || '待输入';
+        const subMeta = [showCurrencyCode ? `${accName} · ${rowCurrency}` : accName, row.note]
+          .filter(Boolean)
+          .join(' · ');
+
+        const cardBg = isError ? theme.colors.expenseSubtle : theme.colors.surfaceRaised;
+        const cardBorder = isError
+          ? theme.colors.expense
+          : isActive
+            ? theme.colors.action
+            : theme.colors.border;
+
         return (
           <Pressable
             key={row.localId}
             accessibilityRole="button"
-            accessibilityLabel={`第 ${idx + 1} 行，${row.type === 'expense' ? '支出' : '收入'} ${label || '未选分类'}，${amountText}${isActive ? '，编辑中' : ''}`}
+            accessibilityLabel={`第 ${idx + 1} 行，${row.type === 'expense' ? '支出' : '收入'} ${label || '未选分类'}，${amountText}${customDate ? `，${customDate}` : ''}${isError ? '，输入有误' : isActive ? '，编辑中' : ''}`}
             accessibilityState={{ selected: isActive }}
             onPress={() => {
               if (!isActive) {
@@ -143,74 +201,97 @@ export function BatchDraftList({
             style={[
               styles.rowCard,
               {
-                backgroundColor: theme.colors.surfaceRaised,
+                backgroundColor: cardBg,
                 borderRadius: theme.radius.md,
-                borderColor: isActive ? theme.colors.action : 'transparent',
-                borderWidth: isActive ? theme.borderWidth.focus : theme.borderWidth.hairline,
-                padding: isActive ? 11 : 12,
+                borderColor: cardBorder,
+                borderWidth: isActive || isError ? theme.borderWidth.selection : theme.borderWidth.hairline,
+                paddingHorizontal: 10,
+                paddingVertical: 9,
               },
             ]}
           >
-            <View style={styles.rowHeader}>
-              <Text
-                style={[
-                  styles.tabular,
-                  { color: theme.colors.placeholder, fontSize: theme.fontSize.xs },
-                ]}
-              >
-                #{idx + 1}
-              </Text>
-              {cat ? (
-                <AppIcon name={toCategoryLineIcon(cat.icon)} size={15} color={typeColor} />
-              ) : null}
+            <Text
+              style={[
+                styles.rowRank,
+                styles.tabular,
+                {
+                  color: isError
+                    ? theme.colors.expense
+                    : isActive
+                      ? theme.colors.action
+                      : theme.colors.placeholder,
+                },
+              ]}
+            >
+              {idx + 1}
+            </Text>
+
+            <View
+              style={[
+                styles.rowIconCircle,
+                {
+                  backgroundColor: cat ? `${cat.color}1C` : theme.colors.chipInactive,
+                  borderRadius: theme.radius.full,
+                },
+              ]}
+            >
+              <AppIcon
+                name={cat ? toCategoryLineIcon(cat.icon) : 'pricetag-outline'}
+                size={17}
+                color={cat ? cat.color : theme.colors.textMuted}
+              />
+            </View>
+
+            <View style={styles.rowBody}>
+              <View style={styles.rowTitleLine}>
+                <Text
+                  numberOfLines={1}
+                  style={{
+                    flexShrink: 1,
+                    color: label ? theme.colors.text : theme.colors.placeholder,
+                    fontSize: theme.fontSize.sm,
+                    fontWeight: theme.fontWeight.semibold,
+                  }}
+                >
+                  {label || '选分类'}
+                </Text>
+                {customDate ? (
+                  <View
+                    style={[
+                      styles.rowDateBadge,
+                      {
+                        backgroundColor: theme.colors.actionSurface,
+                        borderRadius: theme.radius.sm,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.tabular,
+                        {
+                          color: theme.colors.actionTextOnSubtle,
+                          fontSize: 10,
+                          fontWeight: theme.fontWeight.semibold,
+                        },
+                      ]}
+                    >
+                      {customDate}
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
               <Text
                 numberOfLines={1}
                 style={{
-                  flexShrink: 1,
-                  color: label ? theme.colors.text : theme.colors.placeholder,
-                  fontSize: theme.fontSize.sm,
-                  fontWeight: theme.fontWeight.semibold,
-                }}
-              >
-                {label || '选分类'}
-              </Text>
-              <Text
-                numberOfLines={1}
-                style={{
-                  flexShrink: 1,
-                  color: theme.colors.textMuted,
+                  color: isError ? theme.colors.expenseTextOnSubtle : theme.colors.textMuted,
                   fontSize: theme.fontSize.xs,
                 }}
               >
-                {accNameMap.get(row.accountId) ?? '选账户'}
+                {subMeta}
               </Text>
-              <View style={styles.flex} />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`复制第 ${idx + 1} 行到下一行`}
-                hitSlop={8}
-                onPress={() => onDuplicateRow(row)}
-                style={({ pressed }) => [pressed && { opacity: theme.opacity.pressed }]}
-              >
-                <AppIcon name="copy-outline" size={17} color={theme.colors.textSecondary} />
-              </Pressable>
-              {rows.length > 1 ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`删除第 ${idx + 1} 行`}
-                  hitSlop={8}
-                  onPress={() => onRemoveRow(row.localId)}
-                  style={({ pressed }) => [
-                    { marginLeft: theme.spacing.sm },
-                    pressed && { opacity: theme.opacity.pressed },
-                  ]}
-                >
-                  <AppIcon name="close-circle" size={18} color={theme.colors.placeholder} />
-                </Pressable>
-              ) : null}
             </View>
 
-            <View style={styles.rowAmountLine}>
+            <View style={styles.rowRight}>
               <Text
                 numberOfLines={1}
                 style={[
@@ -219,28 +300,52 @@ export function BatchDraftList({
                     color:
                       cents !== null
                         ? typeColor
-                        : row.amountExpr
+                        : row.amountExpr || isError
                           ? theme.colors.expense
                           : theme.colors.placeholder,
-                    fontSize: theme.fontSize.lg,
+                    fontSize: theme.fontSize.base,
                     fontWeight: theme.fontWeight.semibold,
                   },
                 ]}
               >
                 {amountText}
               </Text>
-              {row.note ? (
-                <Text
-                  numberOfLines={1}
-                  style={{
-                    flexShrink: 1,
-                    color: theme.colors.textMuted,
-                    fontSize: theme.fontSize.xs,
-                  }}
+              <View style={styles.rowActions}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`复制第 ${idx + 1} 行到下一行`}
+                  hitSlop={6}
+                  onPress={() => onDuplicateRow(row)}
+                  style={({ pressed }) => [
+                    styles.rowIconBtn,
+                    {
+                      backgroundColor: theme.colors.surfaceGrouped,
+                      borderRadius: theme.radius.full,
+                    },
+                    pressed && { opacity: theme.opacity.pressed },
+                  ]}
                 >
-                  {row.note}
-                </Text>
-              ) : null}
+                  <AppIcon name="copy-outline" size={14} color={theme.colors.textSecondary} />
+                </Pressable>
+                {rows.length > 1 ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`删除第 ${idx + 1} 行`}
+                    hitSlop={6}
+                    onPress={() => onRemoveRow(row.localId)}
+                    style={({ pressed }) => [
+                      styles.rowIconBtn,
+                      {
+                        backgroundColor: theme.colors.surfaceGrouped,
+                        borderRadius: theme.radius.full,
+                      },
+                      pressed && { opacity: theme.opacity.pressed },
+                    ]}
+                  >
+                    <AppIcon name="trash-outline" size={14} color={theme.colors.textMuted} />
+                  </Pressable>
+                ) : null}
+              </View>
             </View>
           </Pressable>
         );
@@ -252,15 +357,19 @@ export function BatchDraftList({
         onPress={onAppendInheritedRow}
         style={({ pressed }) => [
           styles.addRowBtn,
-          { backgroundColor: theme.colors.surfaceRaised, borderRadius: theme.radius.md },
+          {
+            backgroundColor: theme.colors.surface,
+            borderColor: theme.colors.borderStrong,
+            borderRadius: theme.radius.md,
+          },
           pressed && { opacity: theme.opacity.pressed },
         ]}
       >
-        <AppIcon name="add-circle-outline" size={18} color={theme.colors.action} />
+        <AppIcon name="add-circle-outline" size={17} color={theme.colors.action} />
         <Text
           style={{
             color: theme.colors.action,
-            fontSize: theme.fontSize.base,
+            fontSize: theme.fontSize.sm,
             fontWeight: theme.fontWeight.semibold,
           }}
         >

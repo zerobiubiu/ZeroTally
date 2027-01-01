@@ -21,11 +21,11 @@ export interface UseQuickRecordSheetGesturesParams {
   windowWidth: number;
   pageCount: number;
   hasMultiplePages: boolean;
-  composing: boolean;
+  editing: boolean;
   isScrubbing: boolean;
   onClose: () => void;
   onExpandFullRecord: () => void;
-  onDismissComposer: () => void;
+  onDismissEditor: () => void;
   onCloseAnimationFinished: () => void;
 }
 
@@ -37,11 +37,11 @@ export function useQuickRecordSheetGestures({
   windowWidth,
   pageCount,
   hasMultiplePages,
-  composing,
+  editing,
   isScrubbing,
   onClose,
   onExpandFullRecord,
-  onDismissComposer,
+  onDismissEditor,
   onCloseAnimationFinished,
 }: UseQuickRecordSheetGesturesParams) {
   const reducedMotion = useReducedMotion();
@@ -68,12 +68,14 @@ export function useQuickRecordSheetGestures({
   const windowWidthRef = useRef(windowWidth);
   const pageIndexRef = useRef(clampedPageIndex);
   const pageCountRef = useRef(pageCount);
-  const composingRef = useRef(composing);
+  const editingRef = useRef(editing);
   const draggingVerticalRef = useRef(false);
   const draggingHorizontalRef = useRef(false);
   const expandHintFiredRef = useRef(false);
+  const springTargetPageRef = useRef<number | null>(null);
+  const lastSyncedWidthRef = useRef(windowWidth);
   const onCloseAnimationFinishedRef = useRef(onCloseAnimationFinished);
-  const onDismissComposerRef = useRef(onDismissComposer);
+  const onDismissEditorRef = useRef(onDismissEditor);
 
   useEffect(() => {
     openRef.current = open;
@@ -82,15 +84,15 @@ export function useQuickRecordSheetGestures({
     windowWidthRef.current = windowWidth;
     pageIndexRef.current = clampedPageIndex;
     pageCountRef.current = pageCount;
-    composingRef.current = composing;
+    editingRef.current = editing;
     onCloseAnimationFinishedRef.current = onCloseAnimationFinished;
-    onDismissComposerRef.current = onDismissComposer;
+    onDismissEditorRef.current = onDismissEditor;
   }, [
     clampedPageIndex,
-    composing,
+    editing,
     gridSheetHeight,
     onCloseAnimationFinished,
-    onDismissComposer,
+    onDismissEditor,
     open,
     pageCount,
     pullingOpen,
@@ -101,6 +103,13 @@ export function useQuickRecordSheetGestures({
     if (draggingHorizontalRef.current) {
       return;
     }
+    const widthChanged = windowWidth !== lastSyncedWidthRef.current;
+    // springToPage 触发的页码变更由其自身弹簧/定时动画驱动，避免 setValue 打断成硬切跳页
+    if (!widthChanged && springTargetPageRef.current === clampedPageIndex) {
+      return;
+    }
+    lastSyncedWidthRef.current = windowWidth;
+    springTargetPageRef.current = null;
     pagerTranslateX.setValue(-clampedPageIndex * windowWidth);
   }, [clampedPageIndex, pagerTranslateX, windowWidth]);
 
@@ -147,6 +156,7 @@ export function useQuickRecordSheetGestures({
           onCloseAnimationFinishedRef.current();
           setMounted(false);
           setReadyToExpandFull(false);
+          springTargetPageRef.current = null;
           setPageIndex(0);
         }
       });
@@ -160,9 +170,9 @@ export function useQuickRecordSheetGestures({
     }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       hapticLight();
-      if (composingRef.current) {
+      if (editingRef.current) {
         Keyboard.dismiss();
-        onDismissComposerRef.current();
+        onDismissEditorRef.current();
       } else {
         onClose();
       }
@@ -178,7 +188,7 @@ export function useQuickRecordSheetGestures({
     hapticLight();
     expandHintFiredRef.current = false;
     setReadyToExpandFull(false);
-    onDismissComposerRef.current();
+    onDismissEditorRef.current();
     expandLiftY.setValue(0);
     onExpandFullRecord();
   }, [expandLiftY, onExpandFullRecord]);
@@ -188,6 +198,7 @@ export function useQuickRecordSheetGestures({
       const clamped = Math.max(0, Math.min(pageCountRef.current - 1, targetPage));
       const changed = clamped !== pageIndexRef.current;
       pageIndexRef.current = clamped;
+      springTargetPageRef.current = clamped;
       setPageIndex(clamped);
       if (changed) {
         hapticSelection();
@@ -215,7 +226,7 @@ export function useQuickRecordSheetGestures({
 
   // 网格态全区竖向手势：面板任意位置向下滑关，向上滑二次展开完整记一笔
   const gridVerticalPanGesture = usePanGesture({
-    enabled: open && !composing && !isScrubbing,
+    enabled: open && !editing && !isScrubbing,
     disableReanimated: true,
     runOnJS: true,
     activeOffsetY: [-10, 10],
@@ -352,7 +363,7 @@ export function useQuickRecordSheetGestures({
 
   // 快捷选项横向分页手势：与整窗竖向手势正交隔离，单卡微调时暂停
   const horizontalPagerGesture = usePanGesture({
-    enabled: open && !composing && !isScrubbing && hasMultiplePages,
+    enabled: open && !editing && !isScrubbing && hasMultiplePages,
     disableReanimated: true,
     runOnJS: true,
     activeOffsetX: [-10, 10],

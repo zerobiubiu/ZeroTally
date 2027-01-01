@@ -11,6 +11,10 @@ interface BatchKeypadGridProps {
   hasActiveRow: boolean;
   saving: boolean;
   activeExpr: string;
+  /** 0 位小数币种（如 JPY/KRW）禁用小数点键 */
+  allowDecimal: boolean;
+  /** 当前表达式含未计算 +/- 时提示会先求值 */
+  pendingOp: boolean;
   onPressKey: (key: AmountKey) => void;
   onClearAmount: () => void;
   onDuplicateActiveRow: () => void;
@@ -18,13 +22,16 @@ interface BatchKeypadGridProps {
 }
 
 /**
- * 批量记账内置 4×4 计算键盘：左下「复制」整行副本，右下「下一笔」按算式结果落行并继承新增。
+ * 批量记账内置 4×4 计算键盘：
+ * 干净 tonal 键帽，左下「复制」整行副本，右下「下一笔 / = 下一笔」按算式结果落行并继承新增。
  */
 export function BatchKeypadGrid({
   bottomInset,
   hasActiveRow,
   saving,
   activeExpr,
+  allowDecimal,
+  pendingOp,
   onPressKey,
   onClearAmount,
   onDuplicateActiveRow,
@@ -32,38 +39,43 @@ export function BatchKeypadGrid({
 }: BatchKeypadGridProps): React.JSX.Element {
   const { theme } = useTheme();
 
-  const renderDigitKey = (digit: AmountKey, label = digit) => (
-    <Pressable
-      key={digit}
-      accessibilityRole="button"
-      accessibilityLabel={label}
-      disabled={!hasActiveRow}
-      onPress={() => onPressKey(digit)}
-      style={({ pressed }) => [
-        styles.keyCap,
-        theme.elevation.card,
-        {
-          backgroundColor: theme.colors.surfaceRaised,
-          borderRadius: theme.radius.md,
-          opacity: hasActiveRow ? 1 : theme.opacity.disabled,
-        },
-        pressed && { opacity: theme.opacity.pressed },
-      ]}
-    >
-      <Text
-        style={[
-          styles.tabular,
+  const renderDigitKey = (digit: AmountKey, label = digit, disabled = false) => {
+    const isDisabled = !hasActiveRow || disabled;
+    return (
+      <Pressable
+        key={digit}
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityState={{ disabled: isDisabled }}
+        disabled={isDisabled}
+        onPress={() => onPressKey(digit)}
+        style={({ pressed }) => [
+          styles.keyCap,
           {
-            color: theme.colors.text,
-            fontSize: theme.fontSize.xl,
-            fontWeight: theme.fontWeight.semibold,
+            backgroundColor: theme.colors.surfaceRaised,
+            borderColor: theme.colors.border,
+            borderWidth: theme.borderWidth.hairline,
+            borderRadius: theme.radius.md,
+            opacity: isDisabled ? theme.opacity.disabled : 1,
           },
+          pressed && !isDisabled && { opacity: theme.opacity.pressed, transform: [{ scale: 0.97 }] },
         ]}
       >
-        {label}
-      </Text>
-    </Pressable>
-  );
+        <Text
+          style={[
+            styles.tabular,
+            {
+              color: theme.colors.text,
+              fontSize: theme.fontSize.xl,
+              fontWeight: theme.fontWeight.semibold,
+            },
+          ]}
+        >
+          {label}
+        </Text>
+      </Pressable>
+    );
+  };
 
   const renderOperatorKey = (op: '+' | '-') => {
     const active = activeExpr.at(-1) === op;
@@ -76,13 +88,12 @@ export function BatchKeypadGrid({
         onPress={() => onPressKey(op)}
         style={({ pressed }) => [
           styles.keyCap,
-          theme.elevation.card,
           {
-            backgroundColor: active ? theme.colors.actionSubtle : theme.colors.surfaceRaised,
+            backgroundColor: active ? theme.colors.actionSubtle : theme.colors.chipInactive,
             borderRadius: theme.radius.md,
             opacity: hasActiveRow ? 1 : theme.opacity.disabled,
           },
-          pressed && { opacity: theme.opacity.pressed },
+          pressed && hasActiveRow && { opacity: theme.opacity.pressed, transform: [{ scale: 0.97 }] },
         ]}
       >
         <Text
@@ -104,10 +115,10 @@ export function BatchKeypadGrid({
         paddingHorizontal: theme.spacing.sm,
         paddingTop: theme.spacing.sm,
         paddingBottom: Math.max(bottomInset, theme.spacing.sm),
-        gap: theme.spacing.sm,
+        gap: 6,
       }}
     >
-      <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
+      <View style={[styles.keyRow, { gap: 6 }]}>
         {renderDigitKey('1')}
         {renderDigitKey('2')}
         {renderDigitKey('3')}
@@ -125,34 +136,33 @@ export function BatchKeypadGrid({
           }}
           style={({ pressed }) => [
             styles.keyCap,
-            theme.elevation.card,
             {
-              backgroundColor: theme.colors.surfaceRaised,
+              backgroundColor: theme.colors.chipInactive,
               borderRadius: theme.radius.md,
               opacity: hasActiveRow ? 1 : theme.opacity.disabled,
             },
-            pressed && { opacity: theme.opacity.pressed },
+            pressed && hasActiveRow && { opacity: theme.opacity.pressed, transform: [{ scale: 0.97 }] },
           ]}
         >
           <AppIcon name="backspace-outline" size={22} color={theme.colors.textSecondary} />
         </Pressable>
       </View>
 
-      <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
+      <View style={[styles.keyRow, { gap: 6 }]}>
         {renderDigitKey('4')}
         {renderDigitKey('5')}
         {renderDigitKey('6')}
         {renderOperatorKey('-')}
       </View>
 
-      <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
+      <View style={[styles.keyRow, { gap: 6 }]}>
         {renderDigitKey('7')}
         {renderDigitKey('8')}
         {renderDigitKey('9')}
         {renderOperatorKey('+')}
       </View>
 
-      <View style={[styles.keyRow, { gap: theme.spacing.sm }]}>
+      <View style={[styles.keyRow, { gap: 6 }]}>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="复制当前行到下一行"
@@ -160,19 +170,20 @@ export function BatchKeypadGrid({
           onPress={onDuplicateActiveRow}
           style={({ pressed }) => [
             styles.keyCap,
-            theme.elevation.card,
             {
-              backgroundColor: theme.colors.surfaceRaised,
+              backgroundColor: theme.colors.chipInactive,
               borderRadius: theme.radius.md,
               opacity: hasActiveRow && !saving ? 1 : theme.opacity.disabled,
             },
-            pressed && { opacity: theme.opacity.pressed },
+            pressed &&
+              hasActiveRow &&
+              !saving && { opacity: theme.opacity.pressed, transform: [{ scale: 0.97 }] },
           ]}
         >
           <Text
             style={{
               color: theme.colors.textSecondary,
-              fontSize: theme.fontSize.base,
+              fontSize: theme.fontSize.sm,
               fontWeight: theme.fontWeight.semibold,
             }}
           >
@@ -181,11 +192,11 @@ export function BatchKeypadGrid({
         </Pressable>
 
         {renderDigitKey('0')}
-        {renderDigitKey('.', '.')}
+        {renderDigitKey('.', '.', !allowDecimal)}
 
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel="下一笔，按算式结果落行并新增继承行"
+          accessibilityLabel={pendingOp ? '计算并进入下一笔' : '下一笔，按算式结果落行并新增继承行'}
           disabled={!hasActiveRow || saving}
           onPress={() => {
             if (!hasActiveRow) {
@@ -200,17 +211,19 @@ export function BatchKeypadGrid({
               borderRadius: theme.radius.md,
               opacity: hasActiveRow && !saving ? 1 : theme.opacity.disabled,
             },
-            pressed && hasActiveRow && !saving && { opacity: theme.opacity.pressed },
+            pressed &&
+              hasActiveRow &&
+              !saving && { opacity: theme.opacity.pressed, transform: [{ scale: 0.97 }] },
           ]}
         >
           <Text
             style={{
               color: theme.colors.onAction,
-              fontSize: theme.fontSize.base,
+              fontSize: pendingOp ? theme.fontSize.sm : theme.fontSize.base,
               fontWeight: theme.fontWeight.semibold,
             }}
           >
-            下一笔
+            {pendingOp ? '= 下一笔' : '下一笔'}
           </Text>
         </Pressable>
       </View>

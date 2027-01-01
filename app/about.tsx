@@ -68,6 +68,11 @@ export default function AboutScreen(): React.JSX.Element {
         '收支和余额同步更新。支持多货币账户、交易时汇率快照与手动改汇率；退款可在高级设置中选择计入收入或冲减原支出，切换不改账户余额。',
     },
     {
+      icon: 'flash-outline',
+      title: '快捷记账，原地拖拽与整理',
+      subtitle: '上滑底栏左侧新建、右侧编辑图标切换抖动整理，按下即浮起并带原生触感反馈，红杠确认删除。批量记账位于设置侧栏「账务工具」。',
+    },
+    {
       icon: 'code-working-outline',
       title: '开放 JSON 格式无锁定',
       subtitle:

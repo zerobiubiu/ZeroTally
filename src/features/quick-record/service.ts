@@ -13,11 +13,13 @@ import {
   findActiveQuickTemplateButtons,
   findAllQuickTemplates,
   findQuickTemplateById,
+  findQuickTemplateOrder,
   findRecommendedQuickCandidates,
   findStarterQuickTemplateContext,
   getNextQuickTemplateSortOrder,
   insertQuickTemplateRow,
   updateQuickTemplateRow,
+  updateQuickTemplateSortOrder,
 } from './repository';
 import {
   buildStarterRecommendedQuickButtons,
@@ -119,6 +121,46 @@ export async function listQuickRecordButtons(
     custom,
     recommendations: buildStarterRecommendedQuickButtons(starterContext, custom),
   };
+}
+
+/** 只允许提交当前可见卡片的完整排列，隐藏卡片在全量序列中原位保留。 */
+export async function reorderQuickTemplates(
+  db: SqlExecutor,
+  orderedIds: readonly string[]
+): Promise<void> {
+  let before: string[] = [];
+  await traceWriteOperation({
+    module: 'quick-record',
+    event: 'templates_reordered',
+    message: '调整快捷卡片顺序',
+    context: () => ({ before: { order: before }, after: { order: orderedIds } }),
+    run: (step) =>
+      db.withTransaction(async (tx) => {
+        const slots = await findQuickTemplateOrder(tx);
+        before = slots.filter((slot) => slot.active).map((slot) => slot.id);
+        const ids = new Set(orderedIds);
+        if (ids.size !== orderedIds.length) {
+          throw new Error('排序列表中有重复的快捷卡片');
+        }
+        if (before.length !== orderedIds.length || before.some((id) => !ids.has(id))) {
+          throw new Error('快捷卡片已变化，请取消后重新排序');
+        }
+        step('校验可用卡片', { count: before.length });
+
+        // 复用原有序号（包括删除留下的间隔）；旧备份有并列序号时才按全量顺序重新编号。
+        const hasTies = slots.some((slot, i) => i > 0 && slots[i - 1]!.sortOrder === slot.sortOrder);
+        const now = new Date().toISOString();
+        let next = 0;
+        for (const [index, slot] of slots.entries()) {
+          const id = slot.active ? orderedIds[next++]! : slot.id;
+          const sortOrder = hasTies ? (index + 1) * 10 : slot.sortOrder;
+          if (id !== slot.id || sortOrder !== slot.sortOrder) {
+            await updateQuickTemplateSortOrder(tx, id, sortOrder, now);
+          }
+        }
+        step('保存卡片顺序');
+      }),
+  });
 }
 
 /** 诊断快照：快捷模板前后状态（含备注与排序） */

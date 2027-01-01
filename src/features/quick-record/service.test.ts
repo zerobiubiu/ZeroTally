@@ -13,7 +13,9 @@ import {
   createQuickTemplate,
   deleteQuickTemplate,
   executeQuickRecord,
+  listAllQuickTemplates,
   listQuickRecordButtons,
+  reorderQuickTemplates,
   updateQuickTemplate,
 } from './service';
 
@@ -124,6 +126,64 @@ describe('quick-record 快捷记账服务层（真实 SQLite）', () => {
     expect(afterDelete.recommendations[0]).toMatchObject({
       categoryId: 'cat_exp_food_lunch',
       amountCents: 1500,
+    });
+  });
+
+  describe('手动排序', () => {
+    const input = {
+      type: 'expense',
+      amountCents: 500,
+      categoryId: 'cat_exp_transport_metro',
+      accountId: DEFAULT_WALLET_ACCOUNT_ID,
+    } as const;
+
+    it('跨页移动同名卡，保留每张卡的内容、推荐顺序与账户余额，新卡追加在最后', async () => {
+      for (let i = 1; i <= 7; i++) {
+        await createQuickTemplate(db, { ...input, name: '地铁', amountCents: i * 100, note: `线路${i}` });
+      }
+      const { custom, recommendations } = await listQuickRecordButtons(db);
+      const moved = [custom[6]!, ...custom.slice(0, 6)];
+      await reorderQuickTemplates(db, moved.map((card) => card.id));
+      expect(await listQuickRecordButtons(db)).toEqual({ custom: moved, recommendations });
+
+      const appended = await createQuickTemplate(db, { ...input, name: '返程' });
+      const stored = await listAllQuickTemplates(db);
+      expect(stored.map((card) => card.id)).toEqual([...moved.map((card) => card.id), appended.id]);
+      expect((await getAccountById(db, input.accountId))?.balanceCents).toBe(0);
+    });
+
+    it('停用的卡片保留原位置，恢复后与并列序号的旧卡均按新顺序展示', async () => {
+      const a = await createQuickTemplate(db, { ...input, name: '上班' });
+      const hidden = await createQuickTemplate(db, {
+        ...input, name: '午餐', categoryId: 'cat_exp_food_lunch',
+      });
+      const b = await createQuickTemplate(db, { ...input, name: '下班' });
+      await db.run('UPDATE categories SET is_archived = 1 WHERE id = ?', [hidden.categoryId]);
+      await reorderQuickTemplates(db, [b.id, a.id]);
+      expect((await listAllQuickTemplates(db))[1]).toEqual(hidden);
+      await db.run('UPDATE categories SET is_archived = 0 WHERE id = ?', [hidden.categoryId]);
+      const readIds = async () => (await listQuickRecordButtons(db)).custom.map((card) => card.id);
+      expect(await readIds()).toEqual([b.id, hidden.id, a.id]);
+
+      await db.run('UPDATE quick_templates SET sort_order = 0');
+      const reversed = (await readIds()).reverse();
+      await reorderQuickTemplates(db, reversed);
+      expect(await readIds()).toEqual(reversed);
+    });
+
+    it('拒绝重复、遗漏、失效或推荐 ID，写入中途失败也不留下半套排序', async () => {
+      const a = await createQuickTemplate(db, { ...input, name: '上班' });
+      const b = await createQuickTemplate(db, { ...input, name: '下班' });
+      const original = await listAllQuickTemplates(db);
+      const rec = (await listQuickRecordButtons(db)).recommendations[0]!;
+      await expect(reorderQuickTemplates(db, [a.id, a.id])).rejects.toThrow('重复');
+      for (const ids of [[b.id], [b.id, 'removed'], [b.id, rec.id]]) {
+        await expect(reorderQuickTemplates(db, ids)).rejects.toThrow('已变化');
+      }
+      await db.exec(`CREATE TRIGGER refuse_second_move BEFORE UPDATE OF sort_order ON quick_templates
+        WHEN OLD.name = '上班' BEGIN SELECT RAISE(ABORT, '排序写入失败'); END`);
+      await expect(reorderQuickTemplates(db, [b.id, a.id])).rejects.toThrow('排序写入失败');
+      expect(await listAllQuickTemplates(db)).toEqual(original);
     });
   });
 

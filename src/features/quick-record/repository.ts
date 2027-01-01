@@ -79,7 +79,7 @@ function mapTemplateRow(row: QuickTemplateRow): QuickTemplate {
 
 export async function findAllQuickTemplates(db: SqlExecutor): Promise<QuickTemplate[]> {
   const rows = await db.getAll<QuickTemplateRow>(
-    'SELECT * FROM quick_templates ORDER BY sort_order ASC, created_at ASC'
+    'SELECT * FROM quick_templates ORDER BY sort_order ASC, created_at ASC, id ASC'
   );
   return rows.map(mapTemplateRow);
 }
@@ -94,6 +94,22 @@ export async function findQuickTemplateById(
   return row ? mapTemplateRow(row) : null;
 }
 
+// 展示与排序共用同一可用性条件。排序时还需保留暂不可见模板所在的位置。
+const TEMPLATE_SOURCE = `FROM quick_templates q
+  INNER JOIN categories c ON c.id = q.category_id
+  INNER JOIN accounts a ON a.id = q.account_id`;
+const TEMPLATE_ACTIVE = `c.is_archived = 0 AND a.is_archived = 0 AND a.is_selectable = 1
+  AND a.template_type NOT IN ('debt', 'lent')
+  AND (q.type = 'income' OR a.template_type != 'investment')`;
+const TEMPLATE_ORDER = 'ORDER BY q.sort_order ASC, q.created_at ASC, q.id ASC';
+
+export function findQuickTemplateOrder(db: SqlExecutor) {
+  return db.getAll<{ id: string; sortOrder: number; active: number }>(
+    `SELECT q.id, q.sort_order AS sortOrder, (${TEMPLATE_ACTIVE}) AS active
+     ${TEMPLATE_SOURCE} ${TEMPLATE_ORDER}`
+  );
+}
+
 /** 查询当前所有可用（对应分类未停用，账户未归档且可选）的自定义快捷模板展示列表 */
 export async function findActiveQuickTemplateButtons(
   db: SqlExecutor
@@ -106,12 +122,9 @@ export async function findActiveQuickTemplateButtons(
        c.color AS category_color,
        a.name AS account_name,
        a.currency AS account_currency
-     FROM quick_templates q
-     INNER JOIN categories c ON c.id = q.category_id AND c.is_archived = 0
-     INNER JOIN accounts a ON a.id = q.account_id AND a.is_archived = 0 AND a.is_selectable = 1
-     WHERE a.template_type NOT IN ('debt', 'lent')
-       AND (q.type = 'income' OR a.template_type != 'investment')
-     ORDER BY q.sort_order ASC, q.created_at ASC`
+     ${TEMPLATE_SOURCE}
+     WHERE ${TEMPLATE_ACTIVE}
+     ${TEMPLATE_ORDER}`
   );
   return rows.map((row) => ({
     id: row.id,
@@ -292,6 +305,19 @@ export async function updateQuickTemplateRow(
     ]
   );
   return res.changes;
+}
+
+export async function updateQuickTemplateSortOrder(
+  db: SqlExecutor,
+  id: string,
+  sortOrder: number,
+  updatedAt: string
+): Promise<void> {
+  await db.run('UPDATE quick_templates SET sort_order = ?, updated_at = ? WHERE id = ?', [
+    sortOrder,
+    updatedAt,
+    id,
+  ]);
 }
 
 export async function deleteQuickTemplateRow(db: SqlExecutor, id: string): Promise<number> {

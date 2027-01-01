@@ -31,7 +31,7 @@
 
 # ZeroTally
 
-ZeroTally `v2.31.0` 是面向 Android 的本地离线个人记账与资产管理应用，基于 React Native（Expo SDK 58 + TypeScript + Expo Router + `expo-sqlite`）开发，采用 MIT 协议开源。
+ZeroTally `v2.32.0` 是面向 Android 的本地离线个人记账与资产管理应用，基于 React Native（Expo SDK 58 + TypeScript + Expo Router + `expo-sqlite`）开发，采用 MIT 协议开源。
 
 应用围绕十项工程与交互约束构建：
 
@@ -88,7 +88,7 @@ ZeroTally `v2.31.0` 是面向 Android 的本地离线个人记账与资产管理
 | 外部账单导入与撤销 | 设置侧栏「账单导入」按三步完成（选择文件 → 核对分类 → 确认入账），本地解析微信支付（XLSX/CSV）、支付宝（CSV）与常见银行流水（CSV/XLSX），支持 UTF-8/GBK 自动解码、分类智能推荐、疑似重复标记、预览筛选胶囊（全部 / 疑似重复 / 需确认分类）、逐笔改方向/换分类/勾选，保存导入历史并支持整批安全撤销 | 文件仅在本机解析且限制 20 MiB / 20,000 行；重复项默认不勾选，批次内账目被编辑或关联退款、手续费、报销、周期账单时整体拒绝撤销（[app/statement-import.tsx](app/statement-import.tsx)、[src/features/statement-import/](src/features/statement-import/)） |
 | 账户对账中心 | 设置侧栏「账务工具 › 账户对账」进入，录入户带符号实际余额/欠款，对照账面余额计算差额、列出上次对账后新增/修改流水并保留历史记录，可一键查看流水或前往账户详情平账 | 对账记录仅存本机配置不改余额；实际余额复用账户余额安全上限校验；历史最多 300 条且自动重算差额（[app/reconciliation.tsx](app/reconciliation.tsx)、[src/features/accounts/reconciliation/](src/features/accounts/reconciliation/)） |
 | 资产与负债账户 | 六模板类型（信用/资金/投资理财/储值/欠款/借出，创建后锁定）四分组展示、信用置顶、组内长按拖拽排序；无描边分组式新增/编辑表单（账户信息全模板可填、名称智能默认、卡号 4 位分组、内嵌 10 组全彩/线框 1:1 图标面板、`计入总资产`/`计入净资产`/`记账时可选` 三开关层级）；账户详情大卡右上角「账户信息 ›」直达独立账户信息二级页（单行/整组一键复制）；信用卡账期卡支持左右滑动切期，点开进入「账期详情」二级页（含消费/退款/还款明细、「去还这一期」及逐卡「出账日当天消费」归属切换），支持分账期还款与手续费、欠款/借出利息与对方子账、固定存款与到期提醒；账户详情支持单账户统计看板、上滑吸顶小卡（信用有欠款柔和「还款」+ 主色「记一笔」、无欠款与普通资产主色「记一笔」，大卡保留「平账」且底部恒留「记一笔」）、平账（默认仅调余额，可选勾选「生成平账记录」经记一笔同款二级分类页选择并记忆分类）、归档与三重验证级联删除；净资产卡直达资产变化趋势页 | 负债欠款存为负净值；总资产按 `includeInTotalAssets` 统计非负余额，净资产与总负债按 `includeInNetWorth` 汇总（净资产 ⊆ 总资产），归档账户一律排除（[src/features/accounts/](src/features/accounts/)、[app/account-info.tsx](app/account-info.tsx)、[app/credit-cycle-detail.tsx](app/credit-cycle-detail.tsx)、[app/asset-trend.tsx](app/asset-trend.tsx)、[app/account-dashboard.tsx](app/account-dashboard.tsx)） |
-| 快捷记账与批量记账 | 底栏上滑快捷半屏窗（自定义模板 + 常用推荐 / 推荐模板常驻子区（近 30 天加权常用、近 7 天权重更高；无高频记录时给出冷启动起步模板）：推荐点按即记账、「常驻」一键固化，3 秒圆环倒计时原地撤销、单卡长按上下调金额/左右切账户、全屏编辑）；长按 `+` 唤出 5 项扇形极速记账（模板优先、推荐补位）；批量记账页支持类型分类融合弹选、复制行/继承行、内置计算键盘与实时合计 | 批量记账先全量校验，再经 `createTransactionsBatch` 在单事务内全成功或全回滚提交（[src/features/quick-record/](src/features/quick-record/)、[app/batch-record.tsx](app/batch-record.tsx)） |
+| 快捷记账与批量记账 | 上滑底栏，顶栏左侧 `+` 新建、居中标题、右侧同位置编辑/完成对号图标过渡切换。轻点卡片入账并支持 3 秒原地撤销，长按可滑动调金额、切账户或松手编辑。进入抖动模式后，按下卡片即刻浮起并触发原生线性马达震动反馈，拖动排序（停靠左右边缘自动翻页，松手吸附落座保存），点右上角红色减号确认删除。长按 `+` 扇形菜单优先显示前 5 张；推荐按近 30 天加权计算，无高频时展示起步模板，点「常驻」后即可整理。批量记账入口位于设置侧栏「账务工具 › 批量记账」。 | 批量记账沿用快捷卡片顺序：单行横滑追加条、紧凑双行草稿行、零挤压 3 层编辑坞与 tonal 计算键盘（0 位小数禁小数点、待运算显「= 下一笔」），支持单行独立日期、错误自动定位标红、误删 4 秒撤销、一键清空与返回防丢失；先全量校验，再经 `createTransactionsBatch` 单事务全成功或全回滚提交（[src/features/quick-record/](src/features/quick-record/)、[app/batch-record.tsx](app/batch-record.tsx)） |
 | 多周期财务分析 | 按月 / 按年 / 全部维度分析：按月视图主打「本月单日分析」全月柱图（含日均虚线、逐日点选明细与当日下钻），按年/全部展示可下钻月度/年度柱图，全周期提供环比/同比增幅、消费节奏洞察、可展开二级分类排行、大额单笔 Top 5 与账户分布 | 点击单日明细入口、分类、二级分类或账户均可直达 `/search` 查看对应原始流水；点击 Top 5 直接唤出交易详情浮窗（[app/analytics.tsx](app/analytics.tsx)、[src/features/analytics/](src/features/analytics/)） |
 | 分类管理与多主题 UI | 分层式新增/编辑（主表单 + 独立图标页、模板快捷项）、13 组 700+ 项线框分类图标、8 组推荐色 + 任意 #RRGGBB 自定义分类色、10 组全彩/线框 1:1 账户矢量图标（共 333 项双模式 SVG，含 28 项通用与 221 家统一分组境内银行）、同级长按拖拽排序、停用沉底、删除时原子迁移历史账目、分类树独立 JSON 增量合并/覆盖导入导出；系统/浅色/深色主题持久化与全局崩溃恢复边界 | 停用分类仅在新增记账隐藏，不删除历史账务；根级 `AppErrorBoundary` 防止渲染异常白屏闪退并支持脱敏摘要复制（[app/categories.tsx](app/categories.tsx)、[src/shared/ui/](src/shared/ui/)） |
 

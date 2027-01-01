@@ -1,7 +1,7 @@
 /**
  * 快捷记账面板数据加载与业务操作 Hook：
  * - 统一管理快捷模板、常用推荐、分类、账户与近 90 天使用频次查询
- * - 编排一秒入账、3 秒原地撤销倒计时（防重排）、长按微调持久化、推荐转常驻及模板增删改
+ * - 编排一秒入账、3 秒原地撤销倒计时（防重排）、长按微调持久化、推荐转常驻及模板增删改与排序
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useDatabase } from '../../../db/database-context';
@@ -33,6 +33,7 @@ import {
   deleteQuickTemplate,
   executeQuickRecord,
   listQuickRecordButtons,
+  reorderQuickTemplates,
   updateQuickTemplate,
 } from '../service';
 import type { CreateQuickTemplateInput, QuickRecordButtonItem } from '../types';
@@ -61,6 +62,7 @@ export function useQuickRecordSheetData(mounted: boolean) {
   const [usageMap, setUsageMap] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [promotingId, setPromotingId] = useState<string | null>(null);
+  const [savingOrder, setSavingOrder] = useState(false);
   const [recordingId, setRecordingId] = useState<string | null>(null);
   const [undoCards, setUndoCards] = useState<Record<string, QuickCardUndoState>>({});
   const [bannerToast, setBannerToast] = useState<QuickBannerToast | null>(null);
@@ -341,6 +343,52 @@ export function useQuickRecordSheetData(mounted: boolean) {
     [db, notifyChange, promotingId, recordingId, reloadData, showToast]
   );
 
+  const itemsRef = useRef(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  const handleSaveOrder = useCallback(
+    async (fromIndex: number, toIndex: number): Promise<boolean> => {
+      const previous = itemsRef.current;
+      if (
+        fromIndex === toIndex ||
+        fromIndex < 0 ||
+        toIndex < 0 ||
+        fromIndex >= previous.length ||
+        toIndex >= previous.length
+      ) {
+        return false;
+      }
+      const next = [...previous];
+      const [moved] = next.splice(fromIndex, 1);
+      if (!moved) {
+        return false;
+      }
+      next.splice(toIndex, 0, moved);
+
+      // 乐观更新避免松手闪回旧槽位，写入失败时立即回滚并提示重试
+      setItems(next);
+      setSavingOrder(true);
+      setActionError(null);
+      try {
+        await reorderQuickTemplates(db, next.map((item) => item.id));
+        notifyChange();
+        // 松手落座时已触发 hapticDrop，落库成功不再补震避免单次换位连震两下
+        showToast({ text: '已保存卡片顺序' });
+        return true;
+      } catch {
+        setItems(previous);
+        hapticWarning();
+        setActionError('顺序未保存，请重试');
+        return false;
+      } finally {
+        setSavingOrder(false);
+      }
+    },
+    [db, notifyChange, showToast]
+  );
+
   const handleSaveTemplate = useCallback(
     async (input: CreateQuickTemplateInput, editingId?: string) => {
       if (editingId) {
@@ -356,11 +404,15 @@ export function useQuickRecordSheetData(mounted: boolean) {
 
   const handleDeleteTemplate = useCallback(
     async (editingId: string) => {
+      const targetName = itemsRef.current.find((item) => item.id === editingId)?.name;
       await deleteQuickTemplate(db, editingId);
       notifyChange();
       await reloadData();
+      if (targetName) {
+        showToast({ text: `已删除 · ${targetName}` });
+      }
     },
-    [db, notifyChange, reloadData]
+    [db, notifyChange, reloadData, showToast]
   );
 
   return {
@@ -372,6 +424,7 @@ export function useQuickRecordSheetData(mounted: boolean) {
     activeIncomeAccounts,
     loading,
     promotingId,
+    savingOrder,
     recordingId,
     undoCards,
     bannerToast,
@@ -381,6 +434,7 @@ export function useQuickRecordSheetData(mounted: boolean) {
     handleUndoCardTap,
     handleScrubEnd,
     handlePromoteRecommendation,
+    handleSaveOrder,
     handleSaveTemplate,
     handleDeleteTemplate,
   };

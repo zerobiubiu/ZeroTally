@@ -21,6 +21,8 @@ export interface BatchDraftRow {
   categoryId: string;
   accountId: string;
   note: string;
+  /** 可选的单行覆盖日期（YYYY-MM-DD）；未设置时跟随整批默认日期 */
+  occurredOn?: string;
 }
 
 export interface BatchRowStats {
@@ -45,7 +47,7 @@ export interface BuildBatchInputsParams {
 
 export type BuildBatchInputsResult =
   | { ok: true; inputs: CreateTransactionInput[] }
-  | { ok: false; message: string };
+  | { ok: false; message: string; errorLocalId?: string };
 
 /** 行金额求值为「该账户币种最小单位」；空表达式或结果非正返回 null（合计与校验共用同一口径） */
 export function batchRowCents(
@@ -106,7 +108,7 @@ export function createInheritedRow(params: {
   };
 }
 
-/** 完整复制一行：保留类型 / 分类 / 账户 / 金额表达式 / 备注，仅签发新 localId */
+/** 完整复制一行：保留类型 / 分类 / 账户 / 金额表达式 / 备注 / 独立日期，仅签发新 localId */
 export function copyBatchRow(row: BatchDraftRow, newId: string): BatchDraftRow {
   return { ...row, localId: newId };
 }
@@ -143,10 +145,18 @@ export function buildBatchInputs({
     }
     const cents = batchRowCents(row, currencyOf(row));
     if (cents === null) {
-      return { ok: false, message: `第 ${i + 1} 行金额无效，请输入大于 0 且不超过上限的金额` };
+      return {
+        ok: false,
+        message: `第 ${i + 1} 行金额无效，请输入大于 0 且不超过上限的金额`,
+        errorLocalId: row.localId,
+      };
     }
     if (!row.categoryId || !row.accountId) {
-      return { ok: false, message: `第 ${i + 1} 行缺少分类或账户` };
+      return {
+        ok: false,
+        message: `第 ${i + 1} 行缺少分类或账户`,
+        errorLocalId: row.localId,
+      };
     }
     inputs.push({
       type: row.type,
@@ -154,7 +164,7 @@ export function buildBatchInputs({
       categoryId: row.categoryId,
       accountId: row.accountId,
       toAccountId: null,
-      occurredOn,
+      occurredOn: row.occurredOn ?? occurredOn,
       note: row.note.trim(),
     });
   }
